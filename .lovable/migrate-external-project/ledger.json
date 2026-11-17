@@ -1,0 +1,10 @@
+[
+ {"capability":"code","source":"bolt react+vite","outcome":"migrate","status":"done","next_action":"none"},
+ {"capability":"schema","source":"41 supabase migrations","outcome":"migrate","status":"done","next_action":"none"},
+ {"capability":"records","source":"bolt database","outcome":"migrate","status":"pending","next_action":"user exports tables as CSV"},
+ {"capability":"auth identities","source":"supabase auth","outcome":"migrate","status":"pending","next_action":"user exports users with ids/emails"},
+ {"capability":"platform admin bootstrap","source":"hardcoded admin migration (skipped: hardcoded password)","outcome":"replace","status":"pending","next_action":"grant platform_admins after admin signs up"},
+ {"capability":"edge functions","source":"5 deno functions","outcome":"ported to /api/public/fn/*","status":"done","next_action":"none"},
+ {"capability":"secrets","source":"EVOLUTION_API_URL/KEY/INSTANCE_NAME, OPENAI_API_KEY, EVOLUTION_WEBHOOK_URL","outcome":"preserve","status":"pending","next_action":"request via secret form"},
+ {"capability":"logo assets","source":"public/Logo_*.png missing from export","outcome":"migrate","status":"pending","next_action":"user uploads logos"}
+]

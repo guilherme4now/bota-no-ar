@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- The original AtentAI React app lives in `src/legacy/` and renders client-only via `src/components/LegacyShell.tsx`; keep it isolated so SSR never imports browser-only code.
+- Former Supabase Edge Functions run as TanStack server routes through `src/routes/api/public/fn/$.ts` → `src/server/edge/*` (with `_shim.ts` providing Deno env/createClient compatibility); each function authenticates its own callers.

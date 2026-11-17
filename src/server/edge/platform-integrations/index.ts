@@ -1,0 +1,83 @@
+// @ts-nocheck
+import { Deno } from "../_shim";
+import { createClient } from "../_shim";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+};
+
+const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
+
+type IntegrationStatus = {
+  key: "openai" | "evolution" | "stripe";
+  label: string;
+  configured: boolean;
+  http_status: number | null;
+};
+
+function respond(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: jsonHeaders });
+}
+
+async function probe(url: string, headers: Record<string, string>): Promise<number | null> {
+  try {
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(5000) });
+    return res.status;
+  } catch {
+    return null;
+  }
+}
+
+async function integrationStatus(): Promise<IntegrationStatus[]> {
+  const serviceClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+  const getSecret = async (key: string): Promise<string | undefined> => {
+    const envValue = Deno.env.get(key);
+    if (envValue) return envValue;
+    const { data } = await serviceClient.from("app_secrets").select("value").eq("key", key).maybeSingle();
+    return data?.value ?? undefined;
+  };
+
+  const openaiKey = await getSecret("OPENAI_API_KEY");
+  const evolutionUrl = await getSecret("EVOLUTION_API_URL");
+  const evolutionKey = await getSecret("EVOLUTION_API_KEY");
+  const stripeKey = await getSecret("STRIPE_SECRET_KEY");
+
+  const openaiStatus = openaiKey
+    ? await probe("https://api.openai.com/v1/models", { Authorization: `Bearer ${openaiKey}` })
+    : null;
+  const evolutionStatus = evolutionUrl && evolutionKey
+    ? await probe(`${evolutionUrl.replace(/\/$/, "")}/instance/fetchInstances`, { apikey: evolutionKey })
+    : null;
+
+  return [
+    { key: "openai", label: "OpenAI", configured: Boolean(openaiKey), http_status: openaiStatus },
+    { key: "evolution", label: "Evolution API (WhatsApp)", configured: Boolean(evolutionUrl && evolutionKey), http_status: evolutionStatus },
+    { key: "stripe", label: "Stripe", configured: Boolean(stripeKey), http_status: null },
+  ];
+}
+
+export const handler = (async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
+
+  try {
+    if (req.method !== "GET") return respond({ error: "Method not allowed" }, 405);
+
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader) return respond({ error: "Unauthorized" }, 401);
+
+    const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: authHeader } },
+    });
+    const { data: isAdmin, error: adminError } = await userClient.rpc("is_platform_admin");
+    if (adminError) throw adminError;
+    if (!isAdmin) return respond({ error: "Platform administrator access required" }, 403);
+
+    return respond({ data: await integrationStatus() });
+  } catch (err) {
+    console.error("platform-integrations failed", err);
+    return respond({ error: "Não foi possível verificar as integrações." }, 500);
+  }
+});

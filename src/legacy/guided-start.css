@@ -1,0 +1,23 @@
+.guided-start { margin-bottom: 24px; }
+.guided-start-card { display: flex; flex-direction: column; gap: 14px; }
+.guided-start-text { margin: 0; color: #cfe3ee; font-size: 14px; line-height: 1.5; }
+
+.guided-flow { display: flex; flex-direction: column; gap: 18px; max-height: calc(100vh - 40px); overflow-y: auto; }
+.guided-flow h2 { margin: 0; font-size: 20px; line-height: 1.2; color: #f0f8ff; }
+.guided-flow p { margin: 0; color: #b8cad8; font-size: 14px; line-height: 1.5; }
+.guided-flow-step { display: flex; flex-direction: column; gap: 16px; }
+.guided-flow-close { align-self: flex-end; padding: 0; border: none; background: none; color: #8fcfe0; font-size: 12px; cursor: pointer; }
+.guided-flow-close:hover { color: #1de4d1; }
+.guided-flow-success { color: #1de4d1; font-weight: 600; }
+
+.budget-overview { display: flex; flex-direction: column; gap: 12px; }
+.budget-overview-row { display: flex; justify-content: space-between; align-items: center; color: #b8cad8; font-size: 13px; }
+.budget-overview-row strong { color: #f0f8ff; }
+
+.whatsapp-test-area { display: flex; flex-direction: column; gap: 10px; }
+.whatsapp-test-btn { background: rgba(23,191,182,.15); border-color: rgba(23,191,182,.4); color: #1de4d1; font-size: 12px; }
+.whatsapp-test-btn:hover:not(:disabled) { background: rgba(23,191,182,.25); border-color: rgba(29,228,209,.6); }
+.whatsapp-test-btn:disabled { opacity: .5; cursor: wait; }
+.whatsapp-test-result { font-size: 12px; line-height: 1.5; padding: 10px 14px; border-radius: 10px; }
+.whatsapp-test-ok { background: rgba(34,197,94,.15); border: 1px solid rgba(34,197,94,.3); color: #86efac; }
+.whatsapp-test-err { background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.3); color: #fca5a5; }

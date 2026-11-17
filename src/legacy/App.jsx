@@ -1,0 +1,451 @@
+import { lazy, Suspense, useEffect, useState, useCallback } from 'react';
+import { supabase } from './lib/supabase';
+import { PrivacyPage, TermsPage } from './LegalPages';
+import { apiFetch } from './lib/api';
+import DemoSection from './DemoSection';
+import ScaleOnboarding, { isScaleOnboardingDone } from './ScaleOnboarding';
+import AppSidebar from './AppSidebar';
+import HomeDashboard from './HomeDashboard';
+import PasswordUpdateScreen from './PasswordUpdateScreen';
+import TokenBalanceModule, { LowBalanceAlert, useTokenBalance } from './TokenBalanceModule';
+
+const PlatformIntegrations = lazy(() => import('./PlatformIntegrations'));
+const ScaleModule = lazy(() => import('./ScaleModule'));
+const SupportModule = lazy(() => import('./SupportModule'));
+const AgentModule = lazy(() => import('./AgentModule'));
+const BolsoModule = lazy(() => import('./BolsoModule'));
+const SubscriptionModule = lazy(() => import('./SubscriptionModule'));
+const PlatformAdminPanel = lazy(() => import('./PlatformAdminPanel'));
+const WhatsAppTestScreen = lazy(() => import('./WhatsAppTestScreen'));
+
+function Icon({ name, size = 20 }) {
+  const paths = {
+    home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v11h14V9" /><path d="M9 20v-6h6v6" /></>,
+    calculator: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M8 7h8M8 11h1M12 11h1M16 11h0M8 15h1M12 15h1M16 15h0M8 18h1M12 18h1M16 18h0" /></>,
+    bolt: <path d="m13 2-9 11h7l-1 9 9-12h-7l1-8Z" />,
+    wallet: <><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6Z" /><path d="M4 8h16M15 14h.01" /></>,
+    headphones: <><path d="M4 14v-2a8 8 0 0 1 16 0v2" /><path d="M4 14h3v5H5a1 1 0 0 1-1-1v-4ZM20 14h-3v5h2a1 1 0 0 0 1-1v-4Z" /></>,
+    search: <><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></>,
+    bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4" /></>,
+    chat: <><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.5 8.5 0 0 1-4-.9L4 20l1.5-3.2A7.2 7.2 0 0 1 4 11.5 7.5 7.5 0 0 1 12 4a7.5 7.5 0 0 1 8 7.5Z" /><path d="M8 12h.01M12 12h.01M16 12h.01" /></>,
+    document: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 12h6M9 16h6" /></>,
+    calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" /></>,
+    spark: <><path d="m12 3-1.2 5.8L5 10l5.8 1.2L12 17l1.2-5.8L19 10l-5.8-1.2L12 3ZM19 16l-.5 2.5L16 19l2.5.5L19 16Z" /></>,
+    paperclip: <path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7" />,
+    send: <><path d="m22 2-7 20-4-9-9-4 20-7Z" /><path d="M22 2 11 13" /></>,
+    chart: <><path d="M4 19V5M4 19h17" /><path d="m7 15 4-5 3 2 5-7" /></>,
+    arrow: <path d="m9 18 6-6-6-6" />,
+    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
+    lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
+    user: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
+    logout: <><path d="M10 17l5-5-5-5M15 12H3M21 19V5a2 2 0 0 0-2-2h-6" /></>,
+    plus: <><path d="M12 5v14M5 12h14" /></>,
+    trash: <><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6" /></>,
+    check: <path d="m5 12 5 5L20 7" />,
+    x: <><path d="M18 6 6 18M6 6l12 12" /></>,
+    building: <><rect x="4" y="3" width="16" height="18" rx="1" /><path d="M9 7h.01M15 7h.01M9 11h.01M15 11h.01M9 15h.01M15 15h.01M10 21v-3h4v3" /></>,
+    users: <><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><circle cx="17" cy="8" r="3" /><path d="M14 20a6 6 0 0 0 6 0" /></>,
+    shield: <><path d="M12 3 20 6v5c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10V6l8-3Z" /></>,
+    mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></>,
+    robot: <><rect x="5" y="8" width="14" height="12" rx="3" /><path d="M12 8V4M12 4a2 2 0 1 1 0-4 2 2 0 0 1 0 4ZM9 13h.01M15 13h.01M9 17h6" /><path d="M3 12h2M19 12h2M3 16h2M19 16h2" /></>,
+    cpu: <><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 9h6v6H9z" /><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" /></>,
+    zap: <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />,
+  };
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+function Brand({ compact = false }) {
+  return <div className={`brand ${compact ? 'brand-compact' : ''}`}><img src="/Logo_AtentAI_em_Verde_Lima.png" alt="AtentAI" className="brand-logo" /></div>;
+}
+
+function CoverageSection() {
+  const states = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+  return <section className="coverage-section public-section" id="cobertura"><div className="coverage-copy"><div className="section-label">Presença nacional</div><h2>Do seu estado para o Brasil inteiro.</h2><p>Empresas e equipes de todos os cantos podem organizar sua rotina com a mesma experiência simples, segura e inteligente.</p><div className="coverage-metric"><strong>27</strong><span>estados alcançados</span></div></div><div className="brazil-map" aria-label="Cobertura em todos os estados do Brasil">{states.map((state) => <span key={state}>{state}</span>)}</div></section>;
+}
+
+function TestimonialsSection() {
+  const testimonials = [
+    ['Mariana Costa', 'Gestora de operações', '“O Atentai tirou a complexidade da escala. Minha equipe entende o que precisa fazer sem depender de planilhas.”'],
+    ['Rafael Mendes', 'Empreendedor', '“Finalmente consigo acompanhar meus gastos sem abrir cinco aplicativos. O resumo chega no momento certo.”'],
+    ['Camila Oliveira', 'Coordenadora de loja', '“A implantação foi leve e o time aderiu rápido. A clareza do painel fez toda diferença.”'],
+  ];
+  return <section className="testimonials-section public-section" id="depoimentos"><div className="section-label">Quem usa, recomenda</div><h2>Clareza que aparece na rotina.</h2><div className="testimonials-grid">{testimonials.map(([name, role, quote]) => <article className="testimonial-card" key={name}><div className="testimonial-stars">★★★★★</div><p>{quote}</p><strong>{name}</strong><span>{role}</span></article>)}</div></section>;
+}
+
+function PublicSite({ onAuth }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  return (
+    <div className="public-shell">
+      <header className="public-header"><Brand /><nav className={menuOpen ? 'is-open' : ''} aria-label="Principal" onClick={() => setMenuOpen(false)}><a href="#modulos">Módulos</a><a href="#planos">Planos</a><a href="#depoimentos">Depoimentos</a><a href="#cobertura">Brasil</a></nav><div className="header-actions"><button className="header-login" onClick={() => onAuth('login')}>Entrar</button><button className="menu-toggle" aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Icon name={menuOpen ? 'x' : 'menu'} size={20} /></button></div></header>
+      <main>
+        <section className="public-hero"><div className="public-copy"><span className="public-kicker"><span className="status-dot" />Organização inteligente para sua rotina</span><h1>Mais clareza para cuidar do que importa.</h1><p>O Atentai reúne ferramentas para acompanhar sua vida financeira e organizar equipes, com privacidade e controle desde o primeiro acesso.</p><div className="public-actions"><button className="primary-cta" onClick={() => onAuth('signup')}>Criar minha conta <Icon name="arrow" size={17} /></button><a className="secondary-cta" href="#modulos">Ver como funciona</a></div><div className="hero-proof"><strong>17 mil+</strong><span>empresas já organizam sua rotina (número de demonstração)</span></div></div><div className="hero-robot"><div className="robot-glow" /><div className="robot-core"><Icon name="robot" size={70} /></div><span className="robot-ring ring-a" /><span className="robot-ring ring-b" /><span className="robot-chip chip-wallet"><Icon name="wallet" size={16} /><span>Finanças</span></span><span className="robot-chip chip-scale"><Icon name="calendar" size={16} /><span>Escala</span></span><span className="robot-chip chip-ai"><Icon name="cpu" size={16} /><span>IA</span></span><span className="robot-chip chip-zap"><Icon name="zap" size={16} /><span>Automação</span></span></div></section>
+
+        <section className="stats-strip"><div className="stat-item"><span className="stat-number">17 mil+</span><span className="stat-label">empresas atendidas</span></div><div className="stat-divider" /><div className="stat-item"><span className="stat-number">308 mil+</span><span className="stat-label">usuários conectados</span></div><div className="stat-divider" /><div className="stat-item"><span className="stat-number">27</span><span className="stat-label">estados alcançados</span></div></section><p style={{ textAlign: 'center', fontSize: 12, color: '#8faec1', marginTop: 8 }}>Números de demonstração.</p>
+
+        <section className="public-section" id="modulos"><DemoSection onAuth={onAuth} /></section>
+
+        <section className="public-section" id="planos"><div className="section-label">Planos</div><h2>Escolha o plano ideal para você</h2><p className="section-sub">Comece pequeno e cresça quando precisar. Sem fidelidade.</p><div className="offer-banner"><strong>Oferta para usar os dois módulos</strong><span>Bolso + Escala por R$ 89/mês, em um único painel.</span><button onClick={() => onAuth('signup', 'combo')}>Quero o combo</button></div><div className="pricing-grid"><div className="pricing-card"><div className="pricing-header"><span className="pricing-icon"><Icon name="wallet" size={24} /></span><h3>Atentai no Bolso</h3></div><div className="pricing-price"><span className="price-currency">R$</span><span className="price-value">49</span><span className="price-period">/mês</span></div><ul className="pricing-features"><li><Icon name="check" size={16} /> Controle de gastos pessoais</li><li><Icon name="check" size={16} /> Categorias e metas personalizadas</li><li><Icon name="check" size={16} /> Orçamentos mensais</li><li><Icon name="check" size={16} /> Agente de IA com WhatsApp</li><li><Icon name="check" size={16} /> Alertas de gastos por categoria</li><li><Icon name="check" size={16} /> Relatórios e resumos automáticos</li><li><Icon name="check" size={16} /> Personalidade do agente ajustável</li><li><Icon name="check" size={16} /> Suporte por e-mail</li></ul><button className="pricing-cta" onClick={() => onAuth('signup', 'wallet')}>Assinar agora</button></div><div className="pricing-card featured"><div className="pricing-badge">Mais popular</div><div className="pricing-header"><span className="pricing-icon"><Icon name="calendar" size={24} /></span><h3>Atentai Escala 5x2</h3></div><div className="pricing-price"><span className="price-currency">R$</span><span className="price-value">59</span><span className="price-period">/mês</span></div><ul className="pricing-features"><li><Icon name="check" size={16} /> Escalas 5x2 automáticas</li><li><Icon name="check" size={16} /> Gestão de unidades e equipes</li><li><Icon name="check" size={16} /> Aprovação de trocas de turno</li><li><Icon name="check" size={16} /> Regras de jornada configuráveis</li><li><Icon name="check" size={16} /> Detecção automática de conflitos</li><li><Icon name="check" size={16} /> Convites para membros</li><li><Icon name="check" size={16} /> WhatsApp por equipe (QR code)</li><li><Icon name="check" size={16} /> Suporte prioritário</li></ul><button className="pricing-cta featured" onClick={() => onAuth('signup', 'scale')}>Assinar agora</button></div><div className="pricing-card combo"><div className="pricing-badge combo-badge">Melhor valor</div><div className="pricing-header"><span className="pricing-icon"><Icon name="spark" size={24} /></span><h3>Combo Bolso + Escala</h3></div><div className="pricing-price"><span className="price-currency">R$</span><span className="price-value">89</span><span className="price-period">/mês</span></div><ul className="pricing-features"><li><Icon name="check" size={16} /> Tudo do Atentai no Bolso</li><li><Icon name="check" size={16} /> Tudo do Atentai Escala 5x2</li><li><Icon name="check" size={16} /> Dashboard unificado</li><li><Icon name="check" size={16} /> Agentes de IA para finanças e escala</li><li><Icon name="check" size={16} /> WhatsApp integrado para ambos</li><li><Icon name="check" size={16} /> Economia de R$ 19/mês</li></ul><button className="pricing-cta combo-cta" onClick={() => onAuth('signup', 'combo')}>Assinar combo</button></div></div></section>
+
+        <CoverageSection />
+        <TestimonialsSection />
+
+        <section className="trust-strip" id="seguranca"><Icon name="lock" size={20} /><div><strong>Privacidade como base</strong><span>Seus dados pessoais não ficam disponíveis para administradores da empresa.</span></div><Icon name="arrow" size={18} /></section>
+
+        <section className="public-section legal-section" id="privacidade"><div className="legal-cta"><div><div className="section-label">Transparência</div><h2>Seus dados e as regras de uso, sem letras miúdas</h2><p>Leia como protegemos suas informações e quais são as condições de uso do Atentai.</p></div><div className="public-actions"><a className="secondary-cta" href="/privacidade">Política de Privacidade</a><a className="secondary-cta" href="/termos">Termos de Uso</a></div></div></section>
+      </main>
+      <footer className="public-footer" id="contato"><Brand compact /><span>© 2026 AtentAI</span><a href="/privacidade">Política de Privacidade</a><a href="/termos">Termos de Uso</a><span>contato@atentai.com</span></footer>
+    </div>
+  );
+}
+
+function AuthPanel({ mode, onModeChange, onClose, plan }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const isSignup = mode === 'signup';
+  const isRecovery = mode === 'recovery';
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setLoading(true); setMessage(''); setError('');
+    try {
+      if (!email.trim()) throw new Error('Informe seu e-mail.');
+      if (!isRecovery && password.length < 6) throw new Error('A senha precisa ter pelo menos 6 caracteres.');
+      if (isRecovery) {
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin });
+        if (resetError) throw resetError;
+        setMessage('Se esse e-mail estiver cadastrado, você receberá as instruções de recuperação.');
+      } else if (isSignup) {
+        const { data, error: signupError } = await supabase.auth.signUp({ email: email.trim(), password });
+        if (signupError) throw signupError;
+        setMessage(data.session ? 'Conta criada.' : 'Conta criada. Verifique seu e-mail para continuar.');
+      } else {
+        const { error: loginError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (loginError) throw loginError;
+      }
+    } catch (caughtError) {
+      const authMessage = caughtError?.message || '';
+      if (authMessage.toLowerCase().includes('invalid login credentials')) {
+        setError('E-mail ou senha incorretos. Confira os dados e tente novamente.');
+      } else if (authMessage.toLowerCase().includes('user already registered')) {
+        setError('Este e-mail já possui uma conta. Tente entrar.');
+      } else if (authMessage.toLowerCase().includes('email not confirmed')) {
+        setError('Confirme seu e-mail antes de entrar.');
+      } else {
+        setError('Não foi possível concluir agora. Confira os dados e tente novamente.');
+      }
+    } finally { setLoading(false); }
+  }
+
+  return <div className="auth-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button className="auth-close" onClick={onClose} aria-label="Fechar">×</button><span className="auth-symbol"><Icon name="spark" size={24} /></span><div className="auth-heading"><span>{isRecovery ? 'Recupere seu acesso' : isSignup ? (plan === 'wallet' ? 'Comece com o Bolso' : plan === 'scale' ? 'Comece com a Escala' : plan === 'combo' ? 'Comece com o Combo' : 'Comece pelo Atentai') : 'Bem-vindo de volta'}</span><h2 id="auth-title">{isRecovery ? 'Redefina sua senha.' : isSignup ? 'Crie sua conta.' : 'Entre na sua conta.'}</h2><p>{isRecovery ? 'Enviaremos instruções de recuperação para o seu e-mail.' : 'Acesse sua área privada com segurança.'}</p></div><form onSubmit={handleSubmit} className="auth-form"><label>E-mail<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="voce@empresa.com" /></label>{!isRecovery && <label>Senha<input type="password" autoComplete={isSignup ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Mínimo de 6 caracteres" /></label>}{error && <div className="auth-error">{error}</div>}{message && <div className="auth-message">{message}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Aguarde...' : isRecovery ? 'Enviar instruções' : isSignup ? 'Criar conta' : 'Entrar'}</button></form><div className="auth-links">{!isRecovery && !isSignup && <button onClick={() => onModeChange('recovery')}>Esqueci minha senha</button>}{isRecovery && <button onClick={() => onModeChange('login')}>Voltar para entrar</button>}{!isRecovery && <button onClick={() => onModeChange(isSignup ? 'login' : 'signup')}>{isSignup ? 'Já tenho uma conta' : 'Criar uma conta'}</button>}</div></section></div>;
+}
+
+const ONBOARDING_DRAFT_KEY = 'atentai-onboarding-draft';
+
+function readOnboardingDraft() {
+  try { return JSON.parse(sessionStorage.getItem(ONBOARDING_DRAFT_KEY)) || {}; } catch { return {}; }
+}
+
+function clearOnboardingDraft() {
+  sessionStorage.removeItem(ONBOARDING_DRAFT_KEY);
+}
+
+function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAccept }) {
+  const [draft] = useState(readOnboardingDraft);
+  const [selectedPlan, setSelectedPlan] = useState(initialPlan || draft.plan || null);
+  const [mode, setMode] = useState(initialPlan || draft.plan ? 'setup' : 'choose');
+  const [displayName, setDisplayName] = useState(draft.displayName || '');
+  const [companyName, setCompanyName] = useState(draft.companyName || '');
+  const [unitName, setUnitName] = useState(draft.unitName || '');
+  const [inviteToken, setInviteToken] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const plan = selectedPlan;
+
+  useEffect(() => {
+    sessionStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify({ plan, displayName, companyName, unitName }));
+  }, [plan, displayName, companyName, unitName]);
+  const planLabel = plan === 'wallet' ? 'Atentai no Bolso' : plan === 'scale' ? 'Atentai Escala' : plan === 'combo' ? 'Combo Bolso + Escala' : null;
+
+  async function createOrg(name, unit) {
+    const res = await apiFetch('/scale/companies', { method: 'POST', body: JSON.stringify({ company_name: name, unit_name: unit }) });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error || 'Não foi possível criar sua organização. Tente novamente.');
+    }
+    const data = await res.json();
+    const row = Array.isArray(data?.data) ? data.data[0] : data?.data;
+    const companyId = row?.company_id || row?.id;
+    if (!companyId) throw new Error('A organização foi criada mas não retornou um identificador válido. Tente novamente.');
+    return companyId;
+  }
+
+  async function setModule(companyId, key, enabled) {
+    const res = await apiFetch('/org/modules', { method: 'POST', body: JSON.stringify({ company_id: companyId, module_key: key, enabled }) });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error || `Não foi possível ${enabled ? 'ativar' : 'desativar'} o módulo ${key}.`);
+    }
+  }
+
+  async function handleSetup() {
+    setLoading(true); setError('');
+    try {
+      if (plan === 'wallet') {
+        const companyId = await createOrg('Minha conta', 'Principal');
+        await setModule(companyId, 'wallet', true);
+        await setModule(companyId, 'scale', false);
+        const profileRes = await apiFetch('/bolso/profile', { method: 'POST', body: JSON.stringify({ display_name: displayName.trim() || 'Eu', onboarding_completed: true, onboarding_step: 'done' }) });
+        if (!profileRes.ok) throw new Error('Não conseguimos salvar seu nome. Tente novamente.');
+        clearOnboardingDraft();
+        onCreated('bolso');
+      } else {
+        if (!companyName.trim() || !unitName.trim()) throw new Error('Preencha os campos.');
+        const companyId = await createOrg(companyName.trim(), unitName.trim());
+        await setModule(companyId, 'scale', true);
+        await setModule(companyId, 'wallet', plan === 'combo');
+        clearOnboardingDraft();
+        onCreated(plan === 'combo' ? 'home' : 'scale');
+      }
+    } catch (err) { setError(err.message || 'Não foi possível configurar sua conta. Tente novamente.'); }
+    finally { setLoading(false); }
+  }
+
+  async function handleAcceptInvite(event) {
+    event.preventDefault();
+    setLoading(true); setError('');
+    try {
+      if (inviteToken.trim().length < 32) throw new Error('Token inválido.');
+      const res = await apiFetch('/org/invites/accept', { method: 'POST', body: JSON.stringify({ token: inviteToken.trim() }) });
+      if (!res.ok) throw new Error();
+      onInviteAccept();
+    } catch { setError('Convite inválido, expirado ou já utilizado.'); }
+    finally { setLoading(false); }
+  }
+
+  return <div className="loading-screen" style={{ minHeight: '100vh', alignItems: 'flex-start', paddingTop: '60px' }}><div className="auth-card" style={{ width: 'min(100%, 460px)' }}><span className="auth-symbol"><Icon name="spark" size={24} /></span><div className="auth-heading"><span>Bem-vindo ao Atentai</span><h2>{planLabel ? `Você escolheu o ${planLabel}` : 'Configure seu acesso'}</h2><p>{planLabel ? 'Vamos preparar tudo para você começar agora.' : 'Escolha como deseja começar ou entre com um convite.'}</p></div>{mode === 'setup' && plan === 'wallet' && <form onSubmit={(e) => { e.preventDefault(); handleSetup(); }} className="auth-form"><label>Como você quer ser chamado?<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Seu nome" autoFocus /></label>{error && <div className="auth-error">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Preparando...' : 'Começar a usar o Bolso'}</button></form>}{mode === 'setup' && (plan === 'scale' || plan === 'combo') && <form onSubmit={(e) => { e.preventDefault(); handleSetup(); }} className="auth-form"><label>Nome da organização<input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Minha Empresa" autoFocus /></label><label>Nome da primeira unidade<input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="Matriz" /></label>{error && <div className="auth-error">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Criando...' : 'Criar e começar'}</button></form>}{mode === 'choose' && <div className="onboarding-choices"><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('wallet'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="wallet" size={22} /></span><div className="plan-choice-text"><strong>Atentai no Bolso</strong><span>Controle financeiro pessoal com alertas no WhatsApp</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('scale'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="calendar" size={22} /></span><div className="plan-choice-text"><strong>Atentai Escala</strong><span>Gestão de equipe, turnos e jornadas 5x2</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => setMode('accept')}><span className="plan-choice-icon"><Icon name="mail" size={22} /></span><div className="plan-choice-text"><strong>Tenho um convite</strong><span>Entre na organização de alguém</span></div><Icon name="arrow" size={18} /></button></div>}{mode === 'accept' && <form onSubmit={handleAcceptInvite} className="auth-form"><label>Código do convite<input value={inviteToken} onChange={(e) => setInviteToken(e.target.value)} placeholder="Cole o código recebido" /></label>{error && <div className="auth-error">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Aguarde...' : 'Aceitar convite'}</button><div className="auth-links"><button type="button" onClick={() => setMode('choose')}>Voltar</button></div></form>}</div></div>;
+}
+
+function CompanyAdminPanel({ session, activeOrg, onSwitchView }) {
+  const [tab, setTab] = useState('members');
+  const [members, setMembers] = useState(null);
+  const [invites, setInvites] = useState(null);
+  const [modules, setModules] = useState(null);
+  const [units, setUnits] = useState(null);
+  const [audit, setAudit] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState('employee');
+  const [unitName, setUnitName] = useState('');
+  const isAdmin = activeOrg?.role === 'owner' || activeOrg?.role === 'admin';
+  const companyId = activeOrg?.company_id;
+
+  const loadData = useCallback(async () => {
+    if (!companyId) return;
+    setLoading(true); setActionError('');
+    try {
+      const [membersRes, invitesRes, modulesRes, unitsRes, auditRes] = await Promise.all([
+        apiFetch(`/org/members?company_id=${companyId}`),
+        apiFetch(`/org/invites?company_id=${companyId}`),
+        apiFetch(`/org/modules?company_id=${companyId}`),
+        apiFetch(`/org/units?company_id=${companyId}`),
+        apiFetch(`/org/audit?company_id=${companyId}`),
+      ]);
+      if (membersRes.ok) setMembers((await membersRes.json()).data);
+      if (invitesRes.ok) setInvites((await invitesRes.json()).data);
+      if (modulesRes.ok) setModules((await modulesRes.json()).data);
+      if (unitsRes.ok) setUnits((await unitsRes.json()).data);
+      if (auditRes.ok) setAudit((await auditRes.json()).data);
+    } catch { setActionError('Erro ao carregar dados.'); }
+    finally { setLoading(false); }
+  }, [companyId]);
+
+  useEffect(() => { loadData(); }, [loadData]);
+
+  async function handleInvite(event) {
+    event.preventDefault();
+    setActionError('');
+    try {
+      const res = await apiFetch('/org/invites', { method: 'POST', body: JSON.stringify({ company_id: companyId, email: inviteEmail.trim(), role: inviteRole }) });
+      if (!res.ok) throw new Error();
+      setInviteEmail(''); loadData();
+    } catch { setActionError('Não foi possível enviar o convite.'); }
+  }
+
+  async function handleRevokeInvite(inviteId) {
+    if (!confirm('Revogar este convite?')) return;
+    setActionError('');
+    try {
+      const res = await apiFetch('/org/invites/revoke', { method: 'POST', body: JSON.stringify({ invite_id: inviteId }) });
+      if (!res.ok) throw new Error();
+      loadData();
+    } catch { setActionError('Não foi possível revogar.'); }
+  }
+
+  async function handleRoleChange(memberId, newRole) {
+    setActionError('');
+    try {
+      const res = await apiFetch('/org/members/role', { method: 'POST', body: JSON.stringify({ member_id: memberId, new_role: newRole }) });
+      if (!res.ok) throw new Error();
+      loadData();
+    } catch { setActionError('Não foi possível alterar o papel.'); }
+  }
+
+  async function handleRemoveMember(memberId) {
+    if (!confirm('Remover este membro da organização?')) return;
+    setActionError('');
+    try {
+      const res = await apiFetch('/org/members/remove', { method: 'POST', body: JSON.stringify({ member_id: memberId }) });
+      if (!res.ok) throw new Error();
+      loadData();
+    } catch { setActionError('Não foi possível remover o membro.'); }
+  }
+
+  async function handleToggleModule(moduleKey, enabled) {
+    setActionError('');
+    try {
+      const res = await apiFetch('/org/modules', { method: 'POST', body: JSON.stringify({ company_id: companyId, module_key: moduleKey, enabled }) });
+      if (!res.ok) throw new Error();
+      loadData();
+    } catch { setActionError('Não foi possível alterar o módulo.'); }
+  }
+
+  async function handleCreateUnit(event) {
+    event.preventDefault();
+    setActionError('');
+    try {
+      const res = await apiFetch('/org/units', { method: 'POST', body: JSON.stringify({ company_id: companyId, name: unitName.trim() }) });
+      if (!res.ok) throw new Error();
+      setUnitName(''); loadData();
+    } catch { setActionError('Não foi possível criar a unidade.'); }
+  }
+
+  const tabs = ['members', 'invites', 'modules', 'units', 'audit'];
+  const tabLabels = { members: 'Membros', invites: 'Convites', modules: 'Módulos', units: 'Unidades', audit: 'Auditoria' };
+
+  return <div className="admin-panel"><div className="admin-header"><div><span className="admin-breadcrumb">Organização</span><h2>{activeOrg?.company_name || 'Organização'}</h2></div><button className="secondary-cta" style={{ borderRadius: 10, padding: '8px 14px', fontSize: 11 }} onClick={onSwitchView}>Voltar ao painel</button></div>{!isAdmin && <div className="auth-error" style={{ marginBottom: 16 }}>Você não tem permissão administrativa nesta organização. As ações estão limitadas à visualização.</div>}{actionError && <div className="auth-error" style={{ marginBottom: 16 }}>{actionError}</div>}<nav className="admin-tabs">{tabs.map((t) => <button key={t} className={`admin-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>{tabLabels[t]}</button>)}</nav>{loading && <p style={{ color: '#b7ccdb', fontSize: 13 }}>Carregando...</p>}{tab === 'members' && <div className="admin-list">{members?.map((m) => <div key={m.id} className="admin-row"><div><span className="row-title">{m.role === 'owner' ? 'Proprietário' : m.role === 'admin' ? 'Administrador' : m.role === 'manager' ? 'Gestor' : 'Funcionário'}</span><span className="row-sub">ID: {m.user_id?.slice(0, 8)}...</span></div>{isAdmin && m.role !== 'owner' && <><select value={m.role} onChange={(e) => handleRoleChange(m.id, e.target.value)} className="admin-select"><option value="admin">Administrador</option><option value="manager">Gestor</option><option value="employee">Funcionário</option></select><button className="icon-btn danger" onClick={() => handleRemoveMember(m.id)} title="Remover"><Icon name="trash" size={16} /></button></>}</div>)}{members?.length === 0 && <p className="empty-state">Nenhum membro além de você.</p>}</div>}{tab === 'invites' && <div>{isAdmin && <form className="admin-form-row" onSubmit={handleInvite}><input value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="E-mail do convidado" type="email" /><select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="admin-select"><option value="admin">Administrador</option><option value="manager">Gestor</option><option value="employee">Funcionário</option></select><button className="auth-submit" style={{ width: 'auto', padding: '0 16px' }} type="submit"><Icon name="plus" size={16} /> Convidar</button></form>}<div className="admin-list" style={{ marginTop: 16 }}>{invites?.map((inv) => <div key={inv.id} className="admin-row"><div><span className="row-title">{inv.email}</span><span className="row-sub">{inv.role} · {inv.accepted_at ? 'Aceito' : new Date(inv.expires_at) < new Date() ? 'Expirado' : 'Pendente'}</span></div>{!inv.accepted_at && isAdmin && <button className="icon-btn danger" onClick={() => handleRevokeInvite(inv.id)} title="Revogar"><Icon name="trash" size={16} /></button>}</div>)}{invites?.length === 0 && <p className="empty-state">Nenhum convite enviado.</p>}</div></div>}{tab === 'modules' && <div className="admin-list">{modules?.map((mod) => <div key={mod.id} className="admin-row"><div><span className="row-title">{mod.module_key === 'wallet' ? 'Atentai no Bolso' : 'Atentai Escala'}</span><span className="row-sub">{mod.enabled ? 'Habilitado' : 'Desabilitado'}</span></div>{isAdmin && <button className={`toggle-btn ${mod.enabled ? 'on' : ''}`} onClick={() => handleToggleModule(mod.module_key, !mod.enabled)}>{mod.enabled ? 'Desabilitar' : 'Habilitar'}</button>}</div>)}{modules?.length === 0 && <p className="empty-state">Nenhum módulo configurado.</p>}</div>}{tab === 'units' && <div>{isAdmin && <form className="admin-form-row" onSubmit={handleCreateUnit}><input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="Nome da unidade" /><button className="auth-submit" style={{ width: 'auto', padding: '0 16px' }} type="submit"><Icon name="plus" size={16} /> Criar</button></form>}<div className="admin-list" style={{ marginTop: 16 }}>{units?.map((u) => <div key={u.id} className="admin-row"><div><span className="row-title">{u.name}</span><span className="row-sub">{u.timezone}</span></div></div>)}{units?.length === 0 && <p className="empty-state">Nenhuma unidade cadastrada.</p>}</div></div>}{tab === 'audit' && <div className="admin-list">{audit?.map((ev) => <div key={ev.id} className="admin-row"><div><span className="row-title">{ev.event_type.replace(/_/g, ' ')}</span><span className="row-sub">{new Date(ev.created_at).toLocaleString('pt-BR')}</span></div></div>)}{audit?.length === 0 && <p className="empty-state">Nenhum evento registrado.</p>}</div>}</div>;
+}
+
+const PRIVATE_VIEWS = ['home', 'bolso', 'scale', 'agents', 'support', 'subscription', 'tokens', 'whatsapp-test', 'company-admin', 'platform-admin'];
+
+function viewFromHash() {
+  const name = window.location.hash.replace(/^#\/?/, '');
+  return PRIVATE_VIEWS.includes(name) ? name : null;
+}
+
+function PrivateDashboard({ session, onSignOut, pendingPlan }) {
+  const [view, setView] = useState(() => { const stored = sessionStorage.getItem('atentai-post-onboarding-view'); if (stored) { sessionStorage.removeItem('atentai-post-onboarding-view'); return stored; } return viewFromHash() || 'home'; });
+  useEffect(() => {
+    const onHashChange = () => { const next = viewFromHash(); if (next) setView(next); };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+  useEffect(() => {
+    if (viewFromHash() !== view) window.location.hash = `/${view}`;
+  }, [view]);
+  const [profile, setProfile] = useState(null);
+  const [activeOrgId, setActiveOrgId] = useState(null);
+  const [loadingProfile, setLoadingProfile] = useState(true);
+  const [profileError, setProfileError] = useState(false);
+  const [showScaleOnboarding, setShowScaleOnboarding] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoadingProfile(true);
+    setProfileError(false);
+    (async () => {
+      try {
+        let res = await apiFetch('/me');
+        if (res.status === 401) {
+          await supabase.auth.refreshSession();
+          res = await apiFetch('/me');
+        }
+        if (!res.ok) throw new Error('profile');
+        const data = await res.json();
+        if (mounted) {
+          setProfile(data);
+          if (data.memberships.length > 0 && !activeOrgId) setActiveOrgId(data.memberships[0].company_id);
+          if (data.is_platform_admin && data.memberships.length === 0) setView('platform-admin');
+        }
+      } catch {
+        if (mounted) setProfileError(true);
+      } finally { if (mounted) setLoadingProfile(false); }
+    })();
+    return () => { mounted = false; };
+  }, [reloadKey]);
+
+  const activeMembership = profile?.memberships.find((m) => m.company_id === activeOrgId);
+
+  const enabledModuleKeys = (profile?.modules ?? [])
+    .filter((m) => m.company_id === activeOrgId && m.enabled)
+    .map((m) => m.module_key);
+
+  const navItems = [
+    { label: 'Início', icon: 'home', view: 'home' },
+    { label: 'Bolso', icon: 'wallet', view: 'bolso', moduleKey: 'wallet' },
+    { label: 'Escala', icon: 'calendar', view: 'scale', moduleKey: 'scale' },
+    { label: 'Agentes IA', icon: 'spark', view: 'agents' },
+    { label: 'Suporte', icon: 'headphones', view: 'support' },
+    { label: 'Minha assinatura', icon: 'bolt', view: 'subscription' },
+    { label: 'Saldo de tokens', icon: 'zap', view: 'tokens' },
+    { label: 'Teste WhatsApp', icon: 'chat', view: 'whatsapp-test' },
+  ].filter((item) => !item.moduleKey || enabledModuleKeys.includes(item.moduleKey));
+  if (activeMembership && (activeMembership.role === 'owner' || activeMembership.role === 'admin')) navItems.push({ label: 'Organização', icon: 'building', view: 'company-admin' });
+  if (profile?.is_platform_admin) navItems.push({ label: 'Plataforma', icon: 'shield', view: 'platform-admin' });
+  const activeView = navItems.some((item) => item.view === view) ? view : 'home';
+
+  function handleNav(viewName) {
+    setView(viewName);
+    setSidebarOpen(false);
+    if (viewName === 'scale' && activeMembership && (activeMembership.role === 'owner' || activeMembership.role === 'admin' || activeMembership.role === 'manager') && !isScaleOnboardingDone(activeMembership.company_id)) {
+      setShowScaleOnboarding(true);
+    }
+  }
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { balance: tokenBalance, loading: tokenLoading } = useTokenBalance();
+
+  if (loadingProfile) return <div className="loading-screen"><Brand compact /><p>Carregando seu perfil...</p></div>;
+
+  if (profileError) return <div className="loading-screen"><Brand compact /><p>Não foi possível carregar sua conta agora.</p><button className="auth-submit" onClick={() => setReloadKey((key) => key + 1)}>Tentar novamente</button></div>;
+
+  if (profile && profile.memberships.length === 0 && !profile.is_platform_admin) return <Onboarding session={session} pendingPlan={pendingPlan} onCreated={(targetView) => { if (targetView) sessionStorage.setItem('atentai-post-onboarding-view', targetView); window.location.reload(); }} onInviteAccept={() => { window.location.reload(); }} />;
+
+  if (activeView === 'company-admin' && activeMembership) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content" style={{ padding: '24px' }}><CompanyAdminPanel session={session} activeOrg={activeMembership} onSwitchView={() => setView('home')} /></main></div>;
+
+  if (activeView === 'platform-admin' && profile?.is_platform_admin) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content" style={{ padding: '24px' }}><PlatformAdminPanel onSwitchView={() => setView('home')} /><PlatformIntegrations /></main></div>;
+
+  return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content"><header className="topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Abrir menu"><Icon name="menu" size={22} /></button>{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<div className="topbar-spacer" /><div className="profile-area"><div className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</div><div className="profile-name">{profile?.display_name || (profile?.email ? profile.email.split('@')[0] : 'Minha conta')}</div></div></header>{!tokenLoading && <LowBalanceAlert balance={tokenBalance} onNavigate={setView} />}{activeView === 'home' && <HomeDashboard profile={profile} activeMembership={activeMembership} onNavigate={setView} />}{activeView === 'bolso' && <BolsoModule activeOrg={activeMembership} />}{activeView === 'scale' && <ScaleModule activeOrg={activeMembership} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'subscription' && <SubscriptionModule onNavigate={setView} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={setView} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}</main>{showScaleOnboarding && activeMembership && <ScaleOnboarding activeOrg={activeMembership} onComplete={() => setShowScaleOnboarding(false)} onSkip={() => setShowScaleOnboarding(false)} />}</div>;
+}
+
+function App() {
+  const [session, setSession] = useState(undefined);
+  const [authMode, setAuthMode] = useState(null);
+  const [pendingPlan, setPendingPlan] = useState(null);
+  const [recovering, setRecovering] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => { if (mounted) setSession(data.session); });
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!mounted) return;
+      if (event === 'PASSWORD_RECOVERY') setRecovering(true);
+      setSession(nextSession);
+    });
+    return () => { mounted = false; listener.subscription.unsubscribe(); };
+  }, []);
+
+  async function handleSignOut() { await supabase.auth.signOut(); }
+
+  if (window.location.pathname === '/privacidade') return <PrivacyPage />;
+  if (window.location.pathname === '/termos') return <TermsPage />;
+  if (session === undefined) return <div className="loading-screen"><Brand compact /><p>Preparando seu espaço...</p></div>;
+  if (session && recovering) return <PasswordUpdateScreen onDone={() => setRecovering(false)} />;
+  return <>{session ? <Suspense fallback={<div className="loading-screen"><Brand compact /><p>Carregando...</p></div>}><PrivateDashboard session={session} onSignOut={handleSignOut} pendingPlan={pendingPlan} /></Suspense> : <><PublicSite onAuth={(mode, p) => { setAuthMode(mode); setPendingPlan(p || null); }} />{authMode && <AuthPanel mode={authMode} onModeChange={setAuthMode} onClose={() => setAuthMode(null)} plan={pendingPlan} />}</>}</>;
+}
+
+export default App;

@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1794922127998,
+      "tag": "0000_atentai_part1_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1794922346254,
+      "tag": "0001_atentai_part2_platform",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794922426843,
+      "tag": "0002_atentai_part3_scale_whatsapp_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794922516116,
+      "tag": "0003_atentai_part4_pool_coupons_hardening",
+      "breakpoints": true
+    }
+  ]
+}
