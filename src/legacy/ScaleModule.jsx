@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from './lib/api';
 import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 import { REST_DAY_OPTIONS, restDayLabel } from './lib/scaleRestDays';
+import ScaleCrmTab from './ScaleCrmTab';
 
 function formatDate(dateStr) {
   return new Date(dateStr).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -23,6 +24,7 @@ const SHIFT_STATUS = {
 };
 
 const TABS_MANAGER = [
+  { key: 'crm', label: 'CRM da equipe' },
   { key: 'overview', label: 'Visão geral' },
   { key: 'agenda', label: 'Agenda' },
   { key: 'shifts', label: 'Turnos' },
@@ -41,7 +43,7 @@ const TABS_EMPLOYEE = [
 ];
 
 export default function ScaleModule({ activeOrg }) {
-  const [tab, setTab] = useState('agenda');
+  const [tab, setTab] = useState('crm');
   const [units, setUnits] = useState(null);
   const [selectedUnit, setSelectedUnit] = useState('');
   const [dataVersion, setDataVersion] = useState(0);
@@ -79,7 +81,7 @@ export default function ScaleModule({ activeOrg }) {
       <div className="module-header">
         <div>
           <span className="module-kicker">Gestão de equipe</span>
-          <h2>Atentai Escala</h2>
+          <h2>Atentai Escala 5x2</h2>
         </div>
         {units && units.length > 0 && <select value={selectedUnit} onChange={(e) => setSelectedUnit(e.target.value)} className="admin-select" style={{ height: 36 }}><option value="">Selecione a unidade...</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>}
       </div>
@@ -87,6 +89,7 @@ export default function ScaleModule({ activeOrg }) {
       {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma unidade cadastrada. Peça ao administrador para criar uma unidade.</p>}
       {selectedUnit && <>
         <nav className="admin-tabs">{tabs.map((t) => <button key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}</nav>
+        {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 
         {tab === 'overview' && <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} />}
         {tab === 'agenda' && <AgendaTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}

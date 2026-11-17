@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch, evolutionApiFetch } from './lib/api';
 
 // Global WhatsApp inbox for platform admins: conversations grouped by contact, across all organizations.
-export default function PlatformWhatsAppTab() {
+export default function PlatformWhatsAppTab({ companyId, moduleKey, contactPhone } = {}) {
   const [messages, setMessages] = useState(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
@@ -11,12 +11,16 @@ export default function PlatformWhatsAppTab() {
 
   const load = useCallback(async () => {
     try {
-      const res = await apiFetch('/platform/whatsapp-messages');
+      const params = new URLSearchParams();
+      if (companyId) params.set('company_id', companyId);
+      if (moduleKey) params.set('module_key', moduleKey);
+      if (contactPhone) params.set('phone', contactPhone);
+      const res = await apiFetch(`/platform/whatsapp-messages?${params}`);
       if (!res.ok) throw new Error();
       const body = await res.json();
       setMessages(body.data || []); setError('');
     } catch { setError('Não foi possível carregar as mensagens.'); setMessages((m) => m || []); }
-  }, []);
+  }, [companyId, moduleKey, contactPhone]);
 
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
 

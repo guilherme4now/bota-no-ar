@@ -1,0 +1,12 @@
+ALTER TABLE public.scale_employees ADD COLUMN phone text, ADD COLUMN job_title text NOT NULL DEFAULT '', ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE public.scale_employees ADD CONSTRAINT scale_employee_phone_format CHECK (phone IS NULL OR phone ~ '^[1-9][0-9]{9,14}$');
+CREATE UNIQUE INDEX scale_employee_phone_per_unit ON public.scale_employees(company_id,unit_id,phone) WHERE phone IS NOT NULL;
+CREATE INDEX scale_employee_phone_lookup ON public.scale_employees(company_id,phone) WHERE active;
+CREATE TABLE public.scale_crm_records (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), employee_id uuid NOT NULL REFERENCES public.scale_employees(id) ON DELETE CASCADE, company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE, stage text NOT NULL DEFAULT 'active' CHECK(stage IN ('onboarding','active','attention','inactive')), notes text NOT NULL DEFAULT '' CHECK(length(notes)<=4000), follow_up_at date, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz, UNIQUE(employee_id));
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.scale_crm_records TO authenticated;
+GRANT ALL ON public.scale_crm_records TO service_role;
+ALTER TABLE public.scale_crm_records ENABLE ROW LEVEL SECURITY;
+CREATE POLICY scale_crm_managers ON public.scale_crm_records FOR ALL TO authenticated USING (EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=scale_crm_records.company_id AND m.user_id=auth.uid() AND m.role IN ('owner','admin','manager'))) WITH CHECK (EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=scale_crm_records.company_id AND m.user_id=auth.uid() AND m.role IN ('owner','admin','manager')) AND EXISTS(SELECT 1 FROM public.scale_employees e WHERE e.id=scale_crm_records.employee_id AND e.company_id=scale_crm_records.company_id));
+CREATE INDEX scale_crm_company_idx ON public.scale_crm_records(company_id);
+CREATE OR REPLACE FUNCTION public.validate_scale_crm_record() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$ BEGIN IF NOT EXISTS(SELECT 1 FROM public.scale_employees WHERE id=NEW.employee_id AND company_id=NEW.company_id) THEN RAISE EXCEPTION 'Employee belongs to another company'; END IF; NEW.updated_at=now(); RETURN NEW; END $$;
+CREATE TRIGGER scale_crm_validate BEFORE INSERT OR UPDATE ON public.scale_crm_records FOR EACH ROW EXECUTE FUNCTION public.validate_scale_crm_record();

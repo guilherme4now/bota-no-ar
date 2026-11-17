@@ -29,6 +29,20 @@
       "when": 1794922516116,
       "tag": "0003_atentai_part4_pool_coupons_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1794946659694,
+      "tag": "0004_scale_employee_crm",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794946719340,
+      "tag": "0005_save_scale_crm_contact",
+      "breakpoints": true
     }
   ]
 }

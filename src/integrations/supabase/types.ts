@@ -692,6 +692,57 @@ export type Database = {
         }
         Relationships: []
       }
+      scale_crm_records: {
+        Row: {
+          company_id: string
+          created_at: string
+          deleted_at: string | null
+          employee_id: string
+          follow_up_at: string | null
+          id: string
+          notes: string
+          stage: string
+          updated_at: string
+        }
+        Insert: {
+          company_id: string
+          created_at?: string
+          deleted_at?: string | null
+          employee_id: string
+          follow_up_at?: string | null
+          id?: string
+          notes?: string
+          stage?: string
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          deleted_at?: string | null
+          employee_id?: string
+          follow_up_at?: string | null
+          id?: string
+          notes?: string
+          stage?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scale_crm_records_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "scale_crm_records_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: true
+            referencedRelation: "scale_employees"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       scale_employee_availability: {
         Row: {
           company_id: string
@@ -760,7 +811,10 @@ export type Database = {
           created_at: string
           display_name: string
           id: string
+          job_title: string
+          phone: string | null
           unit_id: string
+          updated_at: string
           user_id: string | null
         }
         Insert: {
@@ -769,7 +823,10 @@ export type Database = {
           created_at?: string
           display_name: string
           id?: string
+          job_title?: string
+          phone?: string | null
           unit_id: string
+          updated_at?: string
           user_id?: string | null
         }
         Update: {
@@ -778,7 +835,10 @@ export type Database = {
           created_at?: string
           display_name?: string
           id?: string
+          job_title?: string
+          phone?: string | null
           unit_id?: string
+          updated_at?: string
           user_id?: string | null
         }
         Relationships: [
@@ -2186,6 +2246,20 @@ export type Database = {
         Returns: number
       }
       revoke_invite: { Args: { p_invite_id: string }; Returns: undefined }
+      save_scale_crm_contact: {
+        Args: {
+          p_company_id: string
+          p_employee_id: string
+          p_follow_up: string
+          p_job: string
+          p_name: string
+          p_notes: string
+          p_phone: string
+          p_stage: string
+          p_unit_id: string
+        }
+        Returns: string
+      }
       set_company_module: {
         Args: { p_company_id: string; p_enabled: boolean; p_module_key: string }
         Returns: {

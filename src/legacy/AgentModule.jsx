@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from './lib/supabase';
+import { SCALE_AGENT_PRESENTATION } from './lib/scaleCrm';
 
 const CATEGORY_LABELS = {
   accounting: 'Contabilidade',
@@ -10,7 +11,7 @@ const CATEGORY_LABELS = {
 
 const MODULE_CONTEXTS = {
   bolso: { label: 'Atentai no Bolso', categories: ['accounting'], description: 'finanças pessoais, gastos, categorias, orçamento e organização financeira' },
-  escala: { label: 'Atentai Escala 5x2', categories: ['support', 'whatsapp'], description: 'turnos, equipe, jornada, conflitos, solicitações e comunicação de escala' },
+  escala: { label: 'Atentai Escala 5x2', categories: ['support', 'whatsapp'], description: 'atendimento interno dos funcionários, turnos, folgas e solicitações ao gestor pelo WhatsApp conectado' },
 };
 
 function formatBRL(cents) {
@@ -112,7 +113,10 @@ export default function AgentModule({ activeOrg }) {
   }
 
   const isTestMode = !subscription;
-  const availableAgents = agents?.filter((agent) => MODULE_CONTEXTS[moduleContext].categories.includes(agent.category)) || [];
+  const availableAgents = (agents?.filter((agent) => MODULE_CONTEXTS[moduleContext].categories.includes(agent.category)) || []).map((agent) => {
+    const presentation = moduleContext === 'escala' ? SCALE_AGENT_PRESENTATION[agent.slug] : null;
+    return presentation ? { ...agent, display_name: presentation.name, description: presentation.description } : agent;
+  });
   const activeContext = MODULE_CONTEXTS[moduleContext];
 
   if (!selectedAgent) {

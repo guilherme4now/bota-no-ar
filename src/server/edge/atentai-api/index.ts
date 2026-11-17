@@ -2,6 +2,7 @@
 import { Deno } from "../_shim";
 // Atentai API - updated for /me email + display_name
 import { createClient } from "../_shim";
+import { handleScaleCrm } from '../shared/scale-crm';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -270,20 +271,30 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
 
   if (req.method === "GET" && path === "/platform/whatsapp-messages") {
     const { data: isAdmin } = await context.client.rpc("is_platform_admin");
-    const svc = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     // Platform admins see every organization; owners/admins see only their own organizations.
     let companyIds: string[] | null = null;
     if (!isAdmin) {
-      const { data: own } = await svc.from("company_members").select("company_id").eq("user_id", context.userId).in("role", ["owner", "admin"]);
+      const { data: own, error: ownError } = await context.client.from("company_members").select("company_id").eq("user_id", context.userId).in("role", ["owner", "admin", "manager"]);
+      if (ownError) return response({ error: 'Access denied' }, 403);
       companyIds = (own ?? []).map((r: any) => r.company_id);
       if (companyIds.length === 0) return response({ error: "Access denied" }, 403);
     }
+    const serviceUrl = Deno.env.get('SUPABASE_URL');
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!serviceUrl || !serviceKey) throw new Error('Service unavailable');
+    const svc = createClient(serviceUrl, serviceKey);
     let q = svc
       .from("whatsapp_messages")
-      .select("id, instance_id, direction, remote_phone, body, status, created_at, whatsapp_instances(instance_name, connection_status), companies(name)")
+      .select("id, instance_id, direction, remote_phone, body, status, created_at, whatsapp_instances!inner(instance_name, connection_status, module_key), companies(name)")
       .order("created_at", { ascending: false })
       .limit(500);
     if (companyIds) q = q.in("tenant_id", companyIds);
+    const companyFilter = url.searchParams.get('company_id');
+    const moduleFilter = url.searchParams.get('module_key');
+    const phoneFilter = url.searchParams.get('phone');
+    if (companyFilter) q = q.eq('tenant_id', companyFilter);
+    if (moduleFilter) q = q.eq('whatsapp_instances.module_key', moduleFilter);
+    if (phoneFilter) q = q.eq('remote_phone', phoneFilter);
     const { data, error } = await q;
     if (error) return response({ error: "Could not load messages" }, 500);
     return response({ data: data ?? [] });
@@ -474,6 +485,8 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     if (error) throw error;
     return response({ data }, 201);
   }
+
+  if (path === '/scale/crm') return handleScaleCrm(req, context.client, context.userId);
 
   if (req.method === "POST" && path === "/scale/employees") {
     const companyId = getString(body.company_id, "company_id", 64);
