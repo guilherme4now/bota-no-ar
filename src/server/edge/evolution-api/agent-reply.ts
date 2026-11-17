@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { generateResponse } from "@lovable.dev/ai-gateway";
+import { BOLSO_PROMPT, ESCALA_PROMPT, WHATSAPP_STYLE } from "../shared/agent-prompts";
 import { AdminClient, encodeName, evolutionFetch, getEvolutionConfig, InstanceRow, log } from "./common";
 
 const RECENT_WINDOW_SECONDS = 300;
@@ -8,11 +9,8 @@ const FAILURE_MESSAGE = "Não consegui responder agora. Tente novamente em algun
 const STOP_KEYWORDS = ["PARAR", "STOP", "PAUSAR", "PAUSE", "SAIR", "UNSUBSCRIBE"];
 const STOP_MESSAGE = "Pronto, suas notificações do Atentai no Bolso foram pausadas. Para reativar, ative-as novamente no app.";
 
-const BOLSO_INSTRUCTIONS =
-  "MÓDULO ATENTAI NO BOLSO: responda somente dentro de finanças pessoais, gastos, categorias, orçamento, metas, alertas e organização financeira. Não invente lançamentos nem diga que alterou dados. Responda de forma curta e direta, ideal para WhatsApp.";
-
-const ESCALA_INSTRUCTIONS =
-  "MÓDULO ATENTAI ESCALA: responda somente dentro de escala de trabalho, turnos, jornadas 6x1 e 5x2, folgas, cobertura de equipe e organização de pessoal. Não invente escalas nem diga que alterou dados. Responda de forma curta e direta, ideal para WhatsApp.";
+const BOLSO_INSTRUCTIONS = BOLSO_PROMPT + WHATSAPP_STYLE;
+const ESCALA_INSTRUCTIONS = ESCALA_PROMPT + WHATSAPP_STYLE;
 
 const AGENT_CATEGORIES: Record<string, string[]> = {
   wallet: ["accounting"],
@@ -141,6 +139,28 @@ async function askModel(systemPrompt: string, userText: string): Promise<ModelAn
   return { reply: reply.trim(), promptTokens: data?.usage?.input_tokens ?? 0, completionTokens: data?.usage?.output_tokens ?? 0 };
 }
 
+async function isSenderAllowed(admin: AdminClient, instance: InstanceRow, moduleKey: string, userId: string): Promise<boolean> {
+  const { data: member, error } = await admin
+    .from("company_members")
+    .select("role")
+    .eq("company_id", instance.company_id)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  if (moduleKey === "wallet") return member?.role === "owner" || member?.role === "admin";
+  if (member) return true;
+  const { data: employee, error: empError } = await admin
+    .from("scale_employees")
+    .select("id")
+    .eq("company_id", instance.company_id)
+    .eq("user_id", userId)
+    .eq("active", true)
+    .limit(1)
+    .maybeSingle();
+  if (empError) throw empError;
+  return Boolean(employee);
+}
+
 export async function replyToInboundMessage(admin: AdminClient, instance: InstanceRow, phone: string, text: string): Promise<void> {
   const config = await getEvolutionConfig();
   const send = (message: string) =>
@@ -153,6 +173,15 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
   const userId = await findUserIdByPhone(admin, phone);
   if (!userId) {
     log("agent.sender_not_linked", { instanceName: instance.instance_name, moduleKey });
+    return;
+  }
+
+  // Who may talk to the agent on this number:
+  // - Bolso (personal): only the owner/admin of the company that connected the WhatsApp.
+  // - Escala (team): any member or employee of that company.
+  const allowed = await isSenderAllowed(admin, instance, moduleKey, userId);
+  if (!allowed) {
+    log("agent.sender_not_allowed", { instanceName: instance.instance_name, moduleKey });
     return;
   }
 

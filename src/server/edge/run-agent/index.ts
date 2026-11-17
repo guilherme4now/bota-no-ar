@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { Deno } from "../_shim";
+import { BOLSO_PROMPT, ESCALA_PROMPT } from "../shared/agent-prompts";
 import { generateResponse, GatewayError } from "@lovable.dev/ai-gateway";
 import { createClient } from "../_shim";
 
@@ -253,9 +254,7 @@ export const handler = (async (req: Request) => {
       return json({ error: "Modelo de IA nao configurado. Contate o administrador." }, 503);
     }
 
-    const moduleInstructions = moduleContext === "bolso"
-      ? "MÓDULO ATENTAI NO BOLSO: responda somente dentro de finanças pessoais, gastos, categorias, orçamento, metas, alertas e organização financeira. Não invente lançamentos nem diga que alterou dados. Quando a pergunta for sobre escalas, turnos ou equipe, explique que deve ser feita no módulo Atentai Escala 6×1."
-      : "MÓDULO ATENTAI ESCALA 6×1: responda somente dentro de turnos, equipes, jornadas, regras, conflitos, solicitações, unidades e comunicação de escala. Não invente turnos, regras legais ou alterações realizadas. Quando a pergunta for sobre gastos ou finanças pessoais, explique que deve ser feita no módulo Atentai no Bolso.";
+    const moduleInstructions = moduleContext === "bolso" ? BOLSO_PROMPT : ESCALA_PROMPT;
     const financeContext = moduleContext === "bolso" ? await buildMonthlyFinanceContext(client) : "";
     const scaleContext = moduleContext === "escala" ? await buildScaleContext(client, userId) : "";
     const systemPrompt = `${moduleInstructions}\n\n${financeContext}${scaleContext}${agent.instructions}\n\nLicense: ${agent.license_notice}`;
