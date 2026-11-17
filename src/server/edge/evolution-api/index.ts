@@ -16,8 +16,9 @@ import { handleWebhook } from "./webhook";
 async function route(req: Request): Promise<Response> {
   const admin = getAdminClient();
   const url = new URL(req.url);
-  const apiIndex = url.pathname.indexOf("/api/");
-  const path = (apiIndex >= 0 ? url.pathname.slice(apiIndex) : url.pathname).replace(/\/+$/, "");
+  const rel = url.pathname.replace(/^.*\/evolution-api(?=\/|$)/, "");
+  const apiIndex = rel.indexOf("/api/");
+  const path = (apiIndex >= 0 ? rel.slice(apiIndex) : rel).replace(/\/+$/, "");
   const segments = path.split("/").filter(Boolean);
 
   if (req.method === "POST" && path === "/api/webhooks/evolution") return handleWebhook(admin, req);
