@@ -52,7 +52,7 @@ export function LowBalanceAlert({ balance, onNavigate }) {
         <strong>{isZero ? 'Seus tokens acabaram' : 'Seus tokens estao acabando'}</strong>
         <span>{isZero ? 'Voce precisa de tokens para conversar com os agentes de IA.' : 'Saldo atual: ' + formatTokens(balance.balance_tokens) + ' tokens.'} Recarregue para continuar usando.</span>
       </div>
-      <button onClick={() => onNavigate('tokens')}>Recarregar</button>
+      <button onClick={() => { onNavigate('tokens'); setTimeout(() => document.getElementById('token-packages')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150); }}>Recarregar</button>
     </div>
   );
 }
@@ -169,7 +169,7 @@ export default function TokenBalanceModule({ onNavigate }) {
         </div>
       </section>
 
-      <section className="sub-usage-section">
+      <section className="sub-usage-section" id="token-packages">
         <h3 className="section-h3">Comprar pacotes de tokens</h3>
 
         <div className="coupon-input-row" style={{ marginBottom: 20 }}>
@@ -185,7 +185,7 @@ export default function TokenBalanceModule({ onNavigate }) {
           {couponError && <span className="auth-error" style={{ fontSize: 11 }}>{couponError}</span>}
         </div>
 
-        {purchaseMsg && <div className="auth-error" style={{ marginBottom: 16 }}>{purchaseMsg}</div>}
+        {purchaseMsg && <div className="auth-error" role="status" style={{ marginBottom: 16 }}>{purchaseMsg}</div>}
         <div className="token-packages-grid">
           {TOKEN_PACKAGES.map((pkg) => {
             const finalPrice = discountedPrice(pkg);
