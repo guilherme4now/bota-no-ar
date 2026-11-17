@@ -270,13 +270,21 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
 
   if (req.method === "GET" && path === "/platform/whatsapp-messages") {
     const { data: isAdmin } = await context.client.rpc("is_platform_admin");
-    if (!isAdmin) return response({ error: "Platform administrator access required" }, 403);
     const svc = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-    const { data, error } = await svc
+    // Platform admins see every organization; owners/admins see only their own organizations.
+    let companyIds: string[] | null = null;
+    if (!isAdmin) {
+      const { data: own } = await svc.from("company_members").select("company_id").eq("user_id", context.userId).in("role", ["owner", "admin"]);
+      companyIds = (own ?? []).map((r: any) => r.company_id);
+      if (companyIds.length === 0) return response({ error: "Access denied" }, 403);
+    }
+    let q = svc
       .from("whatsapp_messages")
       .select("id, instance_id, direction, remote_phone, body, status, created_at, whatsapp_instances(instance_name, connection_status), companies(name)")
       .order("created_at", { ascending: false })
       .limit(500);
+    if (companyIds) q = q.in("tenant_id", companyIds);
+    const { data, error } = await q;
     if (error) return response({ error: "Could not load messages" }, 500);
     return response({ data: data ?? [] });
   }

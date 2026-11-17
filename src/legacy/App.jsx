@@ -406,7 +406,9 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
     { label: 'Teste WhatsApp', icon: 'chat', view: 'whatsapp-test' },
   ].filter((item) => !item.moduleKey || enabledModuleKeys.includes(item.moduleKey));
   if (activeMembership && (activeMembership.role === 'owner' || activeMembership.role === 'admin')) navItems.push({ label: 'Organização', icon: 'building', view: 'company-admin' });
-  if (profile?.is_platform_admin) { navItems.push({ label: 'Chat WhatsApp', icon: 'chat', view: 'whatsapp-inbox' }); navItems.push({ label: 'Plataforma', icon: 'shield', view: 'platform-admin' }); }
+  const canSeeInbox = profile?.is_platform_admin || (activeMembership && (activeMembership.role === 'owner' || activeMembership.role === 'admin'));
+  if (canSeeInbox) navItems.splice(1, 0, { label: 'Chat WhatsApp', icon: 'chat', view: 'whatsapp-inbox' });
+  if (profile?.is_platform_admin) { navItems.push({ label: 'Plataforma', icon: 'shield', view: 'platform-admin' }); }
   const activeView = navItems.some((item) => item.view === view) ? view : 'home';
 
   function handleNav(viewName) {

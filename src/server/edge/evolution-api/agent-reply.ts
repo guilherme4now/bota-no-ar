@@ -1,8 +1,7 @@
 // @ts-nocheck
-import { Deno } from "../_shim";
+import { generateResponse } from "@lovable.dev/ai-gateway";
 import { AdminClient, encodeName, evolutionFetch, getEvolutionConfig, InstanceRow, log } from "./common";
 
-const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const RECENT_WINDOW_SECONDS = 300;
 const UNAVAILABLE_MESSAGE = "O assistente não está disponível no momento. Tente novamente mais tarde.";
 const FAILURE_MESSAGE = "Não consegui responder agora. Tente novamente em alguns instantes.";
@@ -129,33 +128,17 @@ async function buildScaleContext(admin: AdminClient, userId: string, companyId: 
 }
 
 async function askModel(systemPrompt: string, userText: string): Promise<ModelAnswer> {
-  const apiKey = Deno.env.get("OPENAI_API_KEY");
-  if (!apiKey) throw new Error("OPENAI_API_KEY is not configured");
-
-  const res = await fetch(OPENAI_URL, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "gpt-4o-mini",
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userText.slice(0, 4000) },
-      ],
-      max_tokens: 800,
-      temperature: 0.7,
-    }),
-    signal: AbortSignal.timeout(25000),
-  });
-  if (!res.ok) throw new Error(`OpenAI responded with status ${res.status}`);
-
-  const data = await res.json();
-  const reply = data.choices?.[0]?.message?.content;
+  // Lovable AI Gateway (no provider key needed).
+  const data: any = await generateResponse({
+    model: "openai/gpt-6-astra",
+    instructions: systemPrompt,
+    input: [{ role: "user", content: userText.slice(0, 4000) }],
+    max_output_tokens: 800,
+  } as any);
+  const reply = (data?.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
+    .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("");
   if (typeof reply !== "string" || reply.trim().length === 0) throw new Error("Empty model reply");
-  return {
-    reply: reply.trim(),
-    promptTokens: data.usage?.prompt_tokens ?? 0,
-    completionTokens: data.usage?.completion_tokens ?? 0,
-  };
+  return { reply: reply.trim(), promptTokens: data?.usage?.input_tokens ?? 0, completionTokens: data?.usage?.output_tokens ?? 0 };
 }
 
 export async function replyToInboundMessage(admin: AdminClient, instance: InstanceRow, phone: string, text: string): Promise<void> {
