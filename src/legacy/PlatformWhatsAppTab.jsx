@@ -8,6 +8,7 @@ export default function PlatformWhatsAppTab({ companyId, moduleKey, contactPhone
   const [selected, setSelected] = useState(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [contactInstance, setContactInstance] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -16,6 +17,10 @@ export default function PlatformWhatsAppTab({ companyId, moduleKey, contactPhone
       if (moduleKey) params.set('module_key', moduleKey);
       if (contactPhone) params.set('phone', contactPhone);
       const res = await apiFetch(`/platform/whatsapp-messages?${params}`);
+      if (companyId && moduleKey && contactPhone) {
+        const instanceRes = await evolutionApiFetch(`/api/evolution/instances?company_id=${companyId}&module_key=${moduleKey}`);
+        if (instanceRes.ok) { const instanceBody = await instanceRes.json(); setContactInstance(instanceBody.instance); }
+      }
       if (!res.ok) throw new Error();
       const body = await res.json();
       setMessages(body.data || []); setError('');
@@ -34,11 +39,12 @@ export default function PlatformWhatsAppTab({ companyId, moduleKey, contactPhone
     return [...map.values()];
   }, [messages]);
 
-  const current = threads.find((t) => t.key === selected) || null;
+  const current = threads.find((t) => t.key === selected) || (contactPhone && contactInstance ? { instanceId: contactInstance.id, phone: contactPhone, org: 'Equipe · Escala', items: threads.find((t) => t.phone === contactPhone)?.items || [] } : null);
 
   async function send(e) {
     e.preventDefault();
     if (!current || !text.trim()) return;
+    if (contactPhone && !window.confirm(`Enviar esta mensagem para +${current.phone}?\n\n${text.trim()}`)) return;
     setSending(true); setError('');
     try {
       const res = await evolutionApiFetch('/api/evolution/messages/send', { method: 'POST', body: JSON.stringify({ instance_id: current.instanceId, number: current.phone, text: text.trim() }) });
@@ -53,7 +59,7 @@ export default function PlatformWhatsAppTab({ companyId, moduleKey, contactPhone
     <div className="wa-inbox-grid">
       <aside className="wa-inbox-list" aria-label="Conversas">
         {messages === null && <p className="empty-state">Carregando...</p>}
-        {messages?.length === 0 && <p className="empty-state">Nenhuma mensagem ainda. Conecte um WhatsApp para começar.</p>}
+        {messages?.length === 0 && <p className="empty-state">{contactPhone ? 'Sem histórico para este funcionário.' : 'Nenhuma mensagem ainda.'}</p>}
         {threads.map((t) => <button key={t.key} className={'wa-thread ' + (t.key === selected ? 'active' : '')} onClick={() => setSelected(t.key)}>
           <strong>+{t.phone}</strong><span className="wa-thread-org">{t.org}</span><span className="wa-thread-last">{t.last.body || '[mídia]'}</span>
         </button>)}

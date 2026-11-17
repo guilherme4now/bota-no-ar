@@ -104,6 +104,7 @@ async function walletSummary(context: RequestContext, url: URL): Promise<Respons
 async function handle(context: RequestContext, req: Request): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^.*\/(?:functions\/v1\/)?atentai-api/, "").replace(/\/$/, "") || "/";
+  if (path === '/scale/crm') return handleScaleCrm(req, context.client, context.userId);
   const body = req.method === "GET" ? {} : await parseBody(req);
 
   if (req.method === "GET" && path === "/me") {
@@ -485,8 +486,6 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     if (error) throw error;
     return response({ data }, 201);
   }
-
-  if (path === '/scale/crm') return handleScaleCrm(req, context.client, context.userId);
 
   if (req.method === "POST" && path === "/scale/employees") {
     const companyId = getString(body.company_id, "company_id", 64);
