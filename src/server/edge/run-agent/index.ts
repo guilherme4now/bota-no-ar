@@ -4,6 +4,7 @@ import { BOLSO_PROMPT, ESCALA_PROMPT } from "../shared/agent-prompts";
 import { generateResponse, GatewayError } from "@lovable.dev/ai-gateway";
 import { createClient } from "../_shim";
 import { normalizeAgentText } from '../../../lib/agent-text';
+import { relationRows } from '../../../lib/agent-context';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -42,7 +43,7 @@ async function buildScaleContext(client: any, userId: string): Promise<string> {
   const membership = memberships[0];
   const companyId = membership.company_id;
   const companyName = membership.companies?.name ?? "Organização";
-  const units = membership.company_units ?? [];
+  const units = relationRows(membership.company_units);
 
   // Fetch employees for this company
   const { data: employees, error: empError } = await client
