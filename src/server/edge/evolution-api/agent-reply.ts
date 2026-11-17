@@ -109,7 +109,7 @@ async function askModel(systemPrompt: string, userText: string): Promise<ModelAn
   const reply = (data?.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
     .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("");
   if (typeof reply !== "string" || reply.trim().length === 0) throw new Error("Empty model reply");
-  return { reply: reply.trim(), promptTokens: data?.usage?.input_tokens ?? 0, completionTokens: data?.usage?.output_tokens ?? 0 };
+  return { reply: reply.replace(/[*_`#~]+/g, "").replace(/^\s*-\s+/gm, "").trim(), promptTokens: data?.usage?.input_tokens ?? 0, completionTokens: data?.usage?.output_tokens ?? 0 };
 }
 
 async function isSenderAllowed(admin: AdminClient, instance: InstanceRow, moduleKey: string, userId: string): Promise<boolean> {
