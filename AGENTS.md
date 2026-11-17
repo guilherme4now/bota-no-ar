@@ -34,3 +34,4 @@ use the editor.
 - Agent replies (run-agent) use the Lovable AI Gateway SDK (@lovable.dev/ai-gateway), not OpenAI directly, so no provider key is needed.
 - Employee CRM extends the existing scale employees; manager-authorized transactional RPC saves contact and follow-up together to prevent partial records.
 - Scale WhatsApp resolves active employees by company and normalized phone, using only their published shifts in employee context to preserve team privacy.
+- Both agent channels enforce plain-text output through the shared normalizer; module prompts are authoritative rather than conflicting generic registry instructions.

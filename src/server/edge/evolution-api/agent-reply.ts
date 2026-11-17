@@ -3,6 +3,7 @@ import { generateResponse } from "@lovable.dev/ai-gateway";
 import { BOLSO_PROMPT, ESCALA_PROMPT, WHATSAPP_STYLE } from "../shared/agent-prompts";
 import { AdminClient, encodeName, evolutionFetch, getEvolutionConfig, InstanceRow, log } from "./common";
 import { normalizeEmployeePhone } from '../../../legacy/lib/scaleCrm';
+import { normalizeAgentText } from '../../../lib/agent-text';
 
 const RECENT_WINDOW_SECONDS = 300;
 const UNAVAILABLE_MESSAGE = "O assistente não está disponível no momento. Tente novamente mais tarde.";
@@ -109,7 +110,7 @@ async function askModel(systemPrompt: string, userText: string): Promise<ModelAn
   const reply = (data?.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
     .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("");
   if (typeof reply !== "string" || reply.trim().length === 0) throw new Error("Empty model reply");
-  return { reply: reply.replace(/[*_`#~]+/g, "").replace(/^\s*-\s+/gm, "").trim(), promptTokens: data?.usage?.input_tokens ?? 0, completionTokens: data?.usage?.output_tokens ?? 0 };
+  return { reply: normalizeAgentText(reply), promptTokens: data?.usage?.input_tokens ?? 0, completionTokens: data?.usage?.output_tokens ?? 0 };
 }
 
 async function isSenderAllowed(admin: AdminClient, instance: InstanceRow, moduleKey: string, userId: string): Promise<boolean> {
@@ -202,7 +203,7 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
     const dataContext = moduleKey === "scale"
       ? await buildScaleContext(admin, instance.company_id, employee?.id || null, manager)
       : await buildFinanceContext(admin, userId);
-    const systemPrompt = `${moduleInstructions}\n\n${dataContext}${agent.instructions}\n\nLicense: ${agent.license_notice ?? ""}`;
+    const systemPrompt = `${moduleInstructions}\n\n${dataContext}\nLicense: ${agent.license_notice ?? ""}`;
     const answer = await askModel(systemPrompt, text);
     await send(answer.reply);
 

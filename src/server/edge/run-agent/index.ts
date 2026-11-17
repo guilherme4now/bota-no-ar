@@ -3,6 +3,7 @@ import { Deno } from "../_shim";
 import { BOLSO_PROMPT, ESCALA_PROMPT } from "../shared/agent-prompts";
 import { generateResponse, GatewayError } from "@lovable.dev/ai-gateway";
 import { createClient } from "../_shim";
+import { normalizeAgentText } from '../../../lib/agent-text';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -257,7 +258,7 @@ export const handler = (async (req: Request) => {
     const moduleInstructions = moduleContext === "bolso" ? BOLSO_PROMPT : ESCALA_PROMPT;
     const financeContext = moduleContext === "bolso" ? await buildMonthlyFinanceContext(client) : "";
     const scaleContext = moduleContext === "escala" ? await buildScaleContext(client, userId) : "";
-    const systemPrompt = `${moduleInstructions}\n\n${financeContext}${scaleContext}${agent.instructions}\n\nLicense: ${agent.license_notice}`;
+    const systemPrompt = `Especialidade auxiliar: ${agent.display_name}.\n${moduleInstructions}\n\n${financeContext}${scaleContext}\nLicense: ${agent.license_notice}`;
     const messages = [
       { role: "system", content: systemPrompt },
       ...conversationHistory.slice(-10).map((h: any) => ({
@@ -333,7 +334,7 @@ export const handler = (async (req: Request) => {
     }
 
     return json({
-      reply,
+      reply: normalizeAgentText(reply),
       agent: agent.display_name,
       agent_slug: agentSlug,
       tokens_used: totalTokens,
