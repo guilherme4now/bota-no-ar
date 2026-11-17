@@ -31,3 +31,4 @@ use the editor.
 
 - The original AtentAI React app lives in `src/legacy/` and renders client-only via `src/components/LegacyShell.tsx`; keep it isolated so SSR never imports browser-only code.
 - Former Supabase Edge Functions run as TanStack server routes through `src/routes/api/public/fn/$.ts` → `src/server/edge/*` (with `_shim.ts` providing Deno env/createClient compatibility); each function authenticates its own callers.
+- Agent replies (run-agent) use the Lovable AI Gateway SDK (@lovable.dev/ai-gateway), not OpenAI directly, so no provider key is needed.

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { Deno } from "../_shim";
+import { generateResponse, GatewayError } from "@lovable.dev/ai-gateway";
 import { createClient } from "../_shim";
 
 const corsHeaders = {
@@ -248,8 +249,7 @@ export const handler = (async (req: Request) => {
     }
 
     // 4. Call OpenAI with the agent's instructions
-    const openaiKey = Deno.env.get("OPENAI_API_KEY");
-    if (!openaiKey) {
+    if (!process.env.LOVABLE_API_KEY) {
       return json({ error: "Modelo de IA nao configurado. Contate o administrador." }, 503);
     }
 
@@ -284,33 +284,31 @@ export const handler = (async (req: Request) => {
     }
     reservation = { userId, tokens: maxTokens, agentSlug };
 
-    const openaiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${openaiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages,
-        max_tokens: maxTokens,
-        temperature: 0.7,
-      }),
-    });
-
-    if (!openaiResponse.ok) {
-      const errBody = await openaiResponse.text();
-      console.error("OpenAI API error", { status: openaiResponse.status, body: errBody.slice(0, 200) });
+    // Lovable AI Gateway (Responses surface). System prompt goes in `instructions`.
+    let aiData: any;
+    try {
+      aiData = await generateResponse({
+        model: "openai/gpt-6-astra",
+        instructions: systemPrompt,
+        input: messages.slice(1).map((m) => ({ role: m.role, content: m.content })),
+        max_output_tokens: maxTokens,
+      } as any);
+    } catch (err) {
+      console.error("AI gateway error", err instanceof GatewayError ? { code: err.code, status: err.httpStatus } : String(err));
       await releaseReservation(userId, maxTokens, agentSlug);
       reservation = null;
       await releaseClaim(claimedRequestId);
       return json({ error: "Erro ao comunicar com o modelo de IA" }, 502);
     }
 
-    const openaiData = await openaiResponse.json();
-    const reply = openaiData.choices?.[0]?.message?.content ?? "";
-    const promptTokens = openaiData.usage?.prompt_tokens ?? 0;
-    const completionTokens = openaiData.usage?.completion_tokens ?? 0;
+    const reply = (aiData?.output ?? [])
+      .filter((o: any) => o.type === "message")
+      .flatMap((o: any) => o.content ?? [])
+      .filter((c: any) => c.type === "output_text")
+      .map((c: any) => c.text)
+      .join("") || aiData?.output_text || "";
+    const promptTokens = aiData?.usage?.input_tokens ?? 0;
+    const completionTokens = aiData?.usage?.output_tokens ?? 0;
     const totalTokens = promptTokens + completionTokens;
 
     // 5. Log usage (per user, per agent)

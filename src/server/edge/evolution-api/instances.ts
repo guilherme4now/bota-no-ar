@@ -36,7 +36,12 @@ async function loadInstanceForUser(admin: AdminClient, userId: string, instanceI
     .eq("user_id", userId)
     .maybeSingle();
   if (membershipError) throw membershipError;
+  let isPlatformAdmin = false;
   if (!membership) {
+    const { data: pa } = await admin.from("platform_admins").select("user_id").eq("user_id", userId).maybeSingle();
+    isPlatformAdmin = !!pa;
+  }
+  if (!membership && !isPlatformAdmin) {
     log("instance.access_denied", { userId, instanceId });
     throw new HttpError(404, "Instância não encontrada.");
   }
