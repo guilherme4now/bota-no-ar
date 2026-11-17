@@ -72,3 +72,10 @@
     transition: none;
   }
 }
+
+.whatsapp-highlight{max-width:1100px;margin:48px auto;padding:40px 24px;border-radius:24px;text-align:center;background:linear-gradient(135deg,rgba(37,211,102,.14),rgba(37,211,102,.04));border:1px solid rgba(37,211,102,.35)}
+.whatsapp-highlight h2{font-size:clamp(1.6rem,3vw,2.4rem);margin:12px 0}
+.whatsapp-highlight>p{max-width:640px;margin:0 auto 28px;opacity:.85}
+.wa-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-bottom:28px;text-align:left}
+.wa-card{padding:20px;border-radius:16px;background:rgba(255,255,255,.04);border:1px solid rgba(37,211,102,.25);display:flex;flex-direction:column;gap:6px}
+.wa-card span{opacity:.8;font-size:.95rem}
