@@ -9,8 +9,8 @@ export default function AppSidebar({ navItems, view, isOpen, onNavigate, onSignO
     <aside className={`sidebar ${isOpen ? 'is-open' : ''} ${collapsed ? 'is-collapsed' : ''}`}>
       <div className="sidebar-brand">
         <div className="sidebar-logo-wrap">
-          <img src="/Logo_AtentAI_em_Verde_Lima.png" alt="AtentAI" className="sidebar-logo-full" />
-          <img src="/Logo_AtentAI_com_Icone_Verde_Lima.png" alt="" aria-hidden="true" className="sidebar-logo-icon" />
+          <img src="/__l5e/assets-v1/4ee5e1aa-f106-4304-ba9f-48bbbf768c96/atentai_logo.webp" alt="AtentAI" className="sidebar-logo-full" />
+          <img src="/favicon.png" alt="" aria-hidden="true" className="sidebar-logo-icon" />
         </div>
         <button className="sidebar-toggle" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'} aria-expanded={!collapsed}>
           <Icon name="menu" size={18} />
