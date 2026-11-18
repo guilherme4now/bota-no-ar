@@ -71,6 +71,13 @@
       "when": 1795007746713,
       "tag": "0009_scale_week_rest_validation",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795008031476,
+      "tag": "0010_scale_fixed_rest_guard",
+      "breakpoints": true
     }
   ]
 }

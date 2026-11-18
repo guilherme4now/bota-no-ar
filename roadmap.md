@@ -1,7 +1,8 @@
 # Escala 5x2
 - [x] Fase 1 do anexo: configuração conversacional persistente, CRM sem duplicação, setores, cargos, turnos, preferências e painel inicial — retomada e conclusão verificadas na conta de teste.
 - [x] Fase 2 principal: cobertura por dia/turno, vínculo equipe-setor, geração semanal 5x2, prévia editável, salvamento e publicação confirmada — fluxo validado com dois colaboradores, versão publicada bloqueada.
-- [ ] Fase 2 complementar: aprovação de folgas fixas/mistas, reedição por nova versão, equilíbrio histórico de preferências e cobertura de feriados — próximo incremento, não suportados pelo gerador atual.
+- [x] Aprovação de folgas fixas/mistas por colaborador, respeitadas na geração, revisão e proteção da publicação — persistência e geração verificadas na conta de teste, sem publicar nem enviar mensagens.
+- [ ] Fase 2 complementar: reedição por nova versão, equilíbrio histórico de preferências e cobertura de feriados.
 - [ ] Fase 3: férias, indisponibilidades aprovadas, custos, horas extras e relatórios — depende da Fase 2.
 - [ ] Fase 4: notificações, consentimento, confirmação e follow-up WhatsApp — depende da publicação e conexão real.
 - [ ] Fase 5: ações confirmadas pelo assistente, sugestões e análise de convenção coletiva — depende das operações anteriores.

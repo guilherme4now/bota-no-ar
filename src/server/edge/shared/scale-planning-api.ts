@@ -3,10 +3,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { addDays, format, parseISO } from 'date-fns';
 import { completionIssues, setupAnswersSchema } from '../../../lib/scale-setup';
-import { analyzePlan, assignmentSchema, coverageSchema, weekDates, type PlanningContext } from '../../../lib/scale-planning';
+import { analyzePlan, assignmentSchema, completeCoverage, coverageSchema, weekDates, type PlanningContext } from '../../../lib/scale-planning';
 import { generatePlan } from './scale-generator';
+import { restConfigurationIssues } from '../../../lib/scale-rest';
 const scope=z.object({company_id:z.string().uuid(),unit_id:z.string().uuid()});
-const inputSchema=scope.extend({action:z.enum(['configure','generate','save','publish']),confirmed:z.boolean().default(false),period_start:z.string().optional(),coverage:coverageSchema.optional(),employee_shifts:z.record(z.string().uuid(),z.array(z.string().uuid()).max(8)).optional(),setup_version:z.number().int().optional(),plan_id:z.string().uuid().nullable().optional(),version:z.number().int().optional(),assignments:z.array(assignmentSchema).max(280).optional(),variation:z.number().int().min(0).max(20).default(0)});
+const inputSchema=scope.extend({action:z.enum(['configure','generate','save','publish']),confirmed:z.boolean().default(false),period_start:z.string().optional(),coverage:coverageSchema.optional(),employee_shifts:z.record(z.string().uuid(),z.array(z.string().uuid()).max(8)).optional(),rest_mode:setupAnswersSchema.shape.rest_mode.optional(),fixed_rest_days:setupAnswersSchema.shape.fixed_rest_days.optional(),setup_version:z.number().int().optional(),plan_id:z.string().uuid().nullable().optional(),version:z.number().int().optional(),assignments:z.array(assignmentSchema).max(280).optional(),variation:z.number().int().min(0).max(20).default(0)});
 async function loadContext(client:SupabaseClient,companyId:string,unitId:string,monday?:string):Promise<PlanningContext>{
  const [setup,unit,employees,availability,requests,rules]=await Promise.all([
  client.from('scale_setup_configs').select('*').eq('unit_id',unitId).eq('company_id',companyId).maybeSingle(),client.from('company_units').select('timezone').eq('id',unitId).eq('company_id',companyId).single(),client.from('scale_employees').select('id,display_name,active').eq('unit_id',unitId).eq('company_id',companyId),client.from('scale_employee_availability').select('employee_id,day_of_week,start_time,end_time,is_available').eq('unit_id',unitId).eq('company_id',companyId),client.from('scale_shift_requests').select('requester_employee_id,requested_starts_at,requested_ends_at,request_type').eq('unit_id',unitId).eq('company_id',companyId).eq('status','approved').in('request_type',['time_off','unavailability']),client.from('scale_rules').select('*').eq('unit_id',unitId).eq('company_id',companyId).eq('is_current',true).maybeSingle()]);
@@ -31,7 +32,11 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
    if(!body.coverage||!body.employee_shifts||body.setup_version!==c.setup_version)throw new Error('Configuração mudou. Reabra a cobertura.');
    if(body.coverage.some(r=>!c.answers.shifts.some(sh=>sh.id===r.shift_id)||!c.answers.operating_days.includes(r.day)))throw new Error('Cobertura inválida para os turnos e dias configurados.');
    for(const [id,ids]of Object.entries(body.employee_shifts))if(!c.answers.employee_ids.includes(id)||ids.some(x=>!c.answers.shifts.some(sh=>sh.id===x)))throw new Error('Vínculo de equipe e turno inválido.');
-   const answers={...c.answers,coverage:body.coverage,employee_shifts:body.employee_shifts};const result=await client.from('scale_setup_configs').update({answers}).eq('unit_id',s.unit_id).eq('version',body.setup_version).select('id').maybeSingle();if(result.error||!result.data)throw new Error('Não foi possível salvar a cobertura.');return Response.json({data:true});
+   const answers={...c.answers,coverage:body.coverage,employee_shifts:body.employee_shifts,rest_mode:body.rest_mode??c.answers.rest_mode,fixed_rest_days:body.fixed_rest_days??c.answers.fixed_rest_days};
+   if(!completeCoverage(answers))throw new Error('Complete a cobertura de todos os dias e turnos.');
+   if(Object.keys(answers.fixed_rest_days).some(id=>!answers.employee_ids.includes(id)))throw new Error('Folga fixa de colaborador fora da configuração.');
+   if(restConfigurationIssues(answers,c.employees.filter(e=>e.active&&answers.employee_ids.includes(e.id)).map(e=>e.id)).length)throw new Error('Confirme os dias de folga fixa de cada colaborador.');
+   const result=await client.from('scale_setup_configs').update({answers}).eq('unit_id',s.unit_id).eq('company_id',s.company_id).eq('version',body.setup_version).select('id').maybeSingle();if(result.error||!result.data)throw new Error('Não foi possível salvar a cobertura.');return Response.json({data:true});
   }
   if(!body.period_start)throw new Error('Selecione a semana.');weekDates(body.period_start);
   if(!c.answers.coverage.length)throw new Error('Configure a cobertura mínima e ideal antes de gerar.');
