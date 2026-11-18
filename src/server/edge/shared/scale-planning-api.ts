@@ -1,0 +1,48 @@
+import type { Json } from '../../../integrations/supabase/types';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { z } from 'zod';
+import { addDays, format, parseISO } from 'date-fns';
+import { completionIssues, setupAnswersSchema } from '../../../lib/scale-setup';
+import { analyzePlan, assignmentSchema, coverageSchema, weekDates, type PlanningContext } from '../../../lib/scale-planning';
+import { generatePlan } from './scale-generator';
+const scope=z.object({company_id:z.string().uuid(),unit_id:z.string().uuid()});
+const inputSchema=scope.extend({action:z.enum(['configure','generate','save','publish']),confirmed:z.boolean().default(false),period_start:z.string().optional(),coverage:coverageSchema.optional(),employee_shifts:z.record(z.string().uuid(),z.array(z.string().uuid()).max(8)).optional(),setup_version:z.number().int().optional(),plan_id:z.string().uuid().nullable().optional(),version:z.number().int().optional(),assignments:z.array(assignmentSchema).max(280).optional(),variation:z.number().int().min(0).max(20).default(0)});
+async function loadContext(client:SupabaseClient,companyId:string,unitId:string,monday?:string):Promise<PlanningContext>{
+ const [setup,unit,employees,availability,requests,rules]=await Promise.all([
+ client.from('scale_setup_configs').select('*').eq('unit_id',unitId).eq('company_id',companyId).maybeSingle(),client.from('company_units').select('timezone').eq('id',unitId).eq('company_id',companyId).single(),client.from('scale_employees').select('id,display_name,active').eq('unit_id',unitId).eq('company_id',companyId),client.from('scale_employee_availability').select('employee_id,day_of_week,start_time,end_time,is_available').eq('unit_id',unitId).eq('company_id',companyId),client.from('scale_shift_requests').select('requester_employee_id,requested_starts_at,requested_ends_at,request_type').eq('unit_id',unitId).eq('company_id',companyId).eq('status','approved').in('request_type',['time_off','unavailability']),client.from('scale_rules').select('*').eq('unit_id',unitId).eq('company_id',companyId).eq('is_current',true).maybeSingle()]);
+ for(const result of [setup,unit,employees,availability,requests,rules])if(result.error)throw new Error('Não foi possível consultar todos os dados da escala.');
+ if(!unit.data)throw new Error('Unidade não encontrada.');
+ if(!setup.data||setup.data.status!=='completed')throw new Error('Conclua a configuração guiada antes de planejar.');
+ const answers=setupAnswersSchema.parse(setup.data.answers);const issues=completionIssues(answers);if(issues.length)throw new Error(issues.join(' '));
+ let existing:PlanningContext['existing']=[];
+ if(monday){const dates=weekDates(monday);const from=format(addDays(parseISO(monday),-7),'yyyy-MM-dd');const to=format(addDays(parseISO(dates[6]||monday),8),'yyyy-MM-dd');const result=await client.from('scale_shifts').select('employee_id,starts_at,ends_at,break_minutes,status').eq('unit_id',unitId).eq('company_id',companyId).neq('status','cancelled').gte('ends_at',from).lte('starts_at',to);if(result.error)throw new Error('Não foi possível verificar turnos existentes.');existing=result.data||[];}
+ const r=rules.data;if(r&&monday&&(r.effective_from>monday||(r.effective_to&&r.effective_to<(weekDates(monday)[6]||monday))))throw new Error('A regra atual de jornada não cobre toda a semana. Revise a vigência.');
+ return {answers,employees:employees.data||[],availability:availability.data||[],absences:requests.data||[],existing,timezone:unit.data.timezone,setup_version:setup.data.version,rules:{daily:Math.min(answers.daily_minutes,r?.daily_max_minutes??answers.daily_minutes),weekly:Math.min(answers.weekly_minutes,r?.weekly_max_minutes??answers.weekly_minutes),rest:r?.min_rest_minutes??660,pause:r?.min_intrajourney_break_minutes??60,weeklyRest:r?.weekly_rest_minutes??1440,restDay:r?.rest_day??'flexible'}};
+}
+export async function handleScalePlanning(req:Request,client:SupabaseClient,userId:string):Promise<Response>{
+ try{
+  const url=new URL(req.url);const raw=req.method==='GET'?Object.fromEntries(url.searchParams):await req.json();const s=scope.parse(raw);
+  const {data:allowed,error}=await client.rpc('has_company_access',{p_company_id:s.company_id,p_unit_id:s.unit_id,p_manager_only:true});if(error||!allowed)return Response.json({error:'Apenas gestores autorizados desta unidade.'},{status:403});
+  if(req.method==='GET'){const context=await loadContext(client,s.company_id,s.unit_id);const plans=await client.from('scale_weekly_plans').select('*').eq('company_id',s.company_id).eq('unit_id',s.unit_id).is('deleted_at',null).order('created_at',{ascending:false}).limit(20);if(plans.error)throw new Error('Não foi possível ler propostas.');return Response.json({data:{context,plans:plans.data||[]}});}
+  if(req.method!=='POST')return Response.json({error:'Método não permitido.'},{status:405});
+  const body=inputSchema.parse(raw);if(body.action!=='generate'&&!body.confirmed)return Response.json({error:'Confirme a ação antes de salvar ou publicar.'},{status:400});
+  const c=await loadContext(client,s.company_id,s.unit_id,body.period_start);
+  if(body.action==='configure'){
+   if(!body.coverage||!body.employee_shifts||body.setup_version!==c.setup_version)throw new Error('Configuração mudou. Reabra a cobertura.');
+   if(body.coverage.some(r=>!c.answers.shifts.some(sh=>sh.id===r.shift_id)||!c.answers.operating_days.includes(r.day)))throw new Error('Cobertura inválida para os turnos e dias configurados.');
+   for(const [id,ids]of Object.entries(body.employee_shifts))if(!c.answers.employee_ids.includes(id)||ids.some(x=>!c.answers.shifts.some(sh=>sh.id===x)))throw new Error('Vínculo de equipe e turno inválido.');
+   const answers={...c.answers,coverage:body.coverage,employee_shifts:body.employee_shifts};const result=await client.from('scale_setup_configs').update({answers}).eq('unit_id',s.unit_id).eq('version',body.setup_version).select('id').maybeSingle();if(result.error||!result.data)throw new Error('Não foi possível salvar a cobertura.');return Response.json({data:true});
+  }
+  if(!body.period_start)throw new Error('Selecione a semana.');weekDates(body.period_start);
+  if(!c.answers.coverage.length)throw new Error('Configure a cobertura mínima e ideal antes de gerar.');
+  if(body.action==='generate')return Response.json({data:{summary:generatePlan(body.period_start,c,body.variation),context:c,setup_version:c.setup_version}});
+  if(body.setup_version!==c.setup_version)throw new Error('A configuração mudou. Gere uma nova prévia.');
+  const assignments=body.assignments;if(!assignments?.length)throw new Error('Prévia vazia.');
+  const summary={...analyzePlan(assignments,body.period_start,c),context:c};if(body.action==='publish'&&summary.issues.length)return Response.json({error:'Resolva os conflitos antes de publicar.',issues:summary.issues},{status:400});
+  const {supabaseAdmin}=await import('../../../integrations/supabase/client.server');
+  const privileged:SupabaseClient=supabaseAdmin;
+  const result=await privileged.rpc('commit_scale_week',{p_company:s.company_id,p_unit:s.unit_id,p_actor:userId,p_start:body.period_start,p_assignments:JSON.parse(JSON.stringify(assignments)) as Json,p_summary:JSON.parse(JSON.stringify(summary)) as Json,p_setup_version:c.setup_version,p_plan:body.plan_id||null,p_version:body.version||0,p_publish:body.action==='publish'});
+  if(result.error)throw new Error(result.error.message.includes('already published')?'Esta semana já foi publicada.': 'Não foi possível confirmar a proposta: revise se ela mudou ou se há turnos existentes.');
+  return Response.json({data:{id:result.data,summary}});
+ }catch(e){return Response.json({error:e instanceof z.ZodError?'Confira os campos da configuração.':e instanceof Error?e.message:'Não foi possível planejar a escala.'},{status:400});}
+}

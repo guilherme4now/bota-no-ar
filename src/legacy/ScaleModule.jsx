@@ -4,6 +4,7 @@ import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 import { REST_DAY_OPTIONS, restDayLabel } from './lib/scaleRestDays';
 import ScaleCrmTab from './ScaleCrmTab';
 import ScaleSetupEntry from './ScaleSetupEntry';
+import ScalePlanningTab from './ScalePlanningTab';
 
 function formatDate(dateStr) {
   return new Date(dateStr).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -25,6 +26,7 @@ const SHIFT_STATUS = {
 };
 
 const TABS_MANAGER = [
+  { key: 'planning', label: 'Planejar escala' },
   { key: 'crm', label: 'CRM da equipe' },
   { key: 'overview', label: 'Visão geral' },
   { key: 'agenda', label: 'Agenda' },
@@ -92,6 +94,7 @@ export default function ScaleModule({ activeOrg }) {
         <ScaleSetupEntry key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} onComplete={refreshData} />
         <nav className="admin-tabs">{tabs.map((t) => <button key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}</nav>
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
+        {tab === 'planning' && <ScalePlanningTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} />}
 
         {tab === 'overview' && <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} />}
         {tab === 'agenda' && <AgendaTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}

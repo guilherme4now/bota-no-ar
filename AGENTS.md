@@ -37,3 +37,4 @@ use the editor.
 - Both agent channels enforce plain-text output through the shared normalizer; module prompts are authoritative rather than conflicting generic registry instructions.
 - Guided Scale setup persists versioned per-unit drafts with RLS and audit triggers; existing employee IDs are selected rather than copied to avoid duplicates and cross-device overwrites.
 - Store individual rest preferences in the unit setup, separate from approved availability; confirmations apply preferences without creating shifts, publishing, or sending messages.
+- Weekly planning uses a bounded integer-programming solver with timezone-aware intervals; server analysis must revalidate edited proposals before atomic publication creates immutable shifts and a version snapshot.

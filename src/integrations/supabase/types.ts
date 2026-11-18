@@ -1374,6 +1374,9 @@ export type Database = {
           employee_id: string
           ends_at: string
           id: string
+          plan_id: string | null
+          sector_name: string | null
+          shift_name: string | null
           starts_at: string
           status: string
           unit_id: string
@@ -1386,6 +1389,9 @@ export type Database = {
           employee_id: string
           ends_at: string
           id?: string
+          plan_id?: string | null
+          sector_name?: string | null
+          shift_name?: string | null
           starts_at: string
           status?: string
           unit_id: string
@@ -1398,6 +1404,9 @@ export type Database = {
           employee_id?: string
           ends_at?: string
           id?: string
+          plan_id?: string | null
+          sector_name?: string | null
+          shift_name?: string | null
           starts_at?: string
           status?: string
           unit_id?: string
@@ -1419,7 +1428,83 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "scale_shifts_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "scale_weekly_plans"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "scale_shifts_unit_id_fkey"
+            columns: ["unit_id"]
+            isOneToOne: false
+            referencedRelation: "company_units"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      scale_weekly_plans: {
+        Row: {
+          assignments: Json
+          company_id: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          id: string
+          period_start: string
+          published_at: string | null
+          setup_version: number
+          status: string
+          summary: Json
+          timezone_snapshot: string
+          unit_id: string
+          updated_at: string
+          version: number
+        }
+        Insert: {
+          assignments?: Json
+          company_id: string
+          created_at?: string
+          created_by: string
+          deleted_at?: string | null
+          id?: string
+          period_start: string
+          published_at?: string | null
+          setup_version: number
+          status?: string
+          summary?: Json
+          timezone_snapshot?: string
+          unit_id: string
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          assignments?: Json
+          company_id?: string
+          created_at?: string
+          created_by?: string
+          deleted_at?: string | null
+          id?: string
+          period_start?: string
+          published_at?: string | null
+          setup_version?: number
+          status?: string
+          summary?: Json
+          timezone_snapshot?: string
+          unit_id?: string
+          updated_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scale_weekly_plans_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "scale_weekly_plans_unit_id_fkey"
             columns: ["unit_id"]
             isOneToOne: false
             referencedRelation: "company_units"
@@ -2257,6 +2342,21 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      commit_scale_week: {
+        Args: {
+          p_actor: string
+          p_assignments: Json
+          p_company: string
+          p_plan: string
+          p_publish: boolean
+          p_setup_version: number
+          p_start: string
+          p_summary: Json
+          p_unit: string
+          p_version: number
+        }
+        Returns: string
       }
       consume_agent_tokens: {
         Args: { p_agent_slug: string; p_tokens: number }

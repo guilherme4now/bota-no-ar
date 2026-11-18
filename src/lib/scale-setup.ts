@@ -13,6 +13,8 @@ export const setupAnswersSchema = z.object({
  sectors: z.array(z.string().trim().min(1).max(80)).max(50).default([]), jobs: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
  shifts: z.array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(80), sector: z.string().max(80), start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), pause: z.number().int().min(0).max(240) }).refine(s => shiftMinutes(s.start,s.end,s.pause)>0,'Intervalo deve ser menor que o turno.')).max(100).default([]),
  employee_ids: z.array(z.string().uuid()).max(1000).default([]), preferences: z.record(z.string().uuid(),preferenceSchema).default({}),
+ coverage: z.array(z.object({day:z.number().int().min(0).max(6),shift_id:z.string().uuid(),minimum:z.number().int().min(0).max(100),ideal:z.number().int().min(0).max(100)}).refine(r=>r.ideal>=r.minimum,'Ideal menor que mínimo.')).max(700).default([]),
+ employee_shifts: z.record(z.string().uuid(),z.array(z.string().uuid()).max(100)).default({}),
 });
 export type SetupAnswers = z.infer<typeof setupAnswersSchema>;
 export interface SetupConfig { id: string; company_id: string; unit_id: string; status: 'draft'|'completed'; step: number; answers: SetupAnswers; version: number }
