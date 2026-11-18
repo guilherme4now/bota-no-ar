@@ -4,7 +4,8 @@
 - [x] Aprovação de folgas fixas/mistas por colaborador, respeitadas na geração, revisão e proteção da publicação — persistência e geração verificadas na conta de teste, sem publicar nem enviar mensagens.
 - [x] Feriados cadastrados pelo gestor e cobertura específica por data, com confirmação e validação — retomada, geração e fechamento incompatível com 5x2 verificados, sem publicar nem enviar mensagens.
 - [ ] Fase 2 complementar: reedição por nova versão e equilíbrio histórico de preferências.
-- [ ] Fase 3: férias, indisponibilidades aprovadas, custos, horas extras e relatórios — depende da Fase 2.
+- [x] Férias por colaborador com confirmação, cancelamento auditado e proteção de turnos — retomada, férias parciais na prévia e conflito com publicação verificados na conta de teste; férias temporárias canceladas, sem publicar ou enviar mensagens.
+- [ ] Fase 3 complementar: indisponibilidades aprovadas, custos, horas extras e relatórios.
 - [ ] Fase 4: notificações, consentimento, confirmação e follow-up WhatsApp — depende da publicação e conexão real.
 - [ ] Fase 5: ações confirmadas pelo assistente, sugestões e análise de convenção coletiva — depende das operações anteriores.
 - [x] Ajustar agentes para atendimento interno de funcionários.

@@ -5,6 +5,7 @@ import { REST_DAY_OPTIONS, restDayLabel } from './lib/scaleRestDays';
 import ScaleCrmTab from './ScaleCrmTab';
 import ScaleSetupEntry from './ScaleSetupEntry';
 import ScalePlanningTab from './ScalePlanningTab';
+import ScaleVacationsTab from './ScaleVacationsTab';
 
 function formatDate(dateStr) {
   return new Date(dateStr).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -34,6 +35,7 @@ const TABS_MANAGER = [
   { key: 'rules', label: 'Jornada' },
   { key: 'conflicts', label: 'Alertas' },
   { key: 'requests', label: 'Solicitações' },
+  { key: 'vacations', label: 'Férias' },
   { key: 'employees', label: 'Equipe' },
   { key: 'versions', label: 'Histórico' },
   { key: 'whatsapp', label: 'WhatsApp' },
@@ -95,6 +97,7 @@ export default function ScaleModule({ activeOrg }) {
         <nav className="admin-tabs">{tabs.map((t) => <button key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}</nav>
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
         {tab === 'planning' && <ScalePlanningTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} />}
+        {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 
         {tab === 'overview' && <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} />}
         {tab === 'agenda' && <AgendaTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}

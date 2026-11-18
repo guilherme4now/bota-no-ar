@@ -5,6 +5,7 @@ import { createClient } from "../_shim";
 import { handleScaleCrm } from '../shared/scale-crm';
 import { handleScaleSetup } from '../shared/scale-setup';
 import { handleScalePlanning } from '../shared/scale-planning-api';
+import { handleScaleVacations } from '../shared/scale-vacations-api';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -109,6 +110,7 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   if (path === '/scale/crm') return handleScaleCrm(req, context.client, context.userId);
   if (path === '/scale/setup') return handleScaleSetup(req, context.client);
   if (path === '/scale/planning') return handleScalePlanning(req, context.client, context.userId);
+  if (path === '/scale/vacations') return handleScaleVacations(req, context.client);
   const body = req.method === "GET" ? {} : await parseBody(req);
 
   if (req.method === "GET" && path === "/me") {

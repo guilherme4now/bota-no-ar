@@ -1,6 +1,7 @@
 import { addDays, format, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import solver, { type Model } from 'javascript-lp-solver';
+import { vacationWorkdays } from '../../../lib/scale-vacations';
 import { fixedRestDays, restConfigurationIssues } from '../../../lib/scale-rest';
 import { coverageForDate, specialDateIssues } from '../../../lib/scale-special-dates';
 import { analyzePlan, assignmentAllowed, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '../../../lib/scale-planning';
@@ -15,7 +16,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0):PlanRe
  if(specialDateIssues(c.answers).length)throw new Error('Confira a cobertura das datas especiais.');
  const candidates=new Map<string,PlanAssignment>();
  for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
- for(const e of employees){model.constraints[`week_${e.id}`]={equal:5};model.constraints[`hours_${e.id}`]={max:c.rules.weekly};
+ for(const e of employees){model.constraints[`week_${e.id}`]={equal:vacationWorkdays(c.vacations||[],e.id,dates,c.answers.operating_days)};model.constraints[`hours_${e.id}`]={max:c.rules.weekly};
   for(const date of dates){model.constraints[`day_${e.id}_${date}`]={max:1};}
   const allowed=c.answers.employee_shifts[e.id];if(!allowed?.length)throw new Error(`Vincule ${e.display_name} a pelo menos um turno.`);
   for(let d=0;d<7;d++){const date=dates[d];if(!date)continue;if(!c.answers.operating_days.includes(d))continue;

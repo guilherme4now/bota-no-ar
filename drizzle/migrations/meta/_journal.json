@@ -85,6 +85,27 @@
       "when": 1795008331013,
       "tag": "0011_scale_dated_coverage",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795008889054,
+      "tag": "0012_scale_vacations",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795008993073,
+      "tag": "0013_scale_vacation_shift_protection",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795009097980,
+      "tag": "0014_scale_full_vacation_week",
+      "breakpoints": true
     }
   ]
 }

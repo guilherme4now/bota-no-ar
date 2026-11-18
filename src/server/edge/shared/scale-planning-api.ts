@@ -18,8 +18,10 @@ async function loadContext(client:SupabaseClient,companyId:string,unitId:string,
  const answers=setupAnswersSchema.parse(setup.data.answers);const issues=completionIssues(answers);if(issues.length)throw new Error(issues.join(' '));
  let existing:PlanningContext['existing']=[];
  if(monday){const dates=weekDates(monday);const from=format(addDays(parseISO(monday),-7),'yyyy-MM-dd');const to=format(addDays(parseISO(dates[6]||monday),8),'yyyy-MM-dd');const result=await client.from('scale_shifts').select('employee_id,starts_at,ends_at,break_minutes,status').eq('unit_id',unitId).eq('company_id',companyId).neq('status','cancelled').gte('ends_at',from).lte('starts_at',to);if(result.error)throw new Error('Não foi possível verificar turnos existentes.');existing=result.data||[];}
+ const vacationResult=await client.from('scale_vacations').select('*').eq('company_id',companyId).eq('unit_id',unitId).eq('status','approved');
+ if(vacationResult.error)throw new Error('Não foi possível consultar férias aprovadas.');
  const r=rules.data;if(r&&monday&&(r.effective_from>monday||(r.effective_to&&r.effective_to<(weekDates(monday)[6]||monday))))throw new Error('A regra atual de jornada não cobre toda a semana. Revise a vigência.');
- return {answers,employees:employees.data||[],availability:availability.data||[],absences:requests.data||[],existing,timezone:unit.data.timezone,setup_version:setup.data.version,rules:{daily:Math.min(answers.daily_minutes,r?.daily_max_minutes??answers.daily_minutes),weekly:Math.min(answers.weekly_minutes,r?.weekly_max_minutes??answers.weekly_minutes),rest:r?.min_rest_minutes??660,pause:r?.min_intrajourney_break_minutes??60,weeklyRest:r?.weekly_rest_minutes??1440,restDay:r?.rest_day??'flexible'}};
+ return {answers,employees:employees.data||[],availability:availability.data||[],absences:requests.data||[],vacations:vacationResult.data||[],existing,timezone:unit.data.timezone,setup_version:setup.data.version,rules:{daily:Math.min(answers.daily_minutes,r?.daily_max_minutes??answers.daily_minutes),weekly:Math.min(answers.weekly_minutes,r?.weekly_max_minutes??answers.weekly_minutes),rest:r?.min_rest_minutes??660,pause:r?.min_intrajourney_break_minutes??60,weeklyRest:r?.weekly_rest_minutes??1440,restDay:r?.rest_day??'flexible'}};
 }
 export async function handleScalePlanning(req:Request,client:SupabaseClient,userId:string):Promise<Response>{
  try{
@@ -49,7 +51,7 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   if(!c.answers.coverage.length)throw new Error('Configure a cobertura mínima e ideal antes de gerar.');
   if(body.action==='generate')return Response.json({data:{summary:generatePlan(body.period_start,c,body.variation),context:c,setup_version:c.setup_version}});
   if(body.setup_version!==c.setup_version)throw new Error('A configuração mudou. Gere uma nova prévia.');
-  const assignments=body.assignments;if(!assignments?.length)throw new Error('Prévia vazia.');
+  const assignments=body.assignments;if(!assignments)throw new Error('Prévia ausente.');
   const summary={...analyzePlan(assignments,body.period_start,c),context:c};if(body.action==='publish'&&summary.issues.length)return Response.json({error:'Resolva os conflitos antes de publicar.',issues:summary.issues},{status:400});
   const {supabaseAdmin}=await import('../../../integrations/supabase/client.server');
   const privileged:SupabaseClient=supabaseAdmin;

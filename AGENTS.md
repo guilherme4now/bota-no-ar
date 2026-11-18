@@ -40,3 +40,4 @@ use the editor.
 - Weekly planning uses a bounded integer-programming solver with timezone-aware intervals; server analysis must revalidate edited proposals before atomic publication creates immutable shifts and a version snapshot.
 - Approved recurring rest days are stored separately from preferences in the unit setup and enforced by generation, server review, and publication guards so soft wishes cannot silently become mandatory days off.
 - Dated coverage exceptions are explicitly entered by managers in the unit setup; effective date coverage replaces weekly defaults while closures forbid shifts, with the same resolution in generation, review, and database publication.
+- Approved vacations use a manager-controlled dated ledger with inclusive unit-local dates, cancellation-only history and unit locking shared with publication; leave blocks overlapping shifts and reduces required weekly workdays without reducing coverage.

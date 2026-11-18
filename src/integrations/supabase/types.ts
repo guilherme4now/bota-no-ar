@@ -1443,6 +1443,79 @@ export type Database = {
           },
         ]
       }
+      scale_vacations: {
+        Row: {
+          approved_by: string | null
+          cancelled_by: string | null
+          company_id: string
+          created_at: string
+          deleted_at: string | null
+          employee_id: string
+          end_date: string
+          id: string
+          note: string
+          start_date: string
+          status: string
+          unit_id: string
+          updated_at: string
+          version: number
+        }
+        Insert: {
+          approved_by?: string | null
+          cancelled_by?: string | null
+          company_id: string
+          created_at?: string
+          deleted_at?: string | null
+          employee_id: string
+          end_date: string
+          id?: string
+          note?: string
+          start_date: string
+          status?: string
+          unit_id: string
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          approved_by?: string | null
+          cancelled_by?: string | null
+          company_id?: string
+          created_at?: string
+          deleted_at?: string | null
+          employee_id?: string
+          end_date?: string
+          id?: string
+          note?: string
+          start_date?: string
+          status?: string
+          unit_id?: string
+          updated_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scale_vacations_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "scale_vacations_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "scale_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "scale_vacations_unit_id_fkey"
+            columns: ["unit_id"]
+            isOneToOne: false
+            referencedRelation: "company_units"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       scale_weekly_plans: {
         Row: {
           assignments: Json
@@ -2468,6 +2541,10 @@ export type Database = {
       scale_effective_setup: {
         Args: { p_setup: Json; p_start: string }
         Returns: Json
+      }
+      scale_vacation_workdays: {
+        Args: { p_employee: string; p_setup: Json; p_start: string }
+        Returns: number
       }
       set_company_module: {
         Args: { p_company_id: string; p_enabled: boolean; p_module_key: string }
