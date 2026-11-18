@@ -6,8 +6,9 @@ import { completionIssues, setupAnswersSchema } from '../../../lib/scale-setup';
 import { analyzePlan, assignmentSchema, completeCoverage, coverageSchema, weekDates, type PlanningContext } from '../../../lib/scale-planning';
 import { generatePlan } from './scale-generator';
 import { restConfigurationIssues } from '../../../lib/scale-rest';
+import { specialDateIssues } from '../../../lib/scale-special-dates';
 const scope=z.object({company_id:z.string().uuid(),unit_id:z.string().uuid()});
-const inputSchema=scope.extend({action:z.enum(['configure','generate','save','publish']),confirmed:z.boolean().default(false),period_start:z.string().optional(),coverage:coverageSchema.optional(),employee_shifts:z.record(z.string().uuid(),z.array(z.string().uuid()).max(8)).optional(),rest_mode:setupAnswersSchema.shape.rest_mode.optional(),fixed_rest_days:setupAnswersSchema.shape.fixed_rest_days.optional(),setup_version:z.number().int().optional(),plan_id:z.string().uuid().nullable().optional(),version:z.number().int().optional(),assignments:z.array(assignmentSchema).max(280).optional(),variation:z.number().int().min(0).max(20).default(0)});
+const inputSchema=scope.extend({action:z.enum(['configure','special_dates','generate','save','publish']),confirmed:z.boolean().default(false),period_start:z.string().optional(),coverage:coverageSchema.optional(),employee_shifts:z.record(z.string().uuid(),z.array(z.string().uuid()).max(8)).optional(),rest_mode:setupAnswersSchema.shape.rest_mode.optional(),fixed_rest_days:setupAnswersSchema.shape.fixed_rest_days.optional(),special_dates:setupAnswersSchema.shape.special_dates.optional(),setup_version:z.number().int().optional(),plan_id:z.string().uuid().nullable().optional(),version:z.number().int().optional(),assignments:z.array(assignmentSchema).max(280).optional(),variation:z.number().int().min(0).max(20).default(0)});
 async function loadContext(client:SupabaseClient,companyId:string,unitId:string,monday?:string):Promise<PlanningContext>{
  const [setup,unit,employees,availability,requests,rules]=await Promise.all([
  client.from('scale_setup_configs').select('*').eq('unit_id',unitId).eq('company_id',companyId).maybeSingle(),client.from('company_units').select('timezone').eq('id',unitId).eq('company_id',companyId).single(),client.from('scale_employees').select('id,display_name,active').eq('unit_id',unitId).eq('company_id',companyId),client.from('scale_employee_availability').select('employee_id,day_of_week,start_time,end_time,is_available').eq('unit_id',unitId).eq('company_id',companyId),client.from('scale_shift_requests').select('requester_employee_id,requested_starts_at,requested_ends_at,request_type').eq('unit_id',unitId).eq('company_id',companyId).eq('status','approved').in('request_type',['time_off','unavailability']),client.from('scale_rules').select('*').eq('unit_id',unitId).eq('company_id',companyId).eq('is_current',true).maybeSingle()]);
@@ -28,6 +29,12 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   if(req.method!=='POST')return Response.json({error:'Método não permitido.'},{status:405});
   const body=inputSchema.parse(raw);if(body.action!=='generate'&&!body.confirmed)return Response.json({error:'Confirme a ação antes de salvar ou publicar.'},{status:400});
   const c=await loadContext(client,s.company_id,s.unit_id,body.period_start);
+  if(body.action==='special_dates'){
+   if(!body.special_dates||body.setup_version!==c.setup_version)throw new Error('A configuração mudou. Reabra as datas especiais.');
+   const answers={...c.answers,special_dates:body.special_dates};const issues=specialDateIssues(answers);if(issues.length)throw new Error(issues.join(' '));
+   const result=await client.from('scale_setup_configs').update({answers}).eq('unit_id',s.unit_id).eq('company_id',s.company_id).eq('version',c.setup_version).select('id').maybeSingle();
+   if(result.error||!result.data)throw new Error('Não foi possível salvar as datas especiais.');return Response.json({data:true});
+  }
   if(body.action==='configure'){
    if(!body.coverage||!body.employee_shifts||body.setup_version!==c.setup_version)throw new Error('Configuração mudou. Reabra a cobertura.');
    if(body.coverage.some(r=>!c.answers.shifts.some(sh=>sh.id===r.shift_id)||!c.answers.operating_days.includes(r.day)))throw new Error('Cobertura inválida para os turnos e dias configurados.');

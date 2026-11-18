@@ -78,6 +78,13 @@
       "when": 1795008031476,
       "tag": "0010_scale_fixed_rest_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795008331013,
+      "tag": "0011_scale_dated_coverage",
+      "breakpoints": true
     }
   ]
 }

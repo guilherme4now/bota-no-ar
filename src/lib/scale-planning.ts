@@ -3,6 +3,7 @@ import { addDays, format, parseISO } from 'date-fns';
 import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
 import type { SetupAnswers } from './scale-setup';
 import { fixedRestDays, restConfigurationIssues } from './scale-rest';
+import { closedDate, coverageForDate, specialDateIssues } from './scale-special-dates';
 export const coverageSchema=z.array(z.object({day:z.number().int().min(0).max(6),shift_id:z.string().uuid(),minimum:z.number().int().min(0).max(100),ideal:z.number().int().min(0).max(100)}).refine(r=>r.ideal>=r.minimum,'O ideal deve ser maior ou igual ao mínimo.')).max(700).refine(rows=>new Set(rows.map(r=>`${r.day}:${r.shift_id}`)).size===rows.length,'Não repita dia e turno.');
 export type CoverageRow=z.infer<typeof coverageSchema>[number];
 export function completeCoverage(a:SetupAnswers):boolean {
@@ -29,6 +30,7 @@ export function netMinutes(a:Pick<PlanAssignment,'starts_at'|'ends_at'|'break_mi
 const overlap=(a:{starts_at:string;ends_at:string},b:{starts_at:string;ends_at:string})=>Date.parse(a.starts_at)<Date.parse(b.ends_at)&&Date.parse(b.starts_at)<Date.parse(a.ends_at);
 export function assignmentAllowed(a:PlanAssignment,c:PlanningContext):boolean {
  const day=(parseISO(a.date).getDay()+6)%7;
+ if(closedDate(c.answers,a.date))return false;
  if(fixedRestDays(c.answers,a.employee_id).includes(day))return false;
  if((c.rules.restDay==='sabado_domingo'&&(day===5||day===6))||(c.rules.restDay==='domingo'&&day===6)||(c.rules.restDay==='segunda'&&day===0))return false;
  if(netMinutes(a)<=0||netMinutes(a)>c.rules.daily||((Date.parse(a.ends_at)-Date.parse(a.starts_at))/60000>360&&a.break_minutes<c.rules.pause))return false;
@@ -51,6 +53,7 @@ export function analyzePlan(assignments:PlanAssignment[],monday:string,c:Plannin
  const dates=weekDates(monday);const issues:string[]=[];if(!completeCoverage(c.answers))issues.push('Complete a cobertura de todos os dias e turnos.');
  const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  issues.push(...restConfigurationIssues(c.answers,employees.map(e=>e.id)));
+ issues.push(...specialDateIssues(c.answers));
  for(const a of assignments){const shift=c.answers.shifts.find(s=>s.id===a.shift_id);if(!shift||!dates.includes(a.date)||!employees.some(e=>e.id===a.employee_id)||!c.answers.employee_shifts[a.employee_id]?.includes(a.shift_id)||!c.answers.operating_days.includes(dates.indexOf(a.date))){issues.push('Turno, data ou colaborador não pertence à configuração.');continue;}const expected=makeAssignment(a.employee_id,shift,a.date,c.timezone);if(expected.starts_at!==a.starts_at||expected.ends_at!==a.ends_at||expected.break_minutes!==a.break_minutes)issues.push('Horários diferentes do turno configurado.');if(!assignmentAllowed(a,c))issues.push(`${employees.find(e=>e.id===a.employee_id)?.display_name}: conflito de disponibilidade, jornada ou descanso.`);}
  const preferences:PlanResult['preferences']=[];
  for(const e of employees){const rows=assignments.filter(a=>a.employee_id===e.id).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));const days=new Set(rows.map(a=>a.date));if(days.size!==5||rows.length!==5)issues.push(`${e.display_name}: o modelo exige cinco dias de trabalho e duas folgas.`);if(rows.reduce((n,a)=>n+netMinutes(a),0)>c.rules.weekly)issues.push(`${e.display_name}: carga semanal excedida.`);
@@ -62,7 +65,7 @@ export function analyzePlan(assignments:PlanAssignment[],monday:string,c:Plannin
   const first=rows.at(0),lastRow=rows.at(-1);const boundary=fromZonedTime(`${monday}T00:00:00`,c.timezone).getTime();const end=fromZonedTime(`${format(addDays(parseISO(monday),7),'yyyy-MM-dd')}T00:00:00`,c.timezone).getTime();const gaps=[first?(Date.parse(first.starts_at)-boundary)/60000:10080,...rows.slice(1).map((a,i)=>{const prev=rows[i];return prev?(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000:0;}),lastRow?(end-Date.parse(lastRow.ends_at))/60000:10080];if(Math.max(...gaps)<c.rules.weeklyRest)issues.push(`${e.display_name}: repouso semanal contínuo insuficiente.`);
   if(c.rules.restDay==='sabado_domingo'&&(!off.includes(5)||!off.includes(6)))issues.push(`${e.display_name}: folgas configuradas para sábado e domingo.`);if(c.rules.restDay==='domingo'&&!off.includes(6))issues.push(`${e.display_name}: repouso de domingo configurado.`);if(c.rules.restDay==='segunda'&&!off.includes(0))issues.push(`${e.display_name}: repouso de segunda configurado.`);
  }
- const coverage=c.answers.coverage.map(r=>({date:dates[r.day]||monday,shift_id:r.shift_id,minimum:r.minimum,ideal:r.ideal,actual:assignments.filter(a=>a.date===dates[r.day]&&a.shift_id===r.shift_id).length}));
+ const coverage=dates.flatMap((date,day)=>c.answers.operating_days.includes(day)?coverageForDate(c.answers,date).map(r=>({...r,date,actual:assignments.filter(a=>a.date===date&&a.shift_id===r.shift_id).length})):[]);
  for(const r of coverage)if(r.actual<r.minimum)issues.push(`${r.date} · ${c.answers.shifts.find(s=>s.id===r.shift_id)?.name}: faltam ${r.minimum-r.actual} pessoa(s) para a cobertura mínima.`);
  const minimum=coverage.reduce((n,r)=>n+r.minimum,0);return {assignments,issues:[...new Set(issues)],coverage,preferences,total_minutes:assignments.reduce((n,a)=>n+netMinutes(a),0),coverage_percent:minimum?Math.round(100*coverage.reduce((n,r)=>n+Math.min(r.actual,r.minimum),0)/minimum):100};
 }

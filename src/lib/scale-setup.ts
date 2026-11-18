@@ -1,6 +1,10 @@
 import { z } from 'zod';
 export const WEEK_DAYS = ['Segunda-feira','Terça-feira','Quarta-feira','Quinta-feira','Sexta-feira','Sábado','Domingo'] as const;
 const days = z.array(z.number().int().min(0).max(6)).max(7).refine(v => new Set(v).size === v.length, 'Não repita dias.');
+export const specialDatesSchema=z.array(z.object({
+ date:z.string().date(),name:z.string().trim().min(1).max(80),closed:z.boolean(),
+ coverage:z.array(z.object({shift_id:z.string().uuid(),minimum:z.number().int().min(0).max(100),ideal:z.number().int().min(0).max(100)}).refine(r=>r.ideal>=r.minimum,'Ideal menor que mínimo.')).max(100),
+})).max(100).refine(rows=>new Set(rows.map(r=>r.date)).size===rows.length,'Não repita datas.');
 export const preferenceSchema = z.object({ days, mode: z.enum(['alternatives','pair']).default('alternatives'), start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null), end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null) }).refine(p => p.mode !== 'pair' || p.days.length <= 2, 'Uma dupla tem no máximo duas folgas.').refine(p => (!p.start && !p.end) || (!!p.start && !!p.end && p.end >= p.start), 'Confira o período.');
 export function shiftMinutes(start: string, end: string, pause: number): number {
  const minute = (t: string) => Number(t.slice(0,2))*60 + Number(t.slice(3));
@@ -16,6 +20,7 @@ export const setupAnswersSchema = z.object({
  coverage: z.array(z.object({day:z.number().int().min(0).max(6),shift_id:z.string().uuid(),minimum:z.number().int().min(0).max(100),ideal:z.number().int().min(0).max(100)}).refine(r=>r.ideal>=r.minimum,'Ideal menor que mínimo.')).max(700).default([]),
  employee_shifts: z.record(z.string().uuid(),z.array(z.string().uuid()).max(100)).default({}),
  fixed_rest_days: z.record(z.string().uuid(),days.refine(v=>v.length<=2,'No máximo duas folgas fixas.')).default({}),
+ special_dates:specialDatesSchema.default([]),
 });
 export type SetupAnswers = z.infer<typeof setupAnswersSchema>;
 export interface SetupConfig { id: string; company_id: string; unit_id: string; status: 'draft'|'completed'; step: number; answers: SetupAnswers; version: number }

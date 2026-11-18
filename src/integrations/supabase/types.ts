@@ -2465,6 +2465,10 @@ export type Database = {
         }
         Returns: string
       }
+      scale_effective_setup: {
+        Args: { p_setup: Json; p_start: string }
+        Returns: Json
+      }
       set_company_module: {
         Args: { p_company_id: string; p_enabled: boolean; p_module_key: string }
         Returns: {

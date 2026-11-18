@@ -2,6 +2,7 @@ import { addDays, format, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import solver, { type Model } from 'javascript-lp-solver';
 import { fixedRestDays, restConfigurationIssues } from '../../../lib/scale-rest';
+import { coverageForDate, specialDateIssues } from '../../../lib/scale-special-dates';
 import { analyzePlan, assignmentAllowed, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '../../../lib/scale-planning';
 export function generatePlan(monday:string,c:PlanningContext,variation=0):PlanResult {
  const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
@@ -11,8 +12,9 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0):PlanRe
  if(restConfigurationIssues(c.answers,employees.map(e=>e.id)).length)throw new Error('Confirme as folgas fixas de cada colaborador em Cobertura e equipe.');
  const model:Model={optimize:'score',opType:'max',constraints:{},variables:{},binaries:{},options:{timeout:1800,tolerance:0.01,presolve:true}};
  if(!completeCoverage(c.answers))throw new Error('Complete a cobertura de todos os dias e turnos.');
+ if(specialDateIssues(c.answers).length)throw new Error('Confira a cobertura das datas especiais.');
  const candidates=new Map<string,PlanAssignment>();
- for(const r of c.answers.coverage){const key=`c_${r.day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
+ for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
  for(const e of employees){model.constraints[`week_${e.id}`]={equal:5};model.constraints[`hours_${e.id}`]={max:c.rules.weekly};
   for(const date of dates){model.constraints[`day_${e.id}_${date}`]={max:1};}
   const allowed=c.answers.employee_shifts[e.id];if(!allowed?.length)throw new Error(`Vincule ${e.display_name} a pelo menos um turno.`);
@@ -20,7 +22,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0):PlanRe
    if(fixedRestDays(c.answers,e.id).includes(d))continue;
    if((c.rules.restDay==='sabado_domingo'&&(d===5||d===6))||(c.rules.restDay==='domingo'&&d===6)||(c.rules.restDay==='segunda'&&d===0))continue;
    for(const shift of c.answers.shifts.filter(s=>allowed.includes(s.id))){const a=makeAssignment(e.id,shift,date,c.timezone);if(!assignmentAllowed(a,c))continue;const key=`x_${e.id}_${d}_${shift.id}`;const cov=`c_${d}_${shift.id}`;const pref=c.answers.preferences[e.id];const rank=pref?.days.indexOf(d)??-1;const applicable=!pref?.start||(pref.start<=date&&(!pref.end||pref.end>=date));
-    const score=10+(c.answers.coverage.find(r=>r.day===d&&r.shift_id===shift.id)?.minimum||0)*20-(applicable&&rank>=0?20*(pref?.days.length||1)-rank*4:0)+((d+variation+employees.indexOf(e))%7)*0.01;
+    const score=10+(coverageForDate(c.answers,date).find(r=>r.shift_id===shift.id)?.minimum||0)*20-(applicable&&rank>=0?20*(pref?.days.length||1)-rank*4:0)+((d+variation+employees.indexOf(e))%7)*0.01;
     model.variables[key]={score,[`week_${e.id}`]:1,[`hours_${e.id}`]:netMinutes(a),[`day_${e.id}_${date}`]:1};
     const variable=model.variables[key];if(variable&&model.constraints[cov]){variable[cov]=1;variable[`linked_${cov}`]=-1;}
     if(model.binaries)model.binaries[key]=1;candidates.set(key,a);
