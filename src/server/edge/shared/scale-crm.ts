@@ -12,6 +12,8 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
     if (typeof companyId !== 'string' || typeof unitId !== 'string' || !uuid.test(companyId) || !uuid.test(unitId)) return json({ error: 'Empresa ou unidade inválida.' }, 400);
     const { data: member, error: memberError } = await client.from('company_members').select('role').eq('company_id', companyId).eq('user_id', userId).maybeSingle();
     if (memberError || !canManageScale(member?.role)) return json({ error: 'Apenas gestores podem acessar o CRM da equipe.' }, 403);
+    const { data: allowedUnit } = await client.rpc('has_company_access', { p_company_id: companyId, p_unit_id: unitId, p_manager_only: true });
+    if (!allowedUnit) return json({ error: 'Você não pode acessar a equipe desta unidade.' }, 403);
     const { data: unit } = await client.from('company_units').select('id').eq('id', unitId).eq('company_id', companyId).maybeSingle();
     if (!unit) return json({ error: 'Unidade não encontrada.' }, 404);
     if (req.method === 'GET') {
@@ -26,6 +28,10 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
     const job = typeof body['job_title'] === 'string' ? body['job_title'].trim() : '';
     if (!name || name.length > 160 || notes.length > 4000 || job.length > 160 || typeof body['stage'] !== 'string' || !(body['stage'] in CRM_STAGES)) return json({ error: 'Confira nome, cargo e etapa.' }, 400);
     const phone = normalizeEmployeePhone(typeof body['phone'] === 'string' ? body['phone'] : '');
+    if (!body['employee_id']) {
+      const { data: existing } = await client.from('scale_employees').select('id,display_name').eq('company_id', companyId).eq('unit_id', unitId);
+      if (existing?.some(e => e.display_name.trim().toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) return json({ error: 'Já existe um colaborador com este nome nesta unidade. Abra a ficha existente no CRM.' }, 409);
+    }
     const followUp = body['follow_up_at'] || null;
     if (followUp !== null && (typeof followUp !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(followUp))) return json({ error: 'Data de acompanhamento inválida.' }, 400);
     if (body['employee_id'] && (typeof body['employee_id'] !== 'string' || !uuid.test(body['employee_id']))) return json({ error: 'Funcionário inválido.' }, 400);

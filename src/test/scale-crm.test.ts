@@ -10,7 +10,7 @@ describe('Employee CRM rules', () => {
   it('includes a follow-up stage for employees', () => { expect(CRM_STAGES.attention).toBe('Acompanhar'); });
   it('rejects changes before explicit confirmation', async () => {
     const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { role: 'manager', id: 'unit' } }) };
-    const client = { from: () => chain, rpc: () => { throw new Error('Write must not run'); } } as unknown as SupabaseClient;
+    const client = { from: () => chain, rpc: (name: string) => { if (name === 'has_company_access') return Promise.resolve({ data: true }); throw new Error('Write must not run'); } } as unknown as SupabaseClient;
     const response = await handleScaleCrm(new Request('https://app.test/scale/crm', { method: 'POST', body: JSON.stringify({ company_id: '8c646931-a7a3-49a0-b102-23b04e2ccbb0', unit_id: '8c646931-a7a3-49a0-b102-23b04e2ccbb0', confirmed: false }) }), client, 'manager');
     expect(response.status).toBe(400);
     expect((await response.json()).error).toBe('Confirme o resumo antes de salvar.');

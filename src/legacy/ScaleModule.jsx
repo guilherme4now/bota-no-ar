@@ -3,6 +3,7 @@ import { apiFetch } from './lib/api';
 import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 import { REST_DAY_OPTIONS, restDayLabel } from './lib/scaleRestDays';
 import ScaleCrmTab from './ScaleCrmTab';
+import ScaleSetupEntry from './ScaleSetupEntry';
 
 function formatDate(dateStr) {
   return new Date(dateStr).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -88,6 +89,7 @@ export default function ScaleModule({ activeOrg }) {
       {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma unidade cadastrada. Peça ao administrador para criar uma unidade.</p>}
       {selectedUnit && <>
+        <ScaleSetupEntry key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} onComplete={refreshData} />
         <nav className="admin-tabs">{tabs.map((t) => <button key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}</nav>
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 

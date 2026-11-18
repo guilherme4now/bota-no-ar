@@ -1,4 +1,9 @@
 # Escala 5x2
+- [x] Fase 1 do anexo: configuração conversacional persistente, CRM sem duplicação, setores, cargos, turnos, preferências e painel inicial — retomada e conclusão verificadas na conta de teste.
+- [ ] Fase 2: cobertura, geração 5x2, calendário, edição, conflitos e publicação — próxima etapa após validação da Fase 1.
+- [ ] Fase 3: férias, indisponibilidades aprovadas, custos, horas extras e relatórios — depende da Fase 2.
+- [ ] Fase 4: notificações, consentimento, confirmação e follow-up WhatsApp — depende da publicação e conexão real.
+- [ ] Fase 5: ações confirmadas pelo assistente, sugestões e análise de convenção coletiva — depende das operações anteriores.
 - [x] Ajustar agentes para atendimento interno de funcionários.
 - [x] Criar CRM da equipe com contatos, acompanhamento e conversas.
 - [x] Vincular funcionários pelo telefone cadastrado no número Escala.

@@ -3,6 +3,7 @@ import { Deno } from "../_shim";
 // Atentai API - updated for /me email + display_name
 import { createClient } from "../_shim";
 import { handleScaleCrm } from '../shared/scale-crm';
+import { handleScaleSetup } from '../shared/scale-setup';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -105,6 +106,7 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   const url = new URL(req.url);
   const path = url.pathname.replace(/^.*\/(?:functions\/v1\/)?atentai-api/, "").replace(/\/$/, "") || "/";
   if (path === '/scale/crm') return handleScaleCrm(req, context.client, context.userId);
+  if (path === '/scale/setup') return handleScaleSetup(req, context.client);
   const body = req.method === "GET" ? {} : await parseBody(req);
 
   if (req.method === "GET" && path === "/me") {

@@ -1122,6 +1122,111 @@ export type Database = {
           },
         ]
       }
+      scale_setup_audit: {
+        Row: {
+          actor_id: string
+          company_id: string
+          created_at: string
+          id: string
+          new_value: Json
+          old_value: Json | null
+          source: string
+          unit_id: string
+        }
+        Insert: {
+          actor_id: string
+          company_id: string
+          created_at?: string
+          id?: string
+          new_value: Json
+          old_value?: Json | null
+          source?: string
+          unit_id: string
+        }
+        Update: {
+          actor_id?: string
+          company_id?: string
+          created_at?: string
+          id?: string
+          new_value?: Json
+          old_value?: Json | null
+          source?: string
+          unit_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scale_setup_audit_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "scale_setup_audit_unit_id_fkey"
+            columns: ["unit_id"]
+            isOneToOne: false
+            referencedRelation: "company_units"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      scale_setup_configs: {
+        Row: {
+          answers: Json
+          company_id: string
+          created_at: string
+          deleted_at: string | null
+          id: string
+          status: string
+          step: number
+          unit_id: string
+          updated_at: string
+          updated_by: string
+          version: number
+        }
+        Insert: {
+          answers?: Json
+          company_id: string
+          created_at?: string
+          deleted_at?: string | null
+          id?: string
+          status?: string
+          step?: number
+          unit_id: string
+          updated_at?: string
+          updated_by?: string
+          version?: number
+        }
+        Update: {
+          answers?: Json
+          company_id?: string
+          created_at?: string
+          deleted_at?: string | null
+          id?: string
+          status?: string
+          step?: number
+          unit_id?: string
+          updated_at?: string
+          updated_by?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scale_setup_configs_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "scale_setup_configs_unit_id_fkey"
+            columns: ["unit_id"]
+            isOneToOne: true
+            referencedRelation: "company_units"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       scale_shift_confirmations: {
         Row: {
           company_id: string

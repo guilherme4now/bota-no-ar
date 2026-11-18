@@ -176,3 +176,8 @@
 .scale-crm-editor textarea { padding: 10px; background: var(--background); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; resize: vertical; }
 .module-shell > .admin-tabs { overflow-x: auto; flex-wrap: nowrap; }
 .module-shell > .admin-tabs .admin-tab { white-space: nowrap; flex-shrink: 0; }
+.scale-crm input:not([type="checkbox"]), .scale-crm select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); }
+.scale-crm input[type="checkbox"] { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--primary); }
+.scale-crm label input:not([type="checkbox"]), .scale-crm label select { display: block; margin-top: 8px; }
+.scale-crm progress { accent-color: var(--primary); }
+.scale-setup-dialog { width: min(800px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; background: var(--background); border: 1px solid var(--border); border-radius: 8px; }

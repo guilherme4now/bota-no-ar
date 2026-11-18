@@ -43,6 +43,13 @@
       "when": 1794946719340,
       "tag": "0005_save_scale_crm_contact",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795006525447,
+      "tag": "0006_scale_guided_setup",
+      "breakpoints": true
     }
   ]
 }

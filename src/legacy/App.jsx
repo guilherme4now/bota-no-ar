@@ -3,7 +3,6 @@ import { supabase } from './lib/supabase';
 import { PrivacyPage, TermsPage } from './LegalPages';
 import { apiFetch } from './lib/api';
 const DemoSection = lazy(() => import('./DemoSection'));
-import ScaleOnboarding, { isScaleOnboardingDone } from './ScaleOnboarding';
 import AppSidebar from './AppSidebar';
 import HomeDashboard from './HomeDashboard';
 import PasswordUpdateScreen from './PasswordUpdateScreen';
@@ -361,7 +360,6 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   const [activeOrgId, setActiveOrgId] = useState(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [profileError, setProfileError] = useState(false);
-  const [showScaleOnboarding, setShowScaleOnboarding] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
@@ -414,9 +412,6 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   function handleNav(viewName) {
     setView(viewName);
     setSidebarOpen(false);
-    if (viewName === 'scale' && activeMembership && (activeMembership.role === 'owner' || activeMembership.role === 'admin' || activeMembership.role === 'manager') && !isScaleOnboardingDone(activeMembership.company_id)) {
-      setShowScaleOnboarding(true);
-    }
   }
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -432,7 +427,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
 
   if (activeView === 'platform-admin' && profile?.is_platform_admin) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content" style={{ padding: '24px' }}><PlatformAdminPanel onSwitchView={() => setView('home')} /><PlatformIntegrations /></main></div>;
 
-  return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content"><header className="topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Abrir menu"><Icon name="menu" size={22} /></button>{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<div className="topbar-spacer" /><div className="profile-area"><div className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</div><div className="profile-name">{profile?.display_name || (profile?.email ? profile.email.split('@')[0] : 'Minha conta')}</div></div></header>{!tokenLoading && <LowBalanceAlert balance={tokenBalance} onNavigate={setView} />}<Suspense fallback={<p className="loading-text" style={{ padding: 24 }}>Carregando...</p>}>{activeView === 'home' && <HomeDashboard profile={profile} activeMembership={activeMembership} onNavigate={setView} />}{activeView === 'bolso' && <BolsoModule activeOrg={activeMembership} />}{activeView === 'scale' && <ScaleModule activeOrg={activeMembership} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'subscription' && <SubscriptionModule onNavigate={setView} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={setView} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}{activeView === 'whatsapp-inbox' && <div style={{ padding: 24 }}><h2 style={{ marginTop: 0, color: "#eaf4fb" }}>Chat WhatsApp</h2><PlatformWhatsAppTab /></div>}</Suspense></main>{showScaleOnboarding && activeMembership && <ScaleOnboarding activeOrg={activeMembership} onComplete={() => setShowScaleOnboarding(false)} onSkip={() => setShowScaleOnboarding(false)} />}</div>;
+  return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content"><header className="topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Abrir menu"><Icon name="menu" size={22} /></button>{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<div className="topbar-spacer" /><div className="profile-area"><div className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</div><div className="profile-name">{profile?.display_name || (profile?.email ? profile.email.split('@')[0] : 'Minha conta')}</div></div></header>{!tokenLoading && <LowBalanceAlert balance={tokenBalance} onNavigate={setView} />}<Suspense fallback={<p className="loading-text" style={{ padding: 24 }}>Carregando...</p>}>{activeView === 'home' && <HomeDashboard profile={profile} activeMembership={activeMembership} onNavigate={setView} />}{activeView === 'bolso' && <BolsoModule activeOrg={activeMembership} />}{activeView === 'scale' && <ScaleModule activeOrg={activeMembership} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'subscription' && <SubscriptionModule onNavigate={setView} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={setView} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}{activeView === 'whatsapp-inbox' && <div style={{ padding: 24 }}><h2 style={{ marginTop: 0, color: "#eaf4fb" }}>Chat WhatsApp</h2><PlatformWhatsAppTab /></div>}</Suspense></main></div>;
 }
 
 function App() {
