@@ -337,6 +337,7 @@
 .legacy-app [style*="background:"]:not(.auth-backdrop):not(.wizard-overlay) { background: var(--card) !important; }
 .legacy-app :is(input,select,textarea)[style] { color: var(--foreground) !important; background: var(--card) !important; border-color: var(--border) !important; }
 .legacy-app :is(input,textarea)::placeholder { color: var(--muted-foreground); opacity: 1; }
+.entry-dialog :is(input,textarea)::placeholder { color: var(--muted-foreground); opacity: 1; }
 .legacy-app .auth-heading h2 { color: var(--foreground); font-size: 30px; font-weight: 700; }
 .legacy-app .auth-heading p,.legacy-app .auth-form label,.legacy-app .auth-links button { font-size: 14px; }
 .legacy-app .auth-form input { font-size: 16px; height: 46px; }

@@ -26,6 +26,8 @@
 - [ ] Ativar WhatsApp oficial, códigos reais, templates administrativos, alertas e callbacks duráveis — depende de conexão Business oficial; nesta versão os envios serão explicitamente simulados.
 
 # Experiência de entrada e legibilidade
-- [ ] Revisar cores e tipografia do site, painel e janelas de cadastro; validar contraste e celular.
-- [ ] Apresentação curta ao primeiro acesso ao Bolso, Escala e Protege, com prévia do assistente antes de conectar WhatsApp.
-- [ ] Boas-vindas automáticas no WhatsApp da pessoa — aguardam um número Business remetente do Atentai, que a usuária informou ainda não ter; não disparar mensagens pela conexão pessoal nem pelo Protege simulado.
+- [x] Revisar cores e tipografia do site, painel e cadastro — janela branca, texto escuro e Manrope conferidos; Bolso e Escala verificados em computador e celular sem transbordamento.
+- [x] Apresentação curta no Bolso, Escala e Protege — prévias e conclusão verificadas com sessão real; conclusão do Protege restaurada após recarregar.
+- [x] Preparar boas-vindas do Bolso e Escala ao próprio número escaneado, com identidade obtida do provedor e bloqueio de envio duplicado; testes de concorrência e falha passaram. Protege permanece demonstrativo.
+- [ ] Confirmar entrega das boas-vindas no aparelho — depende de uma leitura real do QR Code e conferência da conversa consigo mesma após publicar.
+- [ ] Habilitar conversa contínua consigo mesma — depende de verificar eventos reais do celular e distinguir com segurança mensagens humanas de ecos do robô; filtro de mensagens do próprio remetente preservado para evitar loops.

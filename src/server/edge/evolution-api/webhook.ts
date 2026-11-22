@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { Deno } from "../_shim";
 import { isRecentMessage, replyToInboundMessage } from "./agent-reply";
+import { connectedIdentity, sendConnectionWelcome } from './welcome';
 import {
   AdminClient,
   InstanceRow,
@@ -11,6 +12,7 @@ import {
   isValidWebhookToken,
   readBody,
   respond,
+  getEvolutionConfig,
 } from "./common";
 
 const SENSITIVE_KEY = /apikey|token|secret|password|base64/i;
@@ -120,6 +122,12 @@ async function updateConnection(admin: AdminClient, instance: InstanceRow, data:
     .eq("id", instance.id);
   if (error) throw error;
   log("webhook.connection_updated", { instanceName: instance.instance_name, state });
+  if (state === 'open') {
+    const identity = await connectedIdentity(await getEvolutionConfig(), instance.instance_name);
+    const stored = await admin.from('whatsapp_instances').update({phone_number:identity.phone,profile_name:identity.profile}).eq('id',instance.id);
+    if(stored.error)throw stored.error;
+    await sendConnectionWelcome(admin,{...instance,connection_status:state,phone_number:identity.phone});
+  }
   return "processed";
 }
 

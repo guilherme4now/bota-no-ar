@@ -2184,6 +2184,11 @@ export type Database = {
           updated_at: string | null
           webhook_configured: boolean | null
           webhook_url: string | null
+          welcome_claimed_at: string | null
+          welcome_error: string | null
+          welcome_message_id: string | null
+          welcome_sent_at: string | null
+          welcome_status: string | null
         }
         Insert: {
           company_id: string
@@ -2203,6 +2208,11 @@ export type Database = {
           updated_at?: string | null
           webhook_configured?: boolean | null
           webhook_url?: string | null
+          welcome_claimed_at?: string | null
+          welcome_error?: string | null
+          welcome_message_id?: string | null
+          welcome_sent_at?: string | null
+          welcome_status?: string | null
         }
         Update: {
           company_id?: string
@@ -2222,6 +2232,11 @@ export type Database = {
           updated_at?: string | null
           webhook_configured?: boolean | null
           webhook_url?: string | null
+          welcome_claimed_at?: string | null
+          welcome_error?: string | null
+          welcome_message_id?: string | null
+          welcome_sent_at?: string | null
+          welcome_status?: string | null
         }
         Relationships: []
       }

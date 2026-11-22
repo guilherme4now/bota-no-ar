@@ -13,7 +13,7 @@ const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
 export const MANAGER_ROLES = ["owner", "admin", "manager"];
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const INSTANCE_COLUMNS =
-  "id, company_id, module_key, instance_name, connection_status, phone_number, profile_name, webhook_configured, created_at, updated_at";
+  "id, company_id, module_key, instance_name, connection_status, phone_number, profile_name, webhook_configured, created_at, updated_at, welcome_status, welcome_sent_at, welcome_message_id, welcome_error";
 
 export type Json = Record<string, unknown>;
 export type AdminClient = ReturnType<typeof createClient>;

@@ -120,6 +120,13 @@
       "when": 1795382527836,
       "tag": "0016_module_introductions",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795382977934,
+      "tag": "0017_whatsapp_welcome_state",
+      "breakpoints": true
     }
   ]
 }

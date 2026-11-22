@@ -43,3 +43,5 @@ use the editor.
 - Approved vacations use a manager-controlled dated ledger with inclusive unit-local dates, cancellation-only history and unit locking shared with publication; leave blocks overlapping shifts and reduces required weekly workdays without reducing coverage.
 - Protege is a lazy client-only personal workspace at `/protege` using authenticated server functions, owner-only RLS and private file storage; keep it independent of organization managers so personal assets cannot leak across teams.
 - Protege WhatsApp is an explicitly simulated adapter until an official Business connector, verified phone flow and durable signed webhook inbox/outbound reconciliation are installed; never reuse Evolution or claim simulated phone entry proves ownership.
+- Module introductions are persisted per authenticated user and scope; previews are explicitly non-mutating and never auto-open competing connection dialogs.
+- Existing Evolution connection greetings use provider-resolved owner identity and a durable conditional claim; never automatically replay ambiguous sends or enable replies to bot-authored self-message echoes.

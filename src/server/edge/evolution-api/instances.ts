@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { Deno } from "../_shim";
+import { connectedIdentity, sendConnectionWelcome } from './welcome';
 import {
   AdminClient,
   INSTANCE_COLUMNS,
@@ -145,11 +146,10 @@ export async function getStatus(admin: AdminClient, userId: string, instanceId: 
 
   let phone = instance.phone_number;
   let profile = instance.profile_name;
-  if (status === "open" && !phone) {
-    const found = await evolutionFetch(config, "GET", `/instance/fetchInstances?instanceName=${name}`);
-    const first = Array.isArray(found) ? found[0] : found;
-    phone = phoneFromJid(first?.ownerJid ?? first?.instance?.ownerJid) ?? phone;
-    profile = typeof first?.profileName === "string" ? first.profileName : profile;
+  if (status === "open") {
+    const identity = await connectedIdentity(config, instance.instance_name);
+    phone = identity.phone;
+    profile = identity.profile ?? profile;
   }
 
   const now = new Date().toISOString();
@@ -166,7 +166,8 @@ export async function getStatus(admin: AdminClient, userId: string, instanceId: 
     .eq("id", instance.id);
   if (error) throw error;
 
-  return respond({ id: instance.id, status, phone_number: phone, profile_name: profile });
+  const welcome = await sendConnectionWelcome(admin, { ...instance, connection_status: status, phone_number: phone });
+  return respond({ id: instance.id, status, phone_number: phone, profile_name: profile, welcome_status: welcome });
 }
 
 export async function getQrCode(admin: AdminClient, userId: string, instanceId: string): Promise<Response> {

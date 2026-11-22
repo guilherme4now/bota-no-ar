@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { evolutionApiFetch } from './lib/api';
+import { Button } from '@/components/ui/button';
 
 const POLL_MS = 5000;
 
@@ -45,7 +46,7 @@ export default function WhatsAppConnectWizard({ activeOrg, moduleKey = 'wallet',
     const data = await readJson(res);
     if (!res.ok) throw new Error(failureMessage(data, 'Não foi possível consultar o status da conexão.'));
     setInstance((current) => (current && current.id === data.id
-      ? { ...current, connection_status: data.status, phone_number: data.phone_number, profile_name: data.profile_name }
+      ? { ...current, connection_status: data.status, phone_number: data.phone_number, profile_name: data.profile_name, welcome_status: data.welcome_status }
       : current));
     if (data.status === 'open') {
       setQr(null);
@@ -128,8 +129,11 @@ export default function WhatsAppConnectWizard({ activeOrg, moduleKey = 'wallet',
         <div>
           <span className="row-title">WhatsApp conectado</span>
           <span className="row-sub">
-            {instance.phone_number ? `Número +${instance.phone_number}. ` : ''}Sua equipe já pode receber mensagens por aqui.
+            {instance.phone_number ? `Número +${instance.phone_number}. ` : ''}{moduleKey === 'scale' ? 'Canal da equipe conectado.' : 'Seu WhatsApp pessoal está conectado.'}
           </span>
+          <span className="row-sub">{instance.welcome_status === 'sent' ? 'Envio das boas-vindas aceito. Confira a conversa consigo mesmo no celular.' : instance.welcome_status === 'failed' ? 'Não conseguimos confirmar as boas-vindas. Confira seu WhatsApp; não reenviamos automaticamente.' : instance.welcome_status === 'sending' ? 'Boas-vindas aguardando confirmação do envio.' : 'As boas-vindas vão para a sua conversa consigo mesmo.'}</span>
+          <Button variant="outline" size="sm" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await refreshStatus(instance.id);}catch(err){setError(err.message);}finally{setBusy(false);}}}>{busy?'Conferindo…':'Conferir conexão e boas-vindas'}</Button>
+          {error&&<p className="auth-error" role="alert">{error}</p>}
         </div>
       </div>
     );
@@ -140,7 +144,7 @@ export default function WhatsAppConnectWizard({ activeOrg, moduleKey = 'wallet',
       <div className="whatsapp-wizard-steps">
         <span className="section-label">Conectar WhatsApp em 3 passos</span>
         <ol>
-          {STEPS.map((step) => <li key={step}>{step}</li>)}
+          {STEPS.map((step,i) => <li key={step}>{i===0&&moduleKey==='wallet'?'Abra seu próprio WhatsApp no celular.':step}</li>)}
         </ol>
       </div>
       <div className="whatsapp-wizard-qr">
@@ -160,9 +164,9 @@ export default function WhatsAppConnectWizard({ activeOrg, moduleKey = 'wallet',
             <button className="toggle-btn on" style={{ fontSize: 11, padding: '6px 12px', whiteSpace: 'nowrap' }} disabled={busy || retrying} onClick={handleRetry}>{retrying ? 'Tentando...' : 'Tentar de novo'}</button>
           </div>
         )}
-        <button className="auth-submit" disabled={busy || retrying} onClick={handleGenerateQr}>
+        <Button disabled={busy || retrying} onClick={handleGenerateQr}>
           {busy ? 'Gerando...' : retrying ? 'Tentando novamente...' : qr ? 'Gerar novo QR code' : 'Gerar QR code'}
-        </button>
+        </Button>
       </div>
     </div>
   );
