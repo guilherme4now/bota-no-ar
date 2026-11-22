@@ -1,5 +1,5 @@
 import type { Answers, ProtectionAsset } from './schema';
-export interface ProtectionAction {id:string; title:string; why:string; time:string; priority:'Agora'|'Esta semana'|'Depois'; section:'assets'|'diagnosis'|'emergency'}
+export interface ProtectionAction {id:keyof Answers|'inventory'; title:string; why:string; time:string; priority:'Agora'|'Esta semana'|'Depois'; section:'assets'|'diagnosis'|'emergency'}
 export const protectionActions: ProtectionAction[] = [
 {id:'twoFactor',title:'Ative a autenticação em dois fatores',why:'Um segundo fator dificulta o acesso indevido mesmo quando uma senha é descoberta.',time:'5 min',priority:'Agora',section:'diagnosis'},
 {id:'phone',title:'Prepare o bloqueio do celular e das contas',why:'Guarde os canais oficiais do banco e da operadora fora do aparelho. Conhecer o procedimento reduz o tempo de resposta.',time:'10 min',priority:'Agora',section:'emergency'},

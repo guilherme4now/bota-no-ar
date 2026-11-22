@@ -2,6 +2,7 @@ import { createServerFn } from '@tanstack/react-start';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import { z } from 'zod';
 import { assetSchema, emptyState, stateSchema, type ProtectionData } from './schema';
+import { isPrivateAssetPath } from './privacy';
 
 export const loadProtection = createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).handler(async ({context}):Promise<ProtectionData> => {
  const [profile,assets]=await Promise.all([
@@ -27,7 +28,7 @@ export const saveProtectionAsset = createServerFn({method:'POST'}).middleware([r
 .handler(async({data,context})=>{
  const id=data.id??crypto.randomUUID();
  for(const file of data.details.files) {
-  if(!file.path.startsWith(`${context.userId}/${id}/`)||file.path.includes('..')) throw new Error('Documento não pertence a este bem.');
+  if(!isPrivateAssetPath(file.path,context.userId,id)) throw new Error('Documento não pertence a este bem.');
  }
  const result=data.id
  ?await context.supabase.from('protege_assets').update({details:data.details}).eq('id',id).eq('user_id',context.userId).select('id').single()
