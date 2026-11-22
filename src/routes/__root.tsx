@@ -11,6 +11,7 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
+import logoLight from "@/assets/atentai-logo-light.webp.asset.json";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
 function NotFoundComponent() {
@@ -94,7 +95,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" },
-      { rel: "preload", as: "image", href: "/__l5e/assets-v1/4ee5e1aa-f106-4304-ba9f-48bbbf768c96/atentai_logo.webp" },
+      { rel: "preload", as: "image", href: logoLight.url },
       {
         rel: "stylesheet",
         href: appCss,

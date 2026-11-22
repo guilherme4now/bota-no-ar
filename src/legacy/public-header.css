@@ -5,9 +5,9 @@
   max-width: none;
   margin: 0;
   padding: 0 max(28px, calc((100% - 1180px) / 2 + 28px));
-  background: rgba(6, 21, 46, .94);
+  background: var(--card);
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid rgba(83, 180, 215, .12);
+  border-bottom: 1px solid var(--border);
 }
 
 .header-actions {
@@ -22,10 +22,10 @@
   width: 40px;
   height: 40px;
   padding: 0;
-  color: #e6f6ff;
-  border: 1px solid rgba(83, 180, 215, .35);
+  color: var(--foreground);
+  border: 1px solid var(--border);
   border-radius: 12px;
-  background: rgba(20, 91, 134, .25);
+  background: var(--card);
   cursor: pointer;
 }
 
@@ -46,8 +46,8 @@
     display: grid;
     gap: 0;
     padding: 6px 18px 16px;
-    background: rgba(6, 21, 46, .98);
-    border-bottom: 1px solid rgba(83, 180, 215, .2);
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
     opacity: 0;
     transform: translateY(-8px);
     pointer-events: none;
@@ -62,7 +62,7 @@
 
   .public-header nav a {
     padding: 14px 0;
-    border-bottom: 1px solid rgba(119, 180, 215, .12);
+    border-bottom: 1px solid var(--border);
     font-size: 15px;
   }
 }
@@ -74,32 +74,32 @@
 }
 
 .wa2{max-width:1120px;margin:96px auto;padding:0 24px;display:grid;gap:48px}
-.wa2-tag{display:inline-block;font-size:.75rem;letter-spacing:.14em;text-transform:uppercase;color:#25d366;border:1px solid rgba(37,211,102,.4);padding:6px 12px;border-radius:999px}
-.wa2-head h2{font-size:clamp(2.2rem,5vw,4rem);line-height:1.02;letter-spacing:-.03em;margin:20px 0 16px;font-weight:700}
-.wa2-head h2 em{font-style:normal;color:#25d366}
+.wa2-tag{display:inline-block;font-size:.75rem;letter-spacing: 0;text-transform:uppercase;color: var(--primary);border: 1px solid var(--border);padding:6px 12px;border-radius:999px}
+.wa2-head h2{font-size:clamp(2.2rem,5vw,4rem);line-height:1.02;letter-spacing: 0;margin:20px 0 16px;font-weight:700}
+.wa2-head h2 em{font-style:normal;color: var(--primary)}
 .wa2-head p{max-width:520px;font-size:1.1rem;opacity:.7;margin:0}
-.wa2-list{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));border-top:1px solid rgba(255,255,255,.12)}
-.wa2-list li{padding:28px 24px 28px 0;border-bottom:1px solid rgba(255,255,255,.12);transition:transform .25s}
+.wa2-list{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));border-top: 1px solid var(--border)}
+.wa2-list li{padding:28px 24px 28px 0;border-bottom: 1px solid var(--border);transition:transform .25s}
 .wa2-list li:hover{transform:translateY(-4px)}
-.wa2-list span{font-family:ui-monospace,monospace;font-size:.8rem;color:#25d366}
+.wa2-list span{font-family:ui-monospace,monospace;font-size:.8rem;color: var(--primary)}
 .wa2-list strong{display:block;font-size:1.15rem;margin:10px 0 6px}
 .wa2-list p{margin:0;opacity:.65;font-size:.95rem}
 .wa2-cta{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
 .wa2-cta span{opacity:.6;font-size:.9rem}
-.wa-inbox-grid{display:grid;grid-template-columns:280px 1fr;min-height:520px;border:1px solid rgba(255,255,255,.1);border-radius:16px;overflow:hidden}
+.wa-inbox-grid{display:grid;grid-template-columns:280px 1fr;min-height:520px;border: 1px solid var(--border);border-radius:16px;overflow:hidden}
 @media (max-width:760px){.wa-inbox-grid{grid-template-columns:1fr}}
-.wa-inbox-list{border-right:1px solid rgba(255,255,255,.1);overflow-y:auto;max-height:620px}
-.wa-thread{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:14px 16px;background:none;border:0;border-bottom:1px solid rgba(255,255,255,.06);color:inherit;cursor:pointer}
-.wa-thread:hover,.wa-thread.active{background:rgba(37,211,102,.08)}
-.wa-thread-org{font-size:.75rem;color:#25d366}
+.wa-inbox-list{border-right: 1px solid var(--border);overflow-y:auto;max-height:620px}
+.wa-thread{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:14px 16px;background:none;border:0;border-bottom: 1px solid var(--border);color:inherit;cursor:pointer}
+.wa-thread:hover,.wa-thread.active{background: var(--accent)}
+.wa-thread-org{font-size:.75rem;color: var(--primary)}
 .wa-thread-last{font-size:.85rem;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wa-inbox-chat{display:flex;flex-direction:column}
-.wa-chat-head{padding:14px 18px;border-bottom:1px solid rgba(255,255,255,.1);display:flex;gap:12px;align-items:baseline}
+.wa-chat-head{padding:14px 18px;border-bottom: 1px solid var(--border);display:flex;gap:12px;align-items:baseline}
 .wa-chat-head span{opacity:.6;font-size:.85rem}
 .wa-chat-body{flex:1;padding:18px;display:flex;flex-direction:column;gap:8px;overflow-y:auto;max-height:480px}
-.wa-bubble{max-width:70%;padding:10px 14px;border-radius:14px;background:rgba(255,255,255,.06)}
-.wa-bubble.out{align-self:flex-end;background:rgba(37,211,102,.18)}
+.wa-bubble{max-width:70%;padding:10px 14px;border-radius:14px;background: var(--card)}
+.wa-bubble.out{align-self:flex-end;background: var(--accent)}
 .wa-bubble p{margin:0;white-space:pre-wrap}
 .wa-bubble time{font-size:.7rem;opacity:.5}
-.wa-chat-form{display:flex;gap:8px;padding:12px;border-top:1px solid rgba(255,255,255,.1)}
-.wa-chat-form input{flex:1;padding:10px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:transparent;color:inherit}
+.wa-chat-form{display:flex;gap:8px;padding:12px;border-top: 1px solid var(--border)}
+.wa-chat-form input{flex:1;padding:10px 14px;border-radius:10px;border: 1px solid var(--border);background:transparent;color:inherit}

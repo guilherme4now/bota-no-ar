@@ -1,0 +1,6 @@
+CREATE TABLE public.module_introductions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, module_key text NOT NULL CHECK(module_key IN ('wallet','scale','protege')), scope_key text NOT NULL DEFAULT 'personal' CHECK(length(scope_key)<=64), preview_seen boolean NOT NULL DEFAULT false, completed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(user_id,module_key,scope_key));
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.module_introductions TO authenticated; GRANT ALL ON public.module_introductions TO service_role;
+ALTER TABLE public.module_introductions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY module_introduction_owner ON public.module_introductions FOR ALL TO authenticated USING(user_id=auth.uid()) WITH CHECK(user_id=auth.uid());
+CREATE FUNCTION public.module_introduction_stamp() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$ BEGIN NEW.updated_at=now(); NEW.user_id=OLD.user_id; RETURN NEW; END $$;
+CREATE TRIGGER module_introduction_stamp BEFORE UPDATE ON public.module_introductions FOR EACH ROW EXECUTE FUNCTION public.module_introduction_stamp();

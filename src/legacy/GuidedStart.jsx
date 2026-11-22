@@ -49,7 +49,8 @@ export default function GuidedStart({ activeMembership, onNavigate }) {
     setError('');
     loadState()
       .then((next) => {
-        if (!next.whatsappConnected && !localStorage.getItem(WHATSAPP_PROMPT_KEY)) setWhatsAppPromptOpen(true);
+        // The module introduction now presents the assistant before WhatsApp.
+        // Keep connection dialogs user-triggered rather than interrupting entry.
       })
       .catch(() => setError('Não conseguimos carregar seus primeiros passos. Atualize a página para tentar de novo.'));
   }, [companyId, loadState]);

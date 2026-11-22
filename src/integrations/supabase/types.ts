@@ -531,6 +531,39 @@ export type Database = {
           },
         ]
       }
+      module_introductions: {
+        Row: {
+          completed_at: string | null
+          created_at: string
+          id: string
+          module_key: string
+          preview_seen: boolean
+          scope_key: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          module_key: string
+          preview_seen?: boolean
+          scope_key?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          module_key?: string
+          preview_seen?: boolean
+          scope_key?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       organization_invites: {
         Row: {
           accepted_at: string | null

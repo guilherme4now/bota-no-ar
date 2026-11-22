@@ -24,3 +24,8 @@
 - [x] Primeira versão do anexo: diagnóstico de 12 perguntas, score explicável, patrimônio/cofre privado, antigolpe com 10 cenários, emergência, recomendações, cartão PNG e preferências persistentes.
 - [x] Verificar com sessão autenticada: diagnóstico retomado, bem cadastrado, arquivo privado enviado/baixado, antigolpe 10/10, cartão gerado, checklist salvo, consentimento/simulação/SAIR e celular sem transbordamento; 54 testes de regras, privacidade e regressões passaram; dados e arquivos temporários excluídos pela interface.
 - [ ] Ativar WhatsApp oficial, códigos reais, templates administrativos, alertas e callbacks duráveis — depende de conexão Business oficial; nesta versão os envios serão explicitamente simulados.
+
+# Experiência de entrada e legibilidade
+- [ ] Revisar cores e tipografia do site, painel e janelas de cadastro; validar contraste e celular.
+- [ ] Apresentação curta ao primeiro acesso ao Bolso, Escala e Protege, com prévia do assistente antes de conectar WhatsApp.
+- [ ] Boas-vindas automáticas no WhatsApp da pessoa — aguardam um número Business remetente do Atentai, que a usuária informou ainda não ter; não disparar mensagens pela conexão pessoal nem pelo Protege simulado.
