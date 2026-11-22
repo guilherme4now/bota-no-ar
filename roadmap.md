@@ -19,3 +19,8 @@
 - [x] Testar respostas pelo fluxo WhatsApp sem envolver contatos reais indevidamente — quatro respostas de IA real, com envio capturado em teste isolado.
 - [x] Corrigir respostas inadequadas e limpar formatação nos dois canais — instruções conflitantes removidas e erro de unidade no Escala corrigido.
 - [x] Executar regressões e registrar limitações do teste real de WhatsApp — 16 testes aprovados; entrega em aparelhos não validada, Escala sem conexão cadastrada.
+
+# Atentai Protege
+- [ ] Incorporar o anexo: diagnóstico, score educativo, patrimônio/cofre privado, antigolpe, emergência, recomendações, compartilhamento e preferências persistentes.
+- [ ] Verificar os fluxos principais com sessão autenticada e em celular, sem alterar Bolso ou Escala.
+- [ ] Ativar WhatsApp oficial, códigos reais, templates administrativos, alertas e callbacks duráveis — depende de conexão Business oficial; nesta versão os envios serão explicitamente simulados.

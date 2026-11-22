@@ -5,6 +5,8 @@ const LEGAL_PAGES = {
     intro: 'Levamos a proteção dos seus dados a sério. O Atentai coleta apenas as informações necessárias para o funcionamento das ferramentas que você utiliza.',
     sections: [
       { heading: 'Coleta', body: 'Armazenamos e-mail, dados financeiros inseridos por você e informações de escala criadas na plataforma.' },
+      { heading: 'Atentai Protege', body: 'No Protege, guardamos respostas educativas, bens, fotos e comprovantes em uma área privada da sua conta. Gestores da organização não têm acesso a esses dados. Você pode editar as informações ou excluir os dados e arquivos do Protege na área WhatsApp do módulo, sem alterar Bolso ou Escala.' },
+      { heading: 'Comunicação do Protege', body: 'O WhatsApp do Protege está em modo demonstrativo: não verifica a titularidade do número nem envia mensagens reais. O consentimento registra data e finalidade, as preferências começam desativadas e podem ser revogadas. Documentos e valores patrimoniais não são incluídos em mensagens ou cartões compartilháveis.' },
       { heading: 'Uso', body: 'Seus dados são usados exclusivamente para fornecer as funcionalidades contratadas.' },
       { heading: 'Compartilhamento', body: 'Não vendemos nem compartilhamos seus dados com terceiros, exceto provedores essenciais para o funcionamento do serviço, como hospedagem, inteligência artificial e envio de mensagens.' },
       { heading: 'Segurança', body: 'Os dados são criptografados em trânsito e protegidos por regras de acesso que isolam cada conta e cada organização.' },

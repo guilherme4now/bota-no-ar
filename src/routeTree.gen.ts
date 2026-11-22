@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as PrivacidadeRouteImport } from './routes/privacidade'
+import { Route as ProtegeRouteImport } from './routes/protege'
 import { Route as TermosRouteImport } from './routes/termos'
 import { Route as ApiPublicFnSplatRouteImport } from './routes/api/public/fn/$'
 
@@ -22,6 +23,11 @@ const IndexRoute = IndexRouteImport.update({
 const PrivacidadeRoute = PrivacidadeRouteImport.update({
   id: '/privacidade',
   path: '/privacidade',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProtegeRoute = ProtegeRouteImport.update({
+  id: '/protege',
+  path: '/protege',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TermosRoute = TermosRouteImport.update({
@@ -38,12 +44,14 @@ const ApiPublicFnSplatRoute = ApiPublicFnSplatRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/privacidade': typeof PrivacidadeRoute
+  '/protege': typeof ProtegeRoute
   '/termos': typeof TermosRoute
   '/api/public/fn/$': typeof ApiPublicFnSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/privacidade': typeof PrivacidadeRoute
+  '/protege': typeof ProtegeRoute
   '/termos': typeof TermosRoute
   '/api/public/fn/$': typeof ApiPublicFnSplatRoute
 }
@@ -51,20 +59,28 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/privacidade': typeof PrivacidadeRoute
+  '/protege': typeof ProtegeRoute
   '/termos': typeof TermosRoute
   '/api/public/fn/$': typeof ApiPublicFnSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/privacidade' | '/termos' | '/api/public/fn/$'
+  fullPaths: '/' | '/privacidade' | '/protege' | '/termos' | '/api/public/fn/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/privacidade' | '/termos' | '/api/public/fn/$'
-  id: '__root__' | '/' | '/privacidade' | '/termos' | '/api/public/fn/$'
+  to: '/' | '/privacidade' | '/protege' | '/termos' | '/api/public/fn/$'
+  id:
+    | '__root__'
+    | '/'
+    | '/privacidade'
+    | '/protege'
+    | '/termos'
+    | '/api/public/fn/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   PrivacidadeRoute: typeof PrivacidadeRoute
+  ProtegeRoute: typeof ProtegeRoute
   TermosRoute: typeof TermosRoute
   ApiPublicFnSplatRoute: typeof ApiPublicFnSplatRoute
 }
@@ -83,6 +99,13 @@ declare module '@tanstack/react-router' {
       path: '/privacidade'
       fullPath: '/privacidade'
       preLoaderRoute: typeof PrivacidadeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/protege': {
+      id: '/protege'
+      path: '/protege'
+      fullPath: '/protege'
+      preLoaderRoute: typeof ProtegeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/termos': {
@@ -105,6 +128,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   PrivacidadeRoute: PrivacidadeRoute,
+  ProtegeRoute: ProtegeRoute,
   TermosRoute: TermosRoute,
   ApiPublicFnSplatRoute: ApiPublicFnSplatRoute,
 }

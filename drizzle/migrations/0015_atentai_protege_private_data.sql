@@ -1,0 +1,15 @@
+CREATE TABLE public.protege_profiles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL UNIQUE, state jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(state)='object'), version integer NOT NULL DEFAULT 1 CHECK(version>0), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.protege_profiles TO authenticated; GRANT ALL ON public.protege_profiles TO service_role;
+ALTER TABLE public.protege_profiles ENABLE ROW LEVEL SECURITY;
+CREATE POLICY protege_profile_owner ON public.protege_profiles FOR ALL TO authenticated USING (user_id=auth.uid()) WITH CHECK(user_id=auth.uid());
+CREATE TABLE public.protege_assets (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, details jsonb NOT NULL CHECK(jsonb_typeof(details)='object'), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX protege_assets_owner ON public.protege_assets(user_id);
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.protege_assets TO authenticated; GRANT ALL ON public.protege_assets TO service_role;
+ALTER TABLE public.protege_assets ENABLE ROW LEVEL SECURITY;
+CREATE POLICY protege_asset_owner ON public.protege_assets FOR ALL TO authenticated USING(user_id=auth.uid()) WITH CHECK(user_id=auth.uid());
+CREATE FUNCTION public.protege_update_stamp() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$ BEGIN NEW.updated_at=now(); IF TG_TABLE_NAME='protege_profiles' THEN NEW.version=OLD.version+1; END IF; NEW.user_id=OLD.user_id; NEW.created_at=OLD.created_at; RETURN NEW; END $$;
+CREATE TRIGGER protege_profile_stamp BEFORE UPDATE ON public.protege_profiles FOR EACH ROW EXECUTE FUNCTION public.protege_update_stamp();
+CREATE TRIGGER protege_asset_stamp BEFORE UPDATE ON public.protege_assets FOR EACH ROW EXECUTE FUNCTION public.protege_update_stamp();
+CREATE POLICY protege_private_files_read ON storage.objects FOR SELECT TO authenticated USING(bucket_id='protege-vault' AND (storage.foldername(name))[1]=auth.uid()::text);
+CREATE POLICY protege_private_files_insert ON storage.objects FOR INSERT TO authenticated WITH CHECK(bucket_id='protege-vault' AND (storage.foldername(name))[1]=auth.uid()::text);
+CREATE POLICY protege_private_files_delete ON storage.objects FOR DELETE TO authenticated USING(bucket_id='protege-vault' AND (storage.foldername(name))[1]=auth.uid()::text);

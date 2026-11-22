@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, useCallback } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import { supabase } from './lib/supabase';
 import { PrivacyPage, TermsPage } from './LegalPages';
 import { apiFetch } from './lib/api';
@@ -17,6 +18,7 @@ const SubscriptionModule = lazy(() => import('./SubscriptionModule'));
 const PlatformAdminPanel = lazy(() => import('./PlatformAdminPanel'));
 const WhatsAppTestScreen = lazy(() => import('./WhatsAppTestScreen'));
 const PlatformWhatsAppTab = lazy(() => import('./PlatformWhatsAppTab'));
+const ProtegeModule = lazy(() => import('./protege/ProtegeModule'));
 
 // Warm up the module chunks in the background so switching pages is instant.
 let modulesPrefetched = false;
@@ -338,14 +340,16 @@ function CompanyAdminPanel({ session, activeOrg, onSwitchView }) {
   return <div className="admin-panel"><div className="admin-header"><div><span className="admin-breadcrumb">Organização</span><h2>{activeOrg?.company_name || 'Organização'}</h2></div><button className="secondary-cta" style={{ borderRadius: 10, padding: '8px 14px', fontSize: 11 }} onClick={onSwitchView}>Voltar ao painel</button></div>{!isAdmin && <div className="auth-error" style={{ marginBottom: 16 }}>Você não tem permissão administrativa nesta organização. As ações estão limitadas à visualização.</div>}{actionError && <div className="auth-error" style={{ marginBottom: 16 }}>{actionError}</div>}<nav className="admin-tabs">{tabs.map((t) => <button key={t} className={`admin-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>{tabLabels[t]}</button>)}</nav>{loading && <p style={{ color: '#b7ccdb', fontSize: 13 }}>Carregando...</p>}{tab === 'members' && <div className="admin-list">{members?.map((m) => <div key={m.id} className="admin-row"><div><span className="row-title">{m.role === 'owner' ? 'Proprietário' : m.role === 'admin' ? 'Administrador' : m.role === 'manager' ? 'Gestor' : 'Funcionário'}</span><span className="row-sub">ID: {m.user_id?.slice(0, 8)}...</span></div>{isAdmin && m.role !== 'owner' && <><select value={m.role} onChange={(e) => handleRoleChange(m.id, e.target.value)} className="admin-select"><option value="admin">Administrador</option><option value="manager">Gestor</option><option value="employee">Funcionário</option></select><button className="icon-btn danger" onClick={() => handleRemoveMember(m.id)} title="Remover"><Icon name="trash" size={16} /></button></>}</div>)}{members?.length === 0 && <p className="empty-state">Nenhum membro além de você.</p>}</div>}{tab === 'invites' && <div>{isAdmin && <form className="admin-form-row" onSubmit={handleInvite}><input value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="E-mail do convidado" type="email" /><select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="admin-select"><option value="admin">Administrador</option><option value="manager">Gestor</option><option value="employee">Funcionário</option></select><button className="auth-submit" style={{ width: 'auto', padding: '0 16px' }} type="submit"><Icon name="plus" size={16} /> Convidar</button></form>}<div className="admin-list" style={{ marginTop: 16 }}>{invites?.map((inv) => <div key={inv.id} className="admin-row"><div><span className="row-title">{inv.email}</span><span className="row-sub">{inv.role} · {inv.accepted_at ? 'Aceito' : new Date(inv.expires_at) < new Date() ? 'Expirado' : 'Pendente'}</span></div>{!inv.accepted_at && isAdmin && <button className="icon-btn danger" onClick={() => handleRevokeInvite(inv.id)} title="Revogar"><Icon name="trash" size={16} /></button>}</div>)}{invites?.length === 0 && <p className="empty-state">Nenhum convite enviado.</p>}</div></div>}{tab === 'modules' && <div className="admin-list">{modules?.map((mod) => <div key={mod.id} className="admin-row"><div><span className="row-title">{mod.module_key === 'wallet' ? 'Atentai no Bolso' : 'Atentai Escala'}</span><span className="row-sub">{mod.enabled ? 'Habilitado' : 'Desabilitado'}</span></div>{isAdmin && <button className={`toggle-btn ${mod.enabled ? 'on' : ''}`} onClick={() => handleToggleModule(mod.module_key, !mod.enabled)}>{mod.enabled ? 'Desabilitar' : 'Habilitar'}</button>}</div>)}{modules?.length === 0 && <p className="empty-state">Nenhum módulo configurado.</p>}</div>}{tab === 'units' && <div>{isAdmin && <form className="admin-form-row" onSubmit={handleCreateUnit}><input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="Nome da unidade" /><button className="auth-submit" style={{ width: 'auto', padding: '0 16px' }} type="submit"><Icon name="plus" size={16} /> Criar</button></form>}<div className="admin-list" style={{ marginTop: 16 }}>{units?.map((u) => <div key={u.id} className="admin-row"><div><span className="row-title">{u.name}</span><span className="row-sub">{u.timezone}</span></div></div>)}{units?.length === 0 && <p className="empty-state">Nenhuma unidade cadastrada.</p>}</div></div>}{tab === 'audit' && <div className="admin-list">{audit?.map((ev) => <div key={ev.id} className="admin-row"><div><span className="row-title">{ev.event_type.replace(/_/g, ' ')}</span><span className="row-sub">{new Date(ev.created_at).toLocaleString('pt-BR')}</span></div></div>)}{audit?.length === 0 && <p className="empty-state">Nenhum evento registrado.</p>}</div>}</div>;
 }
 
-const PRIVATE_VIEWS = ['home', 'bolso', 'scale', 'agents', 'support', 'subscription', 'tokens', 'whatsapp-test', 'whatsapp-inbox', 'company-admin', 'platform-admin'];
+const PRIVATE_VIEWS = ['home', 'bolso', 'scale', 'protege', 'agents', 'support', 'subscription', 'tokens', 'whatsapp-test', 'whatsapp-inbox', 'company-admin', 'platform-admin'];
 
 function viewFromHash() {
+  if (window.location.pathname === '/protege') return 'protege';
   const name = window.location.hash.replace(/^#\/?/, '');
   return PRIVATE_VIEWS.includes(name) ? name : null;
 }
 
 function PrivateDashboard({ session, onSignOut, pendingPlan }) {
+  const navigate = useNavigate();
   useEffect(() => { prefetchModules(); }, []);
   const [view, setView] = useState(() => { const stored = sessionStorage.getItem('atentai-post-onboarding-view'); if (stored) { sessionStorage.removeItem('atentai-post-onboarding-view'); return stored; } return viewFromHash() || 'home'; });
   useEffect(() => {
@@ -354,7 +358,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
   useEffect(() => {
-    if (viewFromHash() !== view) window.location.hash = `/${view}`;
+    if (view !== 'protege' && window.location.pathname !== '/protege' && viewFromHash() !== view) window.location.hash = `/${view}`;
   }, [view]);
   const [profile, setProfile] = useState(null);
   const [activeOrgId, setActiveOrgId] = useState(null);
@@ -397,6 +401,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
     { label: 'Início', icon: 'home', view: 'home' },
     { label: 'Bolso', icon: 'wallet', view: 'bolso', moduleKey: 'wallet' },
     { label: 'Escala', icon: 'calendar', view: 'scale', moduleKey: 'scale' },
+    { label: 'Atentai Protege', icon: 'shield', view: 'protege' },
     { label: 'Agentes IA', icon: 'spark', view: 'agents' },
     { label: 'Suporte', icon: 'headphones', view: 'support' },
     { label: 'Minha assinatura', icon: 'bolt', view: 'subscription' },
@@ -412,6 +417,8 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   function handleNav(viewName) {
     setView(viewName);
     setSidebarOpen(false);
+    if (viewName === 'protege') navigate({ to: '/protege' });
+    else if (window.location.pathname === '/protege') navigate({ to: '/', hash: `/${viewName}` });
   }
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -427,7 +434,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
 
   if (activeView === 'platform-admin' && profile?.is_platform_admin) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content" style={{ padding: '24px' }}><PlatformAdminPanel onSwitchView={() => setView('home')} /><PlatformIntegrations /></main></div>;
 
-  return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content"><header className="topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Abrir menu"><Icon name="menu" size={22} /></button>{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<div className="topbar-spacer" /><div className="profile-area"><div className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</div><div className="profile-name">{profile?.display_name || (profile?.email ? profile.email.split('@')[0] : 'Minha conta')}</div></div></header>{!tokenLoading && <LowBalanceAlert balance={tokenBalance} onNavigate={setView} />}<Suspense fallback={<p className="loading-text" style={{ padding: 24 }}>Carregando...</p>}>{activeView === 'home' && <HomeDashboard profile={profile} activeMembership={activeMembership} onNavigate={setView} />}{activeView === 'bolso' && <BolsoModule activeOrg={activeMembership} />}{activeView === 'scale' && <ScaleModule activeOrg={activeMembership} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'subscription' && <SubscriptionModule onNavigate={setView} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={setView} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}{activeView === 'whatsapp-inbox' && <div style={{ padding: 24 }}><h2 style={{ marginTop: 0, color: "#eaf4fb" }}>Chat WhatsApp</h2><PlatformWhatsAppTab /></div>}</Suspense></main></div>;
+  return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content"><header className="topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Abrir menu"><Icon name="menu" size={22} /></button>{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<div className="topbar-spacer" /><div className="profile-area"><div className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</div><div className="profile-name">{profile?.display_name || (profile?.email ? profile.email.split('@')[0] : 'Minha conta')}</div></div></header>{!tokenLoading && <LowBalanceAlert balance={tokenBalance} onNavigate={setView} />}<Suspense fallback={<p className="loading-text" style={{ padding: 24 }}>Carregando...</p>}>{activeView === 'home' && <HomeDashboard profile={profile} activeMembership={activeMembership} onNavigate={handleNav} />}{activeView === 'bolso' && <BolsoModule activeOrg={activeMembership} />}{activeView === 'scale' && <ScaleModule activeOrg={activeMembership} />}{activeView === 'protege' && <ProtegeModule userId={session.user.id} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'subscription' && <SubscriptionModule onNavigate={setView} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={setView} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}{activeView === 'whatsapp-inbox' && <div style={{ padding: 24 }}><h2 style={{ marginTop: 0, color: "#eaf4fb" }}>Chat WhatsApp</h2><PlatformWhatsAppTab /></div>}</Suspense></main></div>;
 }
 
 function App() {

@@ -1,0 +1,35 @@
+import { Component, Suspense, useState, type ReactNode } from 'react';
+import { useSuspenseQuery, useQueryClient, useMutation } from '@tanstack/react-query';
+import { useServerFn } from '@tanstack/react-start';
+import { ShieldCheck, LayoutDashboard, ClipboardCheck, Package, ScanEye, Siren, ListChecks, MessageCircle, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { loadProtection, saveProtection } from '@/lib/protege/protege.functions';
+import { simulateMessage } from '@/lib/protege/whatsapp';
+import type { ProtectionData, ProtectionState } from '@/lib/protege/schema';
+import { ProtectionContext, type ProtectionSection } from './ProtectionContext';
+import { Overview } from './Overview';
+import { Diagnosis } from './Diagnosis';
+import { Assets } from './Assets';
+import { ScamTest } from './ScamTest';
+import { Emergency } from './Emergency';
+import { Recommendations } from './Recommendations';
+import { WhatsApp } from './WhatsApp';
+const tabs=[{id:'overview',label:'Visão geral',icon:LayoutDashboard},{id:'diagnosis',label:'Diagnóstico',icon:ClipboardCheck},{id:'assets',label:'Meus bens',icon:Package},{id:'scams',label:'Antigolpe',icon:ScanEye},{id:'emergency',label:'Emergência',icon:Siren},{id:'recommendations',label:'Recomendações',icon:ListChecks},{id:'whatsapp',label:'WhatsApp',icon:MessageCircle}] as const;
+export interface ProtegeModuleProps {userId:string}
+class ProtectionBoundary extends Component<{children:ReactNode},{failed:boolean}>{
+ state={failed:false};static getDerivedStateFromError(){return {failed:true};}
+ render(){if(this.state.failed)return <div className="protege protection-empty"><h2>Não foi possível abrir sua proteção.</h2><p>Seus dados não foram alterados.</p><Button onClick={()=>window.location.reload()}>Tentar novamente</Button></div>;return this.props.children;}
+}
+function ProtectionWorkspace({userId}:ProtegeModuleProps){
+ const queryClient=useQueryClient();const load=useServerFn(loadProtection);const persist=useServerFn(saveProtection);const queryKey=['protege',userId];
+ const {data}=useSuspenseQuery({queryKey,queryFn:()=>load(),staleTime:60_000});
+ const [section,setSection]=useState<ProtectionSection>('overview');const [message,setMessage]=useState('');
+ const mutation=useMutation({mutationFn:async(state:ProtectionState)=>{const current=queryClient.getQueryData<ProtectionData>(queryKey);if(!current)throw new Error('Atualize a página.');const result=await persist({data:{state,version:current.version}});queryClient.setQueryData<ProtectionData>(queryKey,{...current,state,version:result.version});}});
+ async function save(state:ProtectionState){await mutation.mutateAsync(state);}
+ async function refresh(){await queryClient.invalidateQueries({queryKey});}
+ async function simulate(kind:ProtectionState['mockMessages'][number]['kind'],text:string){await save(simulateMessage(data.state,kind,text));setMessage('Mensagem simulada. Nenhum envio real foi realizado.');}
+ const views={overview:<Overview/>,diagnosis:<Diagnosis/>,assets:<Assets/>,scams:<ScamTest/>,emergency:<Emergency/>,recommendations:<Recommendations/>,whatsapp:<WhatsApp/>};
+ return <ProtectionContext.Provider value={{data,saving:mutation.isPending,save,refresh,navigate:setSection,notify:setMessage,simulate}}><div className="protege"><header className="protection-heading"><div><ShieldCheck/><h1>Atentai <strong>Protege</strong></h1></div><span className="protection-eyebrow">Prevenção e patrimônio</span></header><nav className="protection-nav" aria-label="Atentai Protege">{tabs.map(t=><Button variant="ghost" key={t.id} className={cn(section===t.id&&'is-selected')} aria-current={section===t.id?'page':undefined} onClick={()=>setSection(t.id)}><t.icon/><span>{t.label}</span></Button>)}</nav>{message&&<div className="protection-notice" role="status"><span>{message}</span><Button variant="ghost" size="icon" aria-label="Fechar aviso" onClick={()=>setMessage('')}><X/></Button></div>}<main className="protection-content">{views[section]}</main><footer className="protection-footer">Orientação educativa. Não garante proteção absoluta, cobertura de seguro ou recuperação de dinheiro.</footer></div></ProtectionContext.Provider>;
+}
+export default function ProtegeModule(props:ProtegeModuleProps){return <ProtectionBoundary><Suspense fallback={<div className="protege protection-empty" role="status"><ShieldCheck size={36}/><p>Carregando sua proteção…</p></div>}><ProtectionWorkspace {...props}/></Suspense></ProtectionBoundary>;}
