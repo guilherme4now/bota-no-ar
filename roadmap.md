@@ -1,3 +1,9 @@
+# Navegação simples e Bolso
+- [x] Substituir abas com rolagem lateral por acessos principais e menu pesquisável no Bolso, Escala e Protege — menus de Privacidade, Férias e Emergência verificados com sessão real.
+- [x] Criar início compacto do Bolso com busca nos lançamentos, acesso ao agente existente e atalhos de despesas/assinaturas — assinatura Netflix salva e lida pela busca; conversa abre com pergunta em rascunho, sem envio automático.
+- [x] Adicionar lista de supermercado com marcação e preferências de atalhos por usuário neste navegador — item marcado e atalhos personalizados restaurados após recarregar.
+- [x] Verificar navegação, lançamento real, lista persistente e telas no computador e celular — nove testes passaram, verificações de 1068×674 e 390×844 sem transbordamento; controles novos sem erros de lint e build OK. Resposta de IA não retestada: conta temporária sem tokens, transporte existente preservado.
+
 # Escala 5x2
 - [x] Fase 1 do anexo: configuração conversacional persistente, CRM sem duplicação, setores, cargos, turnos, preferências e painel inicial — retomada e conclusão verificadas na conta de teste.
 - [x] Fase 2 principal: cobertura por dia/turno, vínculo equipe-setor, geração semanal 5x2, prévia editável, salvamento e publicação confirmada — fluxo validado com dois colaboradores, versão publicada bloqueada.

@@ -18,13 +18,13 @@ function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-export default function AgentModule({ activeOrg }) {
+export default function AgentModule({ activeOrg, walletOnly = false, initialInput = '' }) {
   const [status, setStatus] = useState('loading');
   const [agents, setAgents] = useState(null);
   const [selectedAgent, setSelectedAgent] = useState(null);
   const [moduleContext, setModuleContext] = useState('bolso');
   const [messages, setMessages] = useState([]);
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initialInput);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [plans, setPlans] = useState(null);
@@ -50,6 +50,7 @@ export default function AgentModule({ activeOrg }) {
       if (!agentsRes.ok || !plansRes.ok || !subRes.ok || !usageRes.ok) throw new Error('load');
       const [agentsData, plansData, subData, usageData] = await Promise.all([agentsRes.json(), plansRes.json(), subRes.json(), usageRes.json()]);
       setAgents(agentsData.data);
+      if (walletOnly) setSelectedAgent(agentsData.data.find(agent => agent.category === 'accounting') || null);
       setPlans(plansData.data);
       setSubscription(subData.data);
       setUsage(usageData.summary);
@@ -57,7 +58,7 @@ export default function AgentModule({ activeOrg }) {
     } catch {
       setStatus('error');
     }
-  }, []);
+  }, [walletOnly]);
 
   useEffect(() => {
     loadInitial();
@@ -150,7 +151,7 @@ export default function AgentModule({ activeOrg }) {
         {status === 'error' && <div className="auth-error" style={{ marginBottom: 16 }}>Não foi possível carregar os agentes agora. <button className="toggle-btn" onClick={loadInitial}>Tentar novamente</button></div>}
         <p className="section-h3" style={{ marginBottom: 10 }}>Escolha onde você precisa de ajuda:</p>
         <div className="bolso-pills" style={{ marginBottom: 18 }}>
-          {Object.entries(MODULE_CONTEXTS).map(([key, context]) => <button key={key} className={`bolso-pill ${moduleContext === key ? 'selected' : ''}`} onClick={() => { setModuleContext(key); setSelectedAgent(null); setMessages([]); }}>{context.label}</button>)}
+          {Object.entries(MODULE_CONTEXTS).filter(([key]) => !walletOnly || key === 'bolso').map(([key, context]) => <button key={key} className={`bolso-pill ${moduleContext === key ? 'selected' : ''}`} onClick={() => { setModuleContext(key); setSelectedAgent(null); setMessages([]); }}>{context.label}</button>)}
         </div>
         <p className="section-h3" style={{ marginBottom: 16 }}>Agentes para {activeContext.label}:</p>
         <div className="admin-list">
@@ -212,6 +213,8 @@ export default function AgentModule({ activeOrg }) {
         </div>
         <div className="demo-chat-actions" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <input
+            autoFocus
+            aria-label="Mensagem ao assistente"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}

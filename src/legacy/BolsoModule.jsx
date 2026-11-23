@@ -1,6 +1,14 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from './lib/api';
 import WhatsAppConnectWizard from './WhatsAppConnectWizard';
+import { Button } from '@/components/ui/button';
+import { ModuleNavigation } from './ModuleNavigation';
+import { BolsoHome } from './BolsoHome';
+import { BolsoShopping } from './BolsoShopping';
+import { BolsoEntryDialog } from './BolsoEntryDialog';
+import { useBolsoRoutine } from './useBolsoRoutine';
+import { lazy, Suspense } from 'react';
+const AgentModule = lazy(() => import('./AgentModule'));
 
 function formatCents(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -11,15 +19,22 @@ function formatDate(dateStr) {
 }
 
 const TABS = [
-  { key: 'dashboard', label: 'Painel' },
-  { key: 'transactions', label: 'Transações' },
+  { key: 'home', label: 'Início' },
+  { key: 'chat', label: 'Conversa' },
+  { key: 'transactions', label: 'Lançamentos' },
+  { key: 'shopping', label: 'Supermercado' },
+  { key: 'dashboard', label: 'Resumo' },
   { key: 'whatsapp', label: 'WhatsApp' },
   { key: 'preferences', label: 'Preferências' },
   { key: 'privacy', label: 'Privacidade' },
 ];
 
-export default function BolsoModule({ activeOrg }) {
-  const [tab, setTab] = useState('dashboard');
+export default function BolsoModule({ activeOrg, userId }) {
+  const [tab, setTab] = useState('home');
+  const routine = useBolsoRoutine(userId);
+  const [entryDescription, setEntryDescription] = useState('');
+  const [chatQuestion, setChatQuestion] = useState('');
+  const [accounts, setAccounts] = useState([]);
   const [profile, setProfile] = useState(null);
   const [summary, setSummary] = useState(null);
   const [entries, setEntries] = useState(null);
@@ -41,7 +56,7 @@ export default function BolsoModule({ activeOrg }) {
   const loadData = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [profRes, sumRes, entRes, catRes, persRes, notifRes, consRes] = await Promise.all([
+      const [profRes, sumRes, entRes, catRes, persRes, notifRes, consRes, accountRes] = await Promise.all([
         apiFetch('/bolso/profile'),
         apiFetch('/bolso/summary'),
         apiFetch('/wallet/entries'),
@@ -49,6 +64,7 @@ export default function BolsoModule({ activeOrg }) {
         apiFetch('/bolso/personality'),
         apiFetch('/bolso/notifications'),
         apiFetch('/bolso/consents'),
+        apiFetch('/wallet/accounts'),
       ]);
       if (profRes.ok) setProfile(await profRes.json());
       if (sumRes.ok) setSummary(await sumRes.json());
@@ -57,6 +73,7 @@ export default function BolsoModule({ activeOrg }) {
       if (persRes.ok) setPersonality((await persRes.json()).data);
       if (notifRes.ok) setNotifs((await notifRes.json()).data);
       if (consRes.ok) setConsents((await consRes.json()).data);
+      if (accountRes.ok) setAccounts((await accountRes.json()).data);
     } catch { setError('Erro ao carregar dados.'); }
     finally { setLoading(false); }
   }, []);
@@ -99,10 +116,10 @@ export default function BolsoModule({ activeOrg }) {
   const healthInsight = income === 0 ? 'Registre uma entrada para começar a acompanhar sua evolução.' : expense > income ? 'As despesas superaram as entradas. O agente pode ajudar a montar um plano de ajuste.' : healthScore >= 30 ? 'Você está mantendo uma boa margem entre entradas e despesas.' : 'Sua margem está apertada. Vale revisar as categorias com maior gasto.';
 
   return (
-    <div className="module-shell">
+    <div className="module-shell bolso-workspace">
       <div className="module-header">
         <div>
-          <span className="module-kicker">Atentai AI Bolso</span>
+          <span className="module-kicker">Atentai no Bolso</span>
           <h2>Olá, {profile?.data?.display_name || 'você'}</h2>
           {editingName ? (
             <form className="bolso-name-form" onSubmit={saveName}>
@@ -117,9 +134,11 @@ export default function BolsoModule({ activeOrg }) {
         </div>
         {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       </div>
-      <nav className="admin-tabs">
-        {TABS.map((t) => <button key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}
-      </nav>
+      <ModuleNavigation items={TABS} value={tab} onSelect={setTab} label="Bolso" />
+      {routine.error && <p className="auth-error" role="status">{routine.error}</p>}
+      {tab === 'home' && <BolsoHome state={routine.state} update={routine.update} ready={routine.ready} entries={entries || []} onNavigate={setTab} onExpense={(shortcut) => { setEntryDescription(shortcut.description); setShowAddEntry(true); }} onChat={(question) => { setChatQuestion(question); setTab('chat'); }} />}
+      {tab === 'shopping' && <BolsoShopping state={routine.state} update={routine.update} ready={routine.ready} />}
+      {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo conversa…</p>}><AgentModule activeOrg={activeOrg} walletOnly initialInput={chatQuestion} /></Suspense>}
       {loading && <p className="loading-text">Carregando...</p>}
 
       {tab === 'dashboard' && summary && (
@@ -159,7 +178,7 @@ export default function BolsoModule({ activeOrg }) {
 
       {tab === 'transactions' && (
         <div className="module-content">
-          <button className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddEntry(true)}>+ Novo lançamento</button>
+          <button className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>+ Novo lançamento</button>
           <div className="bolso-filters">
             <select value={filterKind} onChange={(e) => setFilterKind(e.target.value)} className="admin-select" style={{ height: 38 }} aria-label="Filtrar por tipo">
               <option value="">Todos os tipos</option>
@@ -188,7 +207,7 @@ export default function BolsoModule({ activeOrg }) {
         </div>
       )}
 
-      {showAddEntry && <AddEntryModal categories={categories} onClose={() => setShowAddEntry(false)} onSaved={() => { setShowAddEntry(false); loadData(); }} />}
+      {showAddEntry && <BolsoEntryDialog categories={categories || []} accounts={accounts} initialDescription={entryDescription} onClose={() => setShowAddEntry(false)} onRefresh={loadData} onSaved={() => { setShowAddEntry(false); loadData(); }} />}
       {tab === 'whatsapp' && (
         <div className="module-content">
           <div className="bolso-section" style={{ marginBottom: 16 }}>
@@ -309,55 +328,3 @@ function PrivacyTab({ consents, notifs, onSaved }) {
   );
 }
 
-function AddEntryModal({ categories, onClose, onSaved }) {
-  const [kind, setKind] = useState('expense');
-  const [amount, setAmount] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
-  const [description, setDescription] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setLoading(true); setError('');
-    try {
-      const cents = Math.round(parseFloat(amount.replace(',', '.')) * 100);
-      if (!cents || cents <= 0) throw new Error('Informe um valor válido.');
-      const res = await apiFetch('/wallet/entries', {
-        method: 'POST',
-        body: JSON.stringify({ kind, amount_cents: cents, category_id: categoryId || null, entry_date: entryDate, description: description.trim() || null }),
-      });
-      if (!res.ok) throw new Error();
-      onSaved();
-    } catch (err) {
-      setError(err.message || 'Não foi possível salvar o lançamento.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <div className="auth-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="auth-card" style={{ width: 'min(100%, 460px)' }}>
-        <button className="auth-close" onClick={onClose} aria-label="Fechar">×</button>
-        <div className="auth-heading"><h2 style={{ fontSize: 20 }}>Novo lançamento</h2></div>
-        <form onSubmit={handleSubmit} className="auth-form">
-          <div className="bolso-pills" style={{ marginBottom: 16 }}>
-            <button type="button" className={`bolso-pill ${kind === 'income' ? 'selected' : ''}`} onClick={() => setKind('income')}>Entrada</button>
-            <button type="button" className={`bolso-pill ${kind === 'expense' ? 'selected' : ''}`} onClick={() => setKind('expense')}>Despesa</button>
-          </div>
-          <label>Valor (R$)<input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0,00" inputMode="decimal" autoFocus /></label>
-          <label>Categoria<select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="admin-select" style={{ height: 40 }}>
-            <option value="">Sem categoria</option>
-            {categories?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select></label>
-          <label>Data<input type="date" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} /></label>
-          <label>Descrição (opcional)<input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Ex: Almoço" /></label>
-          {error && <div className="auth-error">{error}</div>}
-          <button className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar lançamento'}</button>
-        </form>
-      </section>
-    </div>
-  );
-}

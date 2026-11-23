@@ -172,6 +172,52 @@
 .scale-crm-editor textarea { padding: 10px; background: var(--background); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; resize: vertical; }
 .module-shell > .admin-tabs { overflow-x: auto; flex-wrap: nowrap; }
 .module-shell > .admin-tabs .admin-tab { white-space: nowrap; flex-shrink: 0; }
+.module-navigation { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; align-items: center; margin-bottom: 20px; padding: 8px 0; border-bottom: 1px solid var(--border); background: var(--background); scroll-margin-top: 12px; }
+.module-navigation-primary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); min-width: 0; gap: 4px; }
+.module-navigation .module-navigation-link { min-width: 0; height: auto; min-height: 42px; padding: 8px 10px; white-space: normal; color: var(--muted-foreground); }
+.module-navigation-link span { min-width: 0; overflow-wrap: anywhere; }
+.module-navigation .module-navigation-link.is-active { color: var(--primary); background: var(--accent); box-shadow: inset 0 -2px var(--primary); }
+.module-navigation-more { min-height: 42px; }
+.bolso-home { max-width: 720px; margin: 0 auto; padding: 8px 0 24px; }
+.bolso-home-heading { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 6px 0 24px; text-align: center; }
+.bolso-home-heading h3 { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.35; }
+.bolso-assistant-mark { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; color: var(--primary); background: var(--accent); }
+.bolso-command { border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+.bolso-command:focus-within { border-color: var(--primary); }
+.bolso-command-search { display: flex; align-items: center; gap: 12px; padding: 14px 16px; min-height: 68px; }
+.bolso-command-search input { width: 100%; min-width: 0; border: 0; outline: none; font-size: 14px; background: transparent; color: var(--foreground); }
+.bolso-command-search input::placeholder { color: var(--muted-foreground); }
+.bolso-command-footer { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); }
+.bolso-command-footer > span { font-size: 12px; color: var(--muted-foreground); }
+.bolso-search-results { padding: 18px 0; }
+.bolso-shortcuts-heading { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; align-items: center; margin: 24px 0 12px; }
+.bolso-shortcuts-heading h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.bolso-shortcut-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.bolso-shortcut-grid .bolso-shortcut { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 9px; height: auto; min-height: 66px; padding: 12px; text-align: left; justify-content: start; border-radius: 8px; white-space: normal; font-size: 12px; }
+.bolso-shortcut > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.bolso-shortcut-icon { display: grid; place-items: center; width: 30px; height: 30px; color: var(--primary); background: var(--accent); border-radius: 6px; }
+.bolso-shortcut-icon.is-subscription { color: var(--foreground); background: var(--secondary); }
+.bolso-shortcut-arrow { color: var(--muted-foreground); }
+.bolso-home-links { display: flex; justify-content: center; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
+.bolso-shopping { max-width: 640px; margin: 8px auto; }
+.bolso-workspace .module-header { align-items: center; margin-bottom: 8px; }
+.bolso-workspace .module-header h2 { font-size: 20px; }
+.bolso-workspace .module-navigation { margin-bottom: 12px; }
+.bolso-workspace .bolso-home-heading { flex-direction: row; justify-content: center; margin: 0 0 14px; }
+.bolso-workspace .bolso-home-heading h3 { font-size: 21px; }
+.bolso-workspace .bolso-command-search { min-height: 54px; padding-block: 10px; }
+.bolso-workspace .bolso-shortcuts-heading { margin-top: 18px; }
+@media(max-width:700px) {
+  .module-navigation { position: sticky; top: 0; z-index: 3; gap: 4px; }
+  .module-navigation .module-navigation-link { flex-direction: column; gap: 3px; padding: 7px 3px; font-size: 11px; }
+  .module-navigation-more { padding: 8px; font-size: 11px; }
+  .bolso-shortcut-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .bolso-shortcut-grid .bolso-shortcut { padding: 10px; gap: 6px; }
+  .bolso-shortcut-arrow { display: none; }
+  .bolso-home-heading h3 { font-size: 21px; }
+  .bolso-command-footer > span { font-size: 10px; }
+  .bolso-command-footer button { padding: 8px; font-size: 11px; }
+}
 .scale-crm input:not([type="checkbox"]), .scale-crm select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); }
 .scale-crm input[type="checkbox"] { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--primary); }
 .scale-crm label input:not([type="checkbox"]), .scale-crm label select { display: block; margin-top: 8px; }
