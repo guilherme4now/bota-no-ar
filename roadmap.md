@@ -1,3 +1,9 @@
+# Revisão de saldo e acesso direto aos módulos
+- [ ] Identificar a conta da Aline e conferir saldo e consumo — aguarda e-mail, pois nenhuma conta foi encontrada por e-mail contendo Aline.
+- [ ] Destacar Protege junto a Bolso e Escala no site; preço do combo com três módulos aguarda confirmação, sem alterar cobrança.
+- [ ] Facilitar acesso direto às áreas dos três módulos e mostrar visão macro com dados autorizados no painel, sem chamadas automáticas de IA.
+- [ ] Verificar navegação e resumo em sessão autenticada no computador e celular.
+
 # Recargas e atratividade comercial
 - [x] Aplicar saldo pré-pago nos agentes do painel e do WhatsApp, sem franquias antigas impedirem a retomada após recarga — reserva atômica de entrada/saída, estorno da sobra e bloqueio por saldo/suspensão; Escala WhatsApp usa o saldo do responsável.
 - [x] Verificar saldo zerado, consumo, concorrência e retomada com saldo; avaliar os diferenciais e limitações dos módulos — 19 testes do fluxo pré-pago passaram; conta temporária autenticada confirmou bloqueio 402 e compra desativada 409. Retomada e resposta com saldo verificadas em testes isolados, não em aparelho real nem por compra, que segue desativada.

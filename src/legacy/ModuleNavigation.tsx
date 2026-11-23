@@ -1,14 +1,9 @@
 import { useRef, useState, type ComponentProps } from "react";
-import { ChevronDown, Search, Check, type LucideIcon } from "lucide-react";
+import { ChevronDown, Search, ArrowUpRight, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-  DropdownMenuItem,
-} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { normalizeSearch } from "@/lib/bolso-shortcuts";
+import { moduleAreas } from '@/lib/module-destinations';
 
 export interface ModuleNavItem {
   key: string;
@@ -30,6 +25,7 @@ export function ModuleNavigation({
   ...props
 }: ModuleNavigationProps) {
   const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const nav = useRef<HTMLElement>(null);
   const primary = items.slice(0, 3);
   const active = items.find((item) => item.key === value);
@@ -39,6 +35,8 @@ export function ModuleNavigation({
       : primary;
   function select(key: string) {
     onSelect(key);
+    setExpanded(false);
+    setQuery('');
     // Changing an area should not leave the visitor at the bottom of the previous one.
     if (nav.current && nav.current.getBoundingClientRect().top < 0)
       nav.current.scrollIntoView({ block: "start", behavior: "instant" });
@@ -59,43 +57,18 @@ export function ModuleNavigation({
           </Button>
         ))}
       </div>
-      <DropdownMenu onOpenChange={() => setQuery("")}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="outline"
-            className="module-navigation-more"
-            aria-label={`Todas as áreas de ${label}`}
-          >
-            <span>Mais</span>
-            <ChevronDown />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-24px)]">
-          <label className="flex items-center gap-2 border-b border-border p-2">
-            <Search className="size-4 shrink-0 text-muted-foreground" />
-            <input
-              aria-label={`Buscar área de ${label}`}
-              placeholder="Buscar área…"
-              className="w-full min-w-0 bg-transparent text-sm outline-none"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => event.stopPropagation()}
-            />
-          </label>
-          {items
-            .filter((item) => normalizeSearch(item.label).includes(normalizeSearch(query)))
-            .map((item) => (
-              <DropdownMenuItem key={item.key} onSelect={() => select(item.key)}>
-                {item.icon && <item.icon />}
-                <span className="min-w-0 flex-1">{item.label}</span>
-                {item.key === value && <Check />}
-              </DropdownMenuItem>
-            ))}
-          {!items.some((item) => normalizeSearch(item.label).includes(normalizeSearch(query))) && (
-            <p className="p-3 text-sm text-muted-foreground">Nenhuma área encontrada.</p>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <Button variant="outline" className="module-navigation-more" aria-label={`Todas as áreas de ${label}`} aria-expanded={expanded} onClick={() => { setExpanded(!expanded); setQuery(''); }}><span>Áreas</span><ChevronDown /></Button>
+      {expanded && <div className="module-directory">
+        <label className="module-directory-search"><Search size={16}/><input aria-label={`Buscar área de ${label}`} placeholder="Qual é seu objetivo?" value={query} onChange={event => setQuery(event.target.value)}/></label>
+        <div className="module-directory-grid">{items.filter(item => {
+          const meta = moduleAreas[label]?.find(area => area.key === item.key);
+          return normalizeSearch(`${item.label} ${meta?.keywords ?? ''}`).includes(normalizeSearch(query));
+        }).map(item => {
+          const meta = moduleAreas[label]?.find(area => area.key === item.key);
+          return <Button key={item.key} variant="ghost" className={cn('module-directory-item', value === item.key && 'is-active')} aria-current={value === item.key ? 'page' : undefined} onClick={() => select(item.key)}><span><small>{meta?.group ?? label}</small><strong>{item.label}</strong><span>{meta?.detail ?? 'Abrir esta área'}</span></span><ArrowUpRight size={15}/></Button>;
+        })}</div>
+        {!items.some(item => normalizeSearch(`${item.label} ${moduleAreas[label]?.find(area => area.key === item.key)?.keywords ?? ''}`).includes(normalizeSearch(query))) && <p>Nenhuma área encontrada.</p>}
+      </div>}
     </nav>
   );
 }

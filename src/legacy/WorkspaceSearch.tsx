@@ -5,7 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { searchWorkspace, type WorkspaceDestination } from "@/lib/workspace-search";
 export interface WorkspaceSearchProps {
   items: WorkspaceDestination[];
-  onNavigate: (view: string) => void;
+  onNavigate: (view: string, section?: string) => void;
 }
 export default function WorkspaceSearch({ items, onNavigate }: WorkspaceSearchProps) {
   const [open, setOpen] = useState(false);
@@ -34,12 +34,12 @@ export default function WorkspaceSearch({ items, onNavigate }: WorkspaceSearchPr
         <div className="workspace-search-results" aria-live="polite">
           {(query.trim() ? results : items.slice(0, 5)).map((item) => (
             <Button
-              key={item.view}
+              key={`${item.view}-${item.section ?? ''}`}
               variant="ghost"
               onClick={() => {
                 setOpen(false);
                 setQuery("");
-                onNavigate(item.view);
+                onNavigate(item.view, item.section);
               }}
             >
               {item.label}

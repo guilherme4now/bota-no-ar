@@ -2,6 +2,8 @@ export interface WorkspaceDestination {
   view: string;
   label: string;
   icon?: string;
+  section?: string;
+  keywords?: string;
 }
 const keywords: Record<string, string> = {
   home: "inicio conversa assistente resumo",
@@ -25,7 +27,7 @@ export function searchWorkspace<T extends WorkspaceDestination>(
   const words = normalize(query.trim()).split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   return items.filter((item) =>
-    words.every((word) => normalize(`${item.label} ${keywords[item.view] ?? ""}`).includes(word)),
+    words.every((word) => normalize(`${item.label} ${item.section ? item.keywords ?? '' : keywords[item.view] ?? ''}`).includes(word)),
   );
 }
 export type CheckInCadence =
