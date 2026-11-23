@@ -1,4 +1,4 @@
-import type { WorkspaceDestination } from './workspace-search';
+import type { WorkspaceDestination } from "./workspace-search";
 
 export interface ModuleArea {
   key: string;
@@ -9,51 +9,259 @@ export interface ModuleArea {
 }
 export const moduleAreas: Record<string, readonly ModuleArea[]> = {
   Bolso: [
-    { key: 'home', label: 'Início', group: 'Dia a dia', detail: 'Atalhos da sua rotina', keywords: 'inicio' },
-    { key: 'transactions', label: 'Lançamentos', group: 'Dia a dia', detail: 'Registrar e revisar gastos', keywords: 'despesa receita gastos pagamento netflix spotify academia' },
-    { key: 'shopping', label: 'Supermercado', group: 'Dia a dia', detail: 'Sua lista de compras', keywords: 'mercado compras lista' },
-    { key: 'dashboard', label: 'Resumo', group: 'Acompanhamento', detail: 'Entradas, saídas e categorias', keywords: 'resumo saldo relatorio financeiro' },
-    { key: 'chat', label: 'Conversa', group: 'Acompanhamento', detail: 'Analisar com seu assistente', keywords: 'ia assistente chat' },
-    { key: 'whatsapp', label: 'WhatsApp', group: 'Ajustes', detail: 'Conexão do seu número', keywords: 'whatsapp qr conexao' },
-    { key: 'preferences', label: 'Preferências', group: 'Ajustes', detail: 'Personalidade e lembretes', keywords: 'preferencias notificacoes' },
-    { key: 'privacy', label: 'Privacidade', group: 'Ajustes', detail: 'Controle dos seus dados', keywords: 'dados privacidade' },
+    {
+      key: "home",
+      label: "Início",
+      group: "Dia a dia",
+      detail: "Atalhos da sua rotina",
+      keywords: "inicio",
+    },
+    {
+      key: "transactions",
+      label: "Lançamentos",
+      group: "Dia a dia",
+      detail: "Registrar e revisar gastos",
+      keywords: "despesa receita gastos pagamento netflix spotify academia",
+    },
+    {
+      key: "shopping",
+      label: "Supermercado",
+      group: "Dia a dia",
+      detail: "Sua lista de compras",
+      keywords: "mercado compras lista",
+    },
+    {
+      key: "dashboard",
+      label: "Resumo",
+      group: "Acompanhamento",
+      detail: "Entradas, saídas e categorias",
+      keywords: "resumo saldo relatorio financeiro",
+    },
+    {
+      key: "chat",
+      label: "Conversa",
+      group: "Acompanhamento",
+      detail: "Analisar com seu assistente",
+      keywords: "ia assistente chat",
+    },
+    {
+      key: "whatsapp",
+      label: "WhatsApp",
+      group: "Ajustes",
+      detail: "Conexão do seu número",
+      keywords: "whatsapp qr conexao",
+    },
+    {
+      key: "preferences",
+      label: "Preferências",
+      group: "Ajustes",
+      detail: "Personalidade e lembretes",
+      keywords: "preferencias notificacoes",
+    },
+    {
+      key: "privacy",
+      label: "Privacidade",
+      group: "Ajustes",
+      detail: "Controle dos seus dados",
+      keywords: "dados privacidade",
+    },
   ],
   Escala: [
-    { key: 'overview', label: 'Visão geral', group: 'Operação', detail: 'Próximas decisões da equipe', keywords: 'resumo visao geral' },
-    { key: 'planning', label: 'Planejar escala', group: 'Operação', detail: 'Gerar e revisar a semana', keywords: 'planejar gerar escala' },
-    { key: 'agenda', label: 'Agenda', group: 'Operação', detail: 'Consultar o calendário', keywords: 'agenda calendario' },
-    { key: 'shifts', label: 'Turnos', group: 'Operação', detail: 'Revisar horários', keywords: 'turnos horarios' },
-    { key: 'crm', label: 'CRM da equipe', group: 'Pessoas', detail: 'Contatos e acompanhamento', keywords: 'crm contato equipe' },
-    { key: 'employees', label: 'Equipe', group: 'Pessoas', detail: 'Cadastro de colaboradores', keywords: 'funcionarios colaboradores equipe' },
-    { key: 'requests', label: 'Solicitações', group: 'Pessoas', detail: 'Trocas e pedidos pendentes', keywords: 'solicitacoes trocas pedidos' },
-    { key: 'vacations', label: 'Férias', group: 'Pessoas', detail: 'Aprovar períodos de descanso', keywords: 'ferias afastamento descanso' },
-    { key: 'rules', label: 'Jornada', group: 'Controle', detail: 'Limites e regras da unidade', keywords: 'jornada regras' },
-    { key: 'conflicts', label: 'Alertas', group: 'Controle', detail: 'Conflitos antes da publicação', keywords: 'alertas conflitos' },
-    { key: 'versions', label: 'Histórico', group: 'Controle', detail: 'Versões publicadas', keywords: 'historico versoes' },
-    { key: 'whatsapp', label: 'WhatsApp', group: 'Controle', detail: 'Conectar o canal da equipe', keywords: 'whatsapp qr conexao' },
+    {
+      key: "overview",
+      label: "Visão geral",
+      group: "Operação",
+      detail: "Próximas decisões da equipe",
+      keywords: "resumo visao geral",
+    },
+    {
+      key: "planning",
+      label: "Planejar escala",
+      group: "Operação",
+      detail: "Gerar e revisar a semana",
+      keywords: "planejar gerar escala",
+    },
+    {
+      key: "agenda",
+      label: "Agenda",
+      group: "Operação",
+      detail: "Consultar o calendário",
+      keywords: "agenda calendario",
+    },
+    {
+      key: "shifts",
+      label: "Turnos",
+      group: "Operação",
+      detail: "Revisar horários",
+      keywords: "turnos horarios",
+    },
+    {
+      key: "crm",
+      label: "CRM da equipe",
+      group: "Pessoas",
+      detail: "Contatos e acompanhamento",
+      keywords: "crm contato equipe",
+    },
+    {
+      key: "employees",
+      label: "Equipe",
+      group: "Pessoas",
+      detail: "Cadastro de colaboradores",
+      keywords: "funcionarios colaboradores equipe",
+    },
+    {
+      key: "requests",
+      label: "Solicitações",
+      group: "Pessoas",
+      detail: "Trocas e pedidos pendentes",
+      keywords: "solicitacoes trocas pedidos",
+    },
+    {
+      key: "vacations",
+      label: "Férias",
+      group: "Pessoas",
+      detail: "Aprovar períodos de descanso",
+      keywords: "ferias afastamento descanso",
+    },
+    {
+      key: "rules",
+      label: "Jornada",
+      group: "Controle",
+      detail: "Limites e regras da unidade",
+      keywords: "jornada regras",
+    },
+    {
+      key: "conflicts",
+      label: "Alertas",
+      group: "Controle",
+      detail: "Conflitos antes da publicação",
+      keywords: "alertas conflitos",
+    },
+    {
+      key: "versions",
+      label: "Histórico",
+      group: "Controle",
+      detail: "Versões publicadas",
+      keywords: "historico versoes",
+    },
+    {
+      key: "whatsapp",
+      label: "WhatsApp",
+      group: "Controle",
+      detail: "Conectar o canal da equipe",
+      keywords: "whatsapp qr conexao",
+    },
   ],
   Protege: [
-    { key: 'overview', label: 'Visão geral', group: 'Minha proteção', detail: 'Panorama dos seus cuidados', keywords: 'resumo visao' },
-    { key: 'scams', label: 'Antigolpe', group: 'Segurança', detail: 'Reconhecer sinais de fraude', keywords: 'golpes fraude pix seguranca' },
-    { key: 'emergency', label: 'Emergência', group: 'Segurança', detail: 'Passos após um incidente', keywords: 'emergencia roubo golpe incidente' },
-    { key: 'diagnosis', label: 'Diagnóstico', group: 'Segurança', detail: 'Avaliar seus cuidados', keywords: 'diagnostico perguntas risco' },
-    { key: 'recommendations', label: 'Recomendações', group: 'Segurança', detail: 'Seu plano educativo', keywords: 'recomendacoes plano' },
-    { key: 'assets', label: 'Meus bens', group: 'Patrimônio', detail: 'Bens e documentos privados', keywords: 'bens documentos cofre patrimonio' },
-    { key: 'central', label: 'Central', group: 'Patrimônio', detail: 'Seguros, pagamentos e sinistros', keywords: 'central seguros pagamentos sinistros' },
-    { key: 'central:policy', label: 'Seguros', group: 'Patrimônio', detail: 'Apólices e coberturas', keywords: 'seguro apolice cobertura' },
-    { key: 'central:payment', label: 'Pagamentos', group: 'Patrimônio', detail: 'Vencimentos e comprovantes', keywords: 'pagamento vencimento' },
-    { key: 'central:claim', label: 'Sinistros', group: 'Patrimônio', detail: 'Acompanhar ocorrências', keywords: 'sinistro ocorrencia' },
-    { key: 'whatsapp', label: 'WhatsApp', group: 'Ajustes', detail: 'Somente simulação nesta versão', keywords: 'whatsapp simulacao' },
+    {
+      key: "overview",
+      label: "Visão geral",
+      group: "Minha proteção",
+      detail: "Panorama dos seus cuidados",
+      keywords: "resumo visao",
+    },
+    {
+      key: "scams",
+      label: "Antigolpe",
+      group: "Segurança",
+      detail: "Reconhecer sinais de fraude",
+      keywords: "golpes fraude pix seguranca",
+    },
+    {
+      key: "emergency",
+      label: "Emergência",
+      group: "Segurança",
+      detail: "Passos após um incidente",
+      keywords: "emergencia roubo golpe incidente",
+    },
+    {
+      key: "diagnosis",
+      label: "Diagnóstico",
+      group: "Segurança",
+      detail: "Avaliar seus cuidados",
+      keywords: "diagnostico perguntas risco",
+    },
+    {
+      key: "recommendations",
+      label: "Recomendações",
+      group: "Segurança",
+      detail: "Seu plano educativo",
+      keywords: "recomendacoes plano",
+    },
+    {
+      key: "assets",
+      label: "Meus bens",
+      group: "Patrimônio",
+      detail: "Bens e documentos privados",
+      keywords: "bens documentos cofre patrimonio",
+    },
+    {
+      key: "central",
+      label: "Central",
+      group: "Patrimônio",
+      detail: "Seguros, pagamentos e sinistros",
+      keywords: "central seguros pagamentos sinistros",
+    },
+    {
+      key: "central:policy",
+      label: "Seguros",
+      group: "Patrimônio",
+      detail: "Apólices e coberturas",
+      keywords: "seguro apolice cobertura",
+    },
+    {
+      key: "central:payment",
+      label: "Pagamentos",
+      group: "Patrimônio",
+      detail: "Vencimentos e comprovantes",
+      keywords: "pagamento vencimento",
+    },
+    {
+      key: "central:claim",
+      label: "Sinistros",
+      group: "Patrimônio",
+      detail: "Acompanhar ocorrências",
+      keywords: "sinistro ocorrencia",
+    },
+    {
+      key: "whatsapp",
+      label: "WhatsApp",
+      group: "Ajustes",
+      detail: "Somente simulação nesta versão",
+      keywords: "whatsapp simulacao",
+    },
   ],
 };
-export function workspaceAreas(items: readonly WorkspaceDestination[], manager: boolean): WorkspaceDestination[] {
-  return items.flatMap(item => {
-    const name = item.view === 'bolso' ? 'Bolso' : item.view === 'scale' ? 'Escala' : item.view === 'protege' ? 'Protege' : '';
-    const areas = item.view === 'scale' && !manager ? [] : moduleAreas[name] ?? [];
-    return [item, ...areas.map(area => ({ view: item.view, section: area.key, label: `${name} · ${area.label}`, keywords: area.keywords }))];
+export function workspaceAreas(
+  items: readonly WorkspaceDestination[],
+  manager: boolean,
+): WorkspaceDestination[] {
+  return items.flatMap((item) => {
+    const name =
+      item.view === "bolso"
+        ? "Bolso"
+        : item.view === "scale"
+          ? "Escala"
+          : item.view === "protege"
+            ? "Protege"
+            : "";
+    const areas = item.view === "scale" && !manager ? [] : (moduleAreas[name] ?? []);
+    return [
+      item,
+      ...areas.map((area) => ({
+        view: item.view,
+        section: area.key,
+        label: `${name} · ${area.label}`,
+        keywords: area.keywords,
+      })),
+    ];
   });
 }
 
-export function validSection(items: readonly { key: string }[], value: string | undefined, fallback: string): string {
-  return value && items.some(item => item.key === value) ? value : fallback;
+export function validSection(
+  items: readonly { key: string }[],
+  value: string | undefined,
+  fallback: string,
+): string {
+  return value && items.some((item) => item.key === value) ? value : fallback;
 }

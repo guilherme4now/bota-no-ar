@@ -34,7 +34,7 @@ export default function WorkspaceSearch({ items, onNavigate }: WorkspaceSearchPr
         <div className="workspace-search-results" aria-live="polite">
           {(query.trim() ? results : items.slice(0, 5)).map((item) => (
             <Button
-              key={`${item.view}-${item.section ?? ''}`}
+              key={`${item.view}-${item.section ?? ""}`}
               variant="ghost"
               onClick={() => {
                 setOpen(false);

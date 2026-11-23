@@ -45,9 +45,10 @@ use the editor.
 - Protege WhatsApp is an explicitly simulated adapter until an official Business connector, verified phone flow and durable signed webhook inbox/outbound reconciliation are installed; never reuse Evolution or claim simulated phone entry proves ownership.
 - Module introductions are persisted per authenticated user and scope; previews are explicitly non-mutating and never auto-open competing connection dialogs.
 - Existing Evolution connection greetings use provider-resolved owner identity and a durable conditional claim; never automatically replay ambiguous sends or enable replies to bot-authored self-message echoes.
-- Module area navigation uses a shared primary-actions plus searchable-menu control so every destination stays reachable without horizontal scrolling.
+- Module area navigation uses shared primary actions and an inline searchable objective directory; home and global search pass validated section targets through the URL hash so destinations open directly without horizontal scrolling.
 - Wallet shortcuts open the existing validated entry flow and reuse the existing wallet-context agent; shopping checklists and shortcut preferences are browser-local and keyed by authenticated user, never treated as financial records or payments.
 
 - The signed-in home reuses the existing agent transport with an explicit enabled-module context; switching organization or context resets the conversation, while local destination search consumes only the filtered navigation list and never invokes AI.
 - Optional home check-ins are browser-local, user-and-module scoped, disabled by default and never schedule outbound messages or model calls; WhatsApp automation requires separate durable consent and delivery.
+- Home snapshots query only authorized personal or active-organization records and distinguish calendar windows, published shifts, missing data and educational scores; these deterministic summaries never invoke AI or consume prepaid tokens.
 - Agent inference shares an atomic prepaid input/output reservation in both channels; settle against reported usage, keep ambiguous calls reserved for reconciliation, and never let legacy monthly quotas block a credited balance. Scale WhatsApp charges the verified company owner rather than employees' personal balances.

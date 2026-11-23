@@ -7,6 +7,7 @@ import { BolsoHome } from './BolsoHome';
 import { BolsoShopping } from './BolsoShopping';
 import { BolsoEntryDialog } from './BolsoEntryDialog';
 import { useBolsoRoutine } from './useBolsoRoutine';
+import { validSection } from '@/lib/module-destinations';
 import { lazy, Suspense } from 'react';
 const AgentModule = lazy(() => import('./AgentModule'));
 
@@ -29,8 +30,8 @@ const TABS = [
   { key: 'privacy', label: 'Privacidade' },
 ];
 
-export default function BolsoModule({ activeOrg, userId }) {
-  const [tab, setTab] = useState('home');
+export default function BolsoModule({ activeOrg, userId, initialSection }) {
+  const [tab, setTab] = useState(() => validSection(TABS, initialSection, 'home'));
   const routine = useBolsoRoutine(userId);
   const [entryDescription, setEntryDescription] = useState('');
   const [chatQuestion, setChatQuestion] = useState('');

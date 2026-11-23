@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
+import { Button } from '@/components/ui/button';
+import { ShieldCheck } from 'lucide-react';
+import PublicProtege from './PublicProtege';
 
 const CATEGORIES = ['Alimentação', 'Transporte', 'Moradia', 'Lazer', 'Saúde', 'Outros'];
 const LUNCH_AMOUNT = 42.9;
@@ -183,7 +186,7 @@ function WalletDemo({ onAuth, reducedMotion }) {
           )}
           {isDone && (
             <div className="demo-cta-area">
-              <button className="primary-cta demo-cta-btn" onClick={() => onAuth('signup')}>Criar minha conta <DemoIcon name="arrow" size={15} /></button>
+              <button className="primary-cta demo-cta-btn" onClick={() => onAuth('signup', 'wallet')}>Criar minha conta <DemoIcon name="arrow" size={15} /></button>
               <button className="demo-reset" onClick={reset}><DemoIcon name="refresh" size={14} /> Recomeçar</button>
             </div>
           )}
@@ -331,7 +334,7 @@ function ScaleDemo({ onAuth, reducedMotion }) {
           )}
           {isDone && (
             <div className="demo-cta-area">
-              <button className="primary-cta demo-cta-btn" onClick={() => onAuth('signup')}>Criar minha conta <DemoIcon name="arrow" size={15} /></button>
+              <button className="primary-cta demo-cta-btn" onClick={() => onAuth('signup', 'scale')}>Criar minha conta <DemoIcon name="arrow" size={15} /></button>
               <button className="demo-reset" onClick={reset}><DemoIcon name="refresh" size={14} /> Recomeçar</button>
             </div>
           )}
@@ -395,12 +398,14 @@ function DemoSection({ onAuth }) {
           <span className="demo-tab-label">Atentai Escala 5x2</span>
           <small>Monte e ajuste a escala com sua equipe.</small>
         </button>
+        <Button role="tab" variant="outline" aria-selected={activeDemo === 'protege'} className={`demo-tab ${activeDemo === 'protege' ? 'active' : ''}`} onClick={() => setActiveDemo('protege')}><ShieldCheck size={18}/><span className="demo-tab-label">Atentai Protege</span><small>Golpes, bens e seguros em um só lugar.</small></Button>
       </div>
       <div className="demo-badge-line">
         <span className="demo-badge"><DemoIcon name="spark" size={12} /> Demonstração fictícia — nenhuma mensagem é enviada</span>
       </div>
       {activeDemo === 'wallet' && <WalletDemo onAuth={onAuth} reducedMotion={reducedMotion} />}
       {activeDemo === 'scale' && <ScaleDemo onAuth={onAuth} reducedMotion={reducedMotion} />}
+      {activeDemo === 'protege' && <PublicProtege onAuth={onAuth}/>}
     </section>
   );
 }

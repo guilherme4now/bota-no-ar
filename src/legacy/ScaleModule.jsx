@@ -7,6 +7,7 @@ import ScaleSetupEntry from './ScaleSetupEntry';
 import ScalePlanningTab from './ScalePlanningTab';
 import ScaleVacationsTab from './ScaleVacationsTab';
 import { ModuleNavigation } from './ModuleNavigation';
+import { validSection } from '@/lib/module-destinations';
 
 function formatDate(dateStr) {
   return new Date(dateStr).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -48,8 +49,8 @@ const TABS_EMPLOYEE = [
   { key: 'my-requests', label: 'Minhas solicitações' },
 ];
 
-export default function ScaleModule({ activeOrg }) {
-  const [tab, setTab] = useState('crm');
+export default function ScaleModule({ activeOrg, initialSection }) {
+  const [tab, setTab] = useState(() => validSection(TABS_MANAGER, initialSection, 'overview'));
   const [units, setUnits] = useState(null);
   const [selectedUnit, setSelectedUnit] = useState('');
   const [dataVersion, setDataVersion] = useState(0);
@@ -80,7 +81,7 @@ export default function ScaleModule({ activeOrg }) {
 
   useEffect(() => { loadUnits(); }, [loadUnits]);
 
-  if (!isManager) return <EmployeeView activeOrg={activeOrg} />;
+  if (!isManager) return <EmployeeView activeOrg={activeOrg} initialSection={initialSection} />;
 
   return (
     <div className="module-shell">
@@ -512,8 +513,8 @@ function VersionsTab({ selectedUnit }) {
   );
 }
 
-function EmployeeView({ activeOrg }) {
-  const [tab, setTab] = useState('my-shifts');
+function EmployeeView({ activeOrg, initialSection }) {
+  const [tab, setTab] = useState(() => validSection(TABS_EMPLOYEE, initialSection, 'my-shifts'));
   const [shifts, setShifts] = useState(null);
   const [loading, setLoading] = useState(false);
   const [requests, setRequests] = useState(null);

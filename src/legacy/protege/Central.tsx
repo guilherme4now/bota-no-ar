@@ -27,11 +27,12 @@ function download(name:string,rows:Record<string,unknown>[]){
   const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);
 }
 
-export function Central(){
+export interface CentralProps { initialView?: string }
+export function Central({initialView}:CentralProps){
   const {data,notify}=useProtection();const qc=useQueryClient();const load=useServerFn(loadCentral);const remove=useServerFn(deleteCentralRecord);
   const key=['protege-central',data.userId];
   const {data:central}=useSuspenseQuery({queryKey:key,queryFn:()=>load(),staleTime:30_000});
-  const [view,setView]=useState<View>('painel');const [editing,setEditing]=useState<{kind:RecordKind;record:CentralRecord|null}|null>(null);const [q,setQ]=useState('');
+  const [view,setView]=useState<View>(()=>views.find(v=>v.id===initialView)?.id??'painel');const [editing,setEditing]=useState<{kind:RecordKind;record:CentralRecord|null}|null>(null);const [q,setQ]=useState('');
   const today=todayISO();
   const assets:CentralAsset[]=useMemo(()=>data.assets.map(a=>({id:a.id,name:a.details.name,value:a.details.value,warrantyEnd:a.details.warrantyEnd||undefined,hasReceipt:a.details.files.some(f=>f.kind==='receipt')})),[data.assets]);
   const alerts=useMemo(()=>computeAlerts(central.records,assets,today),[central.records,assets,today]);
@@ -51,7 +52,7 @@ export function Central(){
   };
 
   return <>
-    <div className="protection-section-title"><div><span className="protection-eyebrow">Central de proteção</span><h2>Seguros, pagamentos e sinistros</h2><p>Tudo o que protege seu patrimônio, em um só lugar e só visível para você.</p></div></div>
+    <div className="protection-section-title"><div><span className="protection-eyebrow">Central de proteção</span><h2>Seguros, pagamentos e sinistros</h2><p>Seus seguros e registros organizados, em um só lugar e só visíveis para você.</p></div></div>
     <nav className="flex flex-wrap gap-2 mb-6" aria-label="Seções da central">{views.map(v=><Button key={v.id} size="sm" variant={view===v.id?'default':'outline'} aria-current={view===v.id?'page':undefined} onClick={()=>{setView(v.id);setQ('');}}>{v.label}</Button>)}</nav>
     {view==='painel'&&<>
       <section className="protection-metrics" aria-label="Resumo">{[['Patrimônio cadastrado',money(total)],['Valor total segurado',money(s.insuredTotal)],['Apólices vigentes',String(s.activePolicies)],['Vencendo / vencidas',`${s.expiring} / ${s.expired}`],['Pagamentos próximos (30d)',String(s.upcomingPayments)],['Pagamentos atrasados',String(s.overduePayments)],['Gasto no mês',money(s.monthSpend)],['Gasto no ano',money(s.yearSpend)]].map(([l,v])=><div key={l}><span>{l}</span><strong>{v}</strong></div>)}</section>

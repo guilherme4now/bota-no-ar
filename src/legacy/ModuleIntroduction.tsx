@@ -4,17 +4,17 @@ import { ArrowLeft, ArrowRight, Check, CircleHelp, MessageCircle, ShieldCheck } 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
-import { canOpenIntroductionConnection, moduleIntroductions, type IntroModule } from '@/lib/module-introduction';
+import { canOpenIntroductionConnection, shouldAutoOpenIntroduction, moduleIntroductions, type IntroModule } from '@/lib/module-introduction';
 import { cn } from '@/lib/utils';
 import { IntroductionPreview } from './IntroductionPreview';
 import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 export interface IntroOrganization {company_id:string;role?:string}
-export interface ModuleIntroductionProps {moduleKey:IntroModule;userId:string;activeOrg?:IntroOrganization;onOpenWhatsApp?:()=>void}
-export default function ModuleIntroduction({moduleKey,userId,activeOrg,onOpenWhatsApp}:ModuleIntroductionProps){
+export interface ModuleIntroductionProps {moduleKey:IntroModule;userId:string;activeOrg?:IntroOrganization;onOpenWhatsApp?:()=>void;autoOpen?:boolean}
+export default function ModuleIntroduction({moduleKey,userId,activeOrg,onOpenWhatsApp,autoOpen=true}:ModuleIntroductionProps){
  const scopeKey=moduleKey==='scale'?(activeOrg?.company_id??'personal'):'personal';const key=['module-introduction',userId,moduleKey,scopeKey];const qc=useQueryClient();
  const query=useQuery({queryKey:key,staleTime:60_000,queryFn:async()=>{const result=await supabase.from('module_introductions').select('completed_at,preview_seen').eq('user_id',userId).eq('module_key',moduleKey).eq('scope_key',scopeKey).maybeSingle();if(result.error)throw new Error('Não foi possível consultar seus primeiros passos.');return result.data;}});
  const [manual,setManual]=useState(false);const [closed,setClosed]=useState(false);const [step,setStep]=useState(0);const [seen,setSeen]=useState(false);const [connection,setConnection]=useState(false);const [error,setError]=useState('');
- const config=moduleIntroductions[moduleKey];const open=manual||(!closed&&query.isSuccess&&!query.data?.completed_at);
+ const config=moduleIntroductions[moduleKey];const open=manual||shouldAutoOpenIntroduction(autoOpen,closed,query.isSuccess,Boolean(query.data?.completed_at));
  const finish=useMutation({mutationFn:async()=>{const result=await supabase.from('module_introductions').upsert({user_id:userId,module_key:moduleKey,scope_key:scopeKey,preview_seen:seen||query.data?.preview_seen===true,completed_at:new Date().toISOString()},{onConflict:'user_id,module_key,scope_key'});if(result.error)throw new Error('Não foi possível salvar seus primeiros passos. Tente novamente.');},onSuccess:async()=>{setClosed(true);setManual(false);setConnection(false);await qc.invalidateQueries({queryKey:key});},onError:e=>setError(e.message)});
  function reopen(){setStep(0);setSeen(false);setConnection(false);setError('');setManual(true);}
  const permission=moduleKey==='wallet'||activeOrg?.role==='owner'||activeOrg?.role==='admin'||activeOrg?.role==='manager';

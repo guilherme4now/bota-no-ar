@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { apiFetch } from './lib/api';
+import { Button } from '@/components/ui/button';
+import { useTokenBalance } from './TokenBalanceModule';
 
 function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -28,6 +30,7 @@ const STATUS_LABELS = {
 };
 
 export default function SubscriptionModule({ onNavigate }) {
+  const { balance, loading: balanceLoading } = useTokenBalance();
   const [subscription, setSubscription] = useState(null);
   const [usage, setUsage] = useState(null);
   const [plans, setPlans] = useState(null);
@@ -64,14 +67,14 @@ export default function SubscriptionModule({ onNavigate }) {
   const planInfo = subscription?.subscription_plans;
   const planName = planInfo?.name || 'Modo de homologação';
   const planPrice = planInfo?.price_cents || 0;
-  const messageQuota = planInfo?.monthly_message_quota || 50;
-  const tokenQuota = planInfo?.monthly_token_quota || 0;
+
+
   const messageCount = usage?.message_count || 0;
   const tokenCount = usage?.total_tokens || 0;
-  const remainingMessages = Math.max(0, messageQuota - messageCount);
-  const remainingTokens = Math.max(0, tokenQuota - tokenCount);
-  const msgPercent = messageQuota > 0 ? Math.min(100, Math.round((messageCount / messageQuota) * 100)) : 0;
-  const tokPercent = tokenQuota > 0 ? Math.min(100, Math.round((tokenCount / tokenQuota) * 100)) : 0;
+
+
+
+
   const status = subscription?.status || (isTestMode ? 'trialing' : 'active');
   const statusLabel = STATUS_LABELS[status] || status;
 
@@ -126,31 +129,12 @@ export default function SubscriptionModule({ onNavigate }) {
       </section>
 
       <section className="sub-usage-section">
-        <h3 className="section-h3">Consumo do plano</h3>
-        <div className="sub-usage-grid">
-          <div className="sub-usage-card">
-            <div className="sub-usage-header">
-              <span className="sub-usage-label">Mensagens de IA</span>
-              <span className="sub-usage-count">{messageCount} / {messageQuota}</span>
-            </div>
-            <div className="sub-usage-bar">
-              <div className="sub-usage-fill" style={{ width: `${msgPercent}%` }} />
-            </div>
-            <span className="sub-usage-remaining">{remainingMessages} restantes neste período</span>
-          </div>
-
-          {tokenQuota > 0 && (
-            <div className="sub-usage-card">
-              <div className="sub-usage-header">
-                <span className="sub-usage-label">Tokens processados</span>
-                <span className="sub-usage-count">{tokenCount.toLocaleString('pt-BR')} / {tokenQuota.toLocaleString('pt-BR')}</span>
-              </div>
-              <div className="sub-usage-bar">
-                <div className="sub-usage-fill" style={{ width: `${tokPercent}%` }} />
-              </div>
-              <span className="sub-usage-remaining">{remainingTokens.toLocaleString('pt-BR')} restantes</span>
-            </div>
-          )}
+        <h3 className="section-h3">Saldo e consumo de IA</h3>
+        <div className="workspace-snapshot">
+          <dl><div><dt>Saldo disponível</dt><dd>{balanceLoading ? 'Consultando…' : balance == null ? 'Indisponível' : `${Number(balance.balance_tokens).toLocaleString('pt-BR')} tokens`}</dd></div><div><dt>Tokens usados neste mês</dt><dd>{tokenCount.toLocaleString('pt-BR')}</dd></div><div><dt>Mensagens neste mês</dt><dd>{messageCount}</dd></div></dl>
+          <p>O uso da IA depende do saldo disponível, não de uma antiga quota mensal de mensagens. Quando o saldo acaba, é preciso recarregar para continuar.</p>
+          <Button variant="outline" onClick={() => onNavigate('tokens')}>Ver saldo e recargas</Button>
+          <small>Compra automática ainda indisponível. Recargas de teste são liberadas pelo administrador; não há cobrança automática.</small>
         </div>
       </section>
 
