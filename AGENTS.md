@@ -50,3 +50,4 @@ use the editor.
 
 - The signed-in home reuses the existing agent transport with an explicit enabled-module context; switching organization or context resets the conversation, while local destination search consumes only the filtered navigation list and never invokes AI.
 - Optional home check-ins are browser-local, user-and-module scoped, disabled by default and never schedule outbound messages or model calls; WhatsApp automation requires separate durable consent and delivery.
+- Agent inference shares an atomic prepaid input/output reservation in both channels; settle against reported usage, keep ambiguous calls reserved for reconciliation, and never let legacy monthly quotas block a credited balance. Scale WhatsApp charges the verified company owner rather than employees' personal balances.

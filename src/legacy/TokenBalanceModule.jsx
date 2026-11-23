@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from './lib/api';
 import Icon from './Icon';
+import { Button } from '@/components/ui/button';
 
 function formatTokens(n) {
   return Number(n ?? 0).toLocaleString('pt-BR');
@@ -62,8 +63,6 @@ export default function TokenBalanceModule({ onNavigate }) {
   const [ledger, setLedger] = useState(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [error, setError] = useState('');
-  const [purchaseMsg, setPurchaseMsg] = useState('');
-  const [selectedPkg, setSelectedPkg] = useState(null);
   const [couponCode, setCouponCode] = useState('');
   const [coupon, setCoupon] = useState(null);
   const [couponError, setCouponError] = useState('');
@@ -95,28 +94,6 @@ export default function TokenBalanceModule({ onNavigate }) {
   function discountedPrice(pkg) {
     if (!coupon) return pkg.priceCents;
     return Math.round(pkg.priceCents * (1 - coupon.discount_percent / 100));
-  }
-
-  async function handlePurchase(pkg) {
-    setSelectedPkg(pkg.id);
-    setPurchaseMsg('');
-    try {
-      const payload = { package_id: pkg.id, tokens: pkg.tokens };
-      if (coupon) payload.coupon_code = coupon.code;
-      const res = await apiFetch('/me/tokens/purchase', { method: 'POST', body: JSON.stringify(payload) });
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 409) {
-        setPurchaseMsg(data?.error || 'Os pagamentos serao habilitados em breve. Procure o administrador para recargas manuais.');
-      } else if (!res.ok) {
-        setPurchaseMsg('Nao foi possivel processar a compra agora.');
-      } else {
-        setPurchaseMsg('Compra realizada com sucesso!');
-        reload(); loadLedger();
-      }
-    } catch {
-      setPurchaseMsg('Nao foi possivel processar a compra agora.');
-    }
-    finally { setSelectedPkg(null); }
   }
 
   if (loading) return <div className="module-shell"><p className="loading-text">Carregando saldo...</p></div>;
@@ -171,6 +148,7 @@ export default function TokenBalanceModule({ onNavigate }) {
 
       <section className="sub-usage-section" id="token-packages">
         <h3 className="section-h3">Comprar pacotes de tokens</h3>
+        <p className="section-sub" role="status">Pagamentos online ainda não estão disponíveis. Os valores abaixo são os pacotes cadastrados; por enquanto, as recargas são liberadas pelo administrador. Nenhuma cobrança automática.</p>
 
         <div className="coupon-input-row" style={{ marginBottom: 20 }}>
           <input
@@ -185,7 +163,6 @@ export default function TokenBalanceModule({ onNavigate }) {
           {couponError && <span className="auth-error" style={{ fontSize: 11 }}>{couponError}</span>}
         </div>
 
-        {purchaseMsg && <div className="auth-error" role="status" style={{ marginBottom: 16 }}>{purchaseMsg}</div>}
         <div className="token-packages-grid">
           {TOKEN_PACKAGES.map((pkg) => {
             const finalPrice = discountedPrice(pkg);
@@ -204,13 +181,7 @@ export default function TokenBalanceModule({ onNavigate }) {
                   <span className="token-package-price">{formatBRL(pkg.priceCents)}</span>
                 )}
                 <p>{pkg.desc}</p>
-                <button
-                  className={'pricing-cta ' + (pkg.popular ? 'featured' : '')}
-                  disabled={selectedPkg !== null}
-                  onClick={() => handlePurchase(pkg)}
-                >
-                  {selectedPkg === pkg.id ? 'Processando...' : 'Comprar'}
-                </button>
+                <Button variant="outline" disabled>Pagamento indisponível</Button>
               </div>
             );
           })}

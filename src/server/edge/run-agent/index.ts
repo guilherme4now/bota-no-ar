@@ -5,6 +5,7 @@ import { generateResponse, GatewayError } from "@lovable.dev/ai-gateway";
 import { createClient } from "../_shim";
 import { normalizeAgentText } from '../../../lib/agent-text';
 import { relationRows } from '../../../lib/agent-context';
+import { TokenBalanceError, withPrepaidTokens } from '../shared/prepaid-tokens';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -141,11 +142,6 @@ function serviceClient() {
   return createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
 }
 
-async function releaseReservation(userId: string, tokens: number, agentSlug: string) {
-  const { error } = await serviceClient().rpc("refund_agent_tokens", { p_user: userId, p_tokens: tokens, p_agent_slug: agentSlug });
-  if (error) console.error("Failed to refund token reservation", { message: error.message });
-}
-
 async function releaseClaim(requestId: string) {
   if (!requestId) return;
   const { error } = await serviceClient().from("agent_request_claims").delete().eq("request_id", requestId);
@@ -157,7 +153,6 @@ export const handler = (async (req: Request) => {
     return new Response(null, { status: 200, headers: corsHeaders });
   }
 
-  let reservation: { userId: string; tokens: number; agentSlug: string } | null = null;
   let claimedRequestId = "";
 
   try {
@@ -202,42 +197,7 @@ export const handler = (async (req: Request) => {
     const allowedCategories = moduleContext === "bolso" ? ["accounting"] : ["support", "whatsapp"];
     if (!allowedCategories.includes(agent.category)) return json({ error: "Agent unavailable for this module" }, 400);
 
-    // 2. Check user's subscription and quota
-    const { data: subscription } = await client
-      .from("user_subscriptions")
-      .select("plan_id, status, billing_period_start, billing_period_end, subscription_plans(monthly_message_quota, monthly_token_quota)")
-      .eq("user_id", userId)
-      .eq("status", "active")
-      .maybeSingle();
-
-    const planData = (subscription as any)?.subscription_plans;
-    const messageQuota = planData?.monthly_message_quota ?? 50;
-    const tokenQuota = planData?.monthly_token_quota ?? 10000;
-    const periodStart = (subscription as any)?.billing_period_start ?? new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
-    const periodEnd = (subscription as any)?.billing_period_end ?? new Date().toISOString().slice(0, 10);
-
-    // 3. Count current period usage
-    const { count: messageCount } = await client
-      .from("agent_usage")
-      .select("*", { count: "exact", head: true })
-      .eq("user_id", userId)
-      .gte("created_at", periodStart);
-
-    if ((messageCount ?? 0) >= messageQuota) {
-      return json({ error: "Quota de mensagens excedida para este periodo" }, 429);
-    }
-
-    const { data: tokenUsage } = await client
-      .from("agent_usage")
-      .select("tokens_used")
-      .eq("user_id", userId)
-      .gte("created_at", periodStart);
-
-    const totalTokensUsed = (tokenUsage ?? []).reduce((sum: number, row: any) => sum + (row.tokens_used || 0), 0);
-    if (totalTokensUsed >= tokenQuota) {
-      return json({ error: "Quota de tokens excedida para este periodo" }, 429);
-    }
-
+    // Prepaid balance is authoritative; an old monthly quota must not block a recharge.
     const { data: tokenBalance, error: balanceError } = await client
       .from("user_token_balances")
       .select("balance_tokens, is_suspended, suspended_reason")
@@ -276,30 +236,30 @@ export const handler = (async (req: Request) => {
       claimedRequestId = requestId;
     }
 
-    const maxTokens = Math.min(1000, tokenBalance.balance_tokens);
-    const { error: reserveError } = await serviceClient().rpc("reserve_agent_tokens", { p_user: userId, p_tokens: maxTokens, p_agent_slug: agentSlug });
-    if (reserveError) {
-      await releaseClaim(claimedRequestId);
-      if (reserveError.code === "P0001") return json({ error: "Saldo de tokens insuficiente. Solicite uma recarga ao administrador." }, 402);
-      return json({ error: "Nao foi possivel reservar o saldo agora. Tente novamente." }, 503);
-    }
-    reservation = { userId, tokens: maxTokens, agentSlug };
-
-    // Lovable AI Gateway (Responses surface). System prompt goes in `instructions`.
+    // Reserve both input and output before inference, across simultaneous requests.
     let aiData: any;
     try {
-      aiData = await generateResponse({
-        model: "openai/gpt-6-astra",
-        instructions: systemPrompt,
-        input: messages.slice(1).map((m) => ({ role: m.role, content: m.content })),
-        max_output_tokens: maxTokens,
-      } as any);
+      const input = messages.slice(1).map((m) => ({ role: m.role, content: m.content }));
+      const metered = await withPrepaidTokens({
+        client: serviceClient(), userId, agentSlug,
+        inputText: systemPrompt + JSON.stringify(input), maxOutputTokens: 1000,
+        generate: async (outputBudget) => {
+          const data = await generateResponse({
+            model: "openai/gpt-6-astra", instructions: systemPrompt,
+            input, max_output_tokens: outputBudget,
+          } as any);
+          return { data, inputTokens: data?.usage?.input_tokens, outputTokens: data?.usage?.output_tokens };
+        },
+      });
+      aiData = metered.data;
     } catch (err) {
+      if (err instanceof TokenBalanceError) {
+        await releaseClaim(claimedRequestId);
+        return json({ error: err.message }, err.status);
+      }
       console.error("AI gateway error", err instanceof GatewayError ? { code: err.code, status: err.httpStatus } : String(err));
-      await releaseReservation(userId, maxTokens, agentSlug);
-      reservation = null;
-      await releaseClaim(claimedRequestId);
-      return json({ error: "Erro ao comunicar com o modelo de IA" }, 502);
+      if (err instanceof GatewayError && err.outcome === 'not_started') await releaseClaim(claimedRequestId);
+      return json({ error: "Não foi possível concluir a resposta. Se ela já começou, o saldo fica reservado para conferência. Não reenvie automaticamente." }, 502);
     }
 
     const reply = (aiData?.output ?? [])
@@ -323,30 +283,18 @@ export const handler = (async (req: Request) => {
 
     if (logError) console.error("Failed to log agent usage", { message: logError.message });
 
-    if (reservation) {
-      const delta = reservation.tokens - totalTokens;
-      if (delta > 0) {
-        await releaseReservation(userId, delta, agentSlug);
-      } else if (delta < 0) {
-        const { error: chargeError } = await serviceClient().rpc("reserve_agent_tokens", { p_user: userId, p_tokens: -delta, p_agent_slug: agentSlug });
-        if (chargeError) console.error("Failed to charge extra tokens", { message: chargeError.message });
-      }
-      reservation = null;
-    }
-
+    const { data: currentBalance } = await client.from('user_token_balances')
+      .select('balance_tokens').eq('user_id', userId).maybeSingle();
     return json({
       reply: normalizeAgentText(reply),
       agent: agent.display_name,
       agent_slug: agentSlug,
       tokens_used: totalTokens,
-      remaining_messages: Math.max(0, messageQuota - (messageCount ?? 0) - 1),
-      remaining_tokens: Math.max(0, tokenBalance.balance_tokens - totalTokens),
+      remaining_tokens: Math.max(0, Number(currentBalance?.balance_tokens ?? 0)),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Request failed";
     console.error("run-agent error", { message });
-    if (reservation) await releaseReservation(reservation.userId, reservation.tokens, reservation.agentSlug);
-    await releaseClaim(claimedRequestId);
     return json({ error: "Unable to process request" }, 500);
   }
 });

@@ -2,7 +2,7 @@ import { ArrowUpRight, MessageCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-export default function AgentConversation({ compact, activeContext, selectedAgent, messages, input, loading, error, quotaExhausted, remainingMessages, chatRef, moduleContext, setInput, handleKeyDown, handleSend, resetChat, onChangeAgent, onNavigate }) {
+export default function AgentConversation({ compact, activeContext, selectedAgent, messages, input, loading, error, tokenExhausted, balanceLoading, balanceTokens, suspended, chatRef, moduleContext, setInput, handleKeyDown, handleSend, resetChat, onChangeAgent, onNavigate }) {
   const suggestion = moduleContext === 'escala' ? 'Me dá um resumo sobre a escala 5x2.' : 'Me ajude a organizar meus gastos e assinaturas.';
   return <div className={cn('module-shell', compact && 'workspace-chat')}>
     <div className={cn('module-header', compact && 'workspace-chat-heading')}>
@@ -10,15 +10,15 @@ export default function AgentConversation({ compact, activeContext, selectedAgen
       <div className="workspace-chat-tools"><Button variant="ghost" size="sm" onClick={resetChat} disabled={loading}>Nova conversa</Button>{!compact && <Button variant="outline" size="sm" onClick={onChangeAgent}>Trocar agente</Button>}</div>
     </div>
     {error && <div className="auth-error" role="alert">{error}</div>}
-    {quotaExhausted && <div className="auth-error" role="alert">Você atingiu o limite de mensagens deste período.</div>}
-    {!quotaExhausted && remainingMessages <= 5 && <div className="auth-error">Você tem apenas {remainingMessages} mensagens restantes neste período.</div>}
+    {!balanceLoading && tokenExhausted && <div className="auth-error" role="alert">{suspended ? 'Sua conta está suspensa. Procure o administrador.' : 'Seus tokens acabaram. Recarregue para continuar a conversa.'}{!suspended && onNavigate && <Button variant="outline" size="sm" onClick={() => onNavigate('tokens')}>Ver recargas</Button>}</div>}
+    {!balanceLoading && !tokenExhausted && <p className="workspace-token-note">Saldo: {balanceTokens.toLocaleString('pt-BR')} tokens.</p>}
     <div className="demo-chat-wrap workspace-conversation-wrap">
       <div className="demo-chat" ref={chatRef} role="log" aria-live="polite">
         {messages.length === 0 && <div className="demo-context-empty"><p>{compact ? (moduleContext === 'escala' ? 'Vamos cuidar da sua equipe? Me conte o que você precisa sobre turnos, folgas ou jornada.' : 'Vamos cuidar da sua rotina? Me conte sobre seus gastos, objetivos ou dúvidas financeiras.') : `Envie uma mensagem para iniciar a conversa com ${selectedAgent.display_name}. O agente está focado em ${activeContext.description}.`}</p></div>}
         {messages.map(msg => <div key={msg.id} className={cn('demo-bubble', msg.role === 'user' ? 'user' : 'agent')}><div className="demo-bubble-body">{msg.content}</div></div>)}
         {loading && <div className="demo-bubble agent" role="status"><div className="demo-bubble-body">Respondendo…</div></div>}
       </div>
-      <div className="demo-chat-actions workspace-composer"><input aria-label="Mensagem ao assistente" value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder="Digite sua mensagem…" disabled={loading || quotaExhausted} className="workspace-message-input"/><Button disabled={loading || !input.trim() || quotaExhausted} onClick={handleSend}>{loading ? 'Respondendo…' : 'Enviar'}</Button></div>
+      <div className="demo-chat-actions workspace-composer"><input aria-label="Mensagem ao assistente" value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder="Digite sua mensagem…" disabled={loading || tokenExhausted} className="workspace-message-input"/><Button disabled={loading || !input.trim() || tokenExhausted} onClick={handleSend}>{loading ? 'Respondendo…' : 'Enviar'}</Button></div>
     </div>
     {compact && <><div className="workspace-suggestions"><Button variant="outline" size="sm" disabled={loading} onClick={() => setInput(suggestion)}><MessageCircle size={14}/>{moduleContext === 'escala' ? 'Resumo da escala 5x2' : 'Organizar meus gastos'}</Button>{onNavigate && <Button variant="ghost" size="sm" onClick={() => onNavigate(moduleContext === 'escala' ? 'scale' : 'bolso')}>Abrir {moduleContext === 'escala' ? 'Escala' : 'Bolso'}<ArrowUpRight size={14}/></Button>}</div><p className="workspace-token-note">A IA usa tokens somente ao enviar uma mensagem. Buscar áreas e ver os primeiros passos não consome tokens.</p></>}
   </div>;

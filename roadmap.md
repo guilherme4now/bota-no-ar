@@ -1,3 +1,8 @@
+# Recargas e atratividade comercial
+- [x] Aplicar saldo pré-pago nos agentes do painel e do WhatsApp, sem franquias antigas impedirem a retomada após recarga — reserva atômica de entrada/saída, estorno da sobra e bloqueio por saldo/suspensão; Escala WhatsApp usa o saldo do responsável.
+- [x] Verificar saldo zerado, consumo, concorrência e retomada com saldo; avaliar os diferenciais e limitações dos módulos — 19 testes do fluxo pré-pago passaram; conta temporária autenticada confirmou bloqueio 402 e compra desativada 409. Retomada e resposta com saldo verificadas em testes isolados, não em aparelho real nem por compra, que segue desativada.
+- [ ] Habilitar pagamento e entrega automática de tokens após confirmação — adiado pela usuária; pagamentos devem permanecer desativados e preços preservados até revisão de margem.
+
 # Entrada centralizada e experiência compacta
 - [x] Ajustar as opções de acompanhamento para 3 dias e 2 dias para assuntos importantes — 12 testes passaram, incluindo limites exatos, restauração da escolha e reinício do intervalo ao dispensar; preferências anteriores preservadas sem aumentar a frequência automaticamente.
 - [x] Centralizar início em conversa por módulo e pesquisa gratuita nas áreas disponíveis — Bolso/Escala usam o envio existente; Protege permanece uma prévia explicitamente demonstrativa.

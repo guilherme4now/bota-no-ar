@@ -3,6 +3,7 @@ import { supabase } from './lib/supabase';
 import { Button } from '@/components/ui/button';
 import AgentConversation from './AgentConversation';
 import { SCALE_AGENT_PRESENTATION } from './lib/scaleCrm';
+import { useTokenBalance } from './TokenBalanceModule';
 
 const CATEGORY_LABELS = {
   accounting: 'Contabilidade',
@@ -34,6 +35,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
   const [usage, setUsage] = useState(null);
   const [showPlans, setShowPlans] = useState(false);
   const chatRef = useRef(null);
+  const { balance, loading: balanceLoading, reload: reloadBalance } = useTokenBalance();
 
   const loadInitial = useCallback(async () => {
     setStatus('loading');
@@ -74,12 +76,11 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
   }, [messages]);
 
   const quotaInfo = subscription?.subscription_plans;
-  const testMessageQuota = 50;
-  const remainingMessages = Math.max(0, (quotaInfo?.monthly_message_quota ?? testMessageQuota) - (usage?.message_count || 0));
-  const quotaExhausted = status === 'ready' && remainingMessages === 0;
+  const balanceTokens = Number(balance?.balance_tokens ?? 0);
+  const tokenExhausted = balanceLoading || balance?.is_suspended || balanceTokens <= 0;
 
   async function handleSend() {
-    if (!input.trim() || !selectedAgent || loading || quotaExhausted) return;
+    if (!input.trim() || !selectedAgent || loading || tokenExhausted) return;
     const userMsg = { id: crypto.randomUUID(), role: 'user', content: input.trim() };
     const history = [...messages, userMsg];
     setMessages(history);
@@ -99,11 +100,12 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
       if (!res.ok) throw new Error(data.error || 'Erro ao processar');
       setMessages([...history, { id: crypto.randomUUID(), role: 'assistant', content: data.reply, agent: data.agent }]);
       setUsage({ total_tokens: (usage?.total_tokens || 0) + (data.tokens_used || 0), message_count: (usage?.message_count || 0) + 1 });
-      onReply?.();
     } catch (err) {
       setError(err.message || 'Nao foi possivel obter resposta do agente.');
     } finally {
       setLoading(false);
+      void reloadBalance();
+      onReply?.();
     }
   }
 
@@ -141,7 +143,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
           <div className="admin-row" style={{ marginBottom: 16, background: 'rgba(21,161,145,.15)', borderColor: 'rgba(29,228,168,.3)' }}>
             <div>
               <span className="row-title">Plano: {quotaInfo?.name || 'Gratuito'}</span>
-              <span className="row-sub">{formatBRL(quotaInfo?.price_cents || 0)}/mes · {remainingMessages} mensagens restantes</span>
+              <span className="row-sub">{formatBRL(quotaInfo?.price_cents || 0)}/mes · {balanceTokens.toLocaleString('pt-BR')} tokens disponíveis</span>
             </div>
             <button className="toggle-btn" onClick={() => setShowPlans(true)}>Ver planos</button>
           </div>
@@ -150,7 +152,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
           <div className="admin-row" style={{ marginBottom: 16, background: 'rgba(21,161,145,.15)', borderColor: 'rgba(29,228,168,.3)' }}>
             <div>
               <span className="row-title">Modo de homologação ativo</span>
-              <span className="row-sub">Você pode testar os agentes sem pagamento · {remainingMessages} mensagens disponíveis</span>
+              <span className="row-sub">{balanceTokens.toLocaleString('pt-BR')} tokens disponíveis · Recarregue quando o saldo acabar.</span>
             </div>
             <button className="toggle-btn" onClick={() => setShowPlans(true)}>Ver planos</button>
           </div>
@@ -178,7 +180,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
     );
   }
 
-  return <AgentConversation compact={compact} activeContext={activeContext} selectedAgent={selectedAgent} messages={messages} input={input} loading={loading} error={error} quotaExhausted={quotaExhausted} remainingMessages={remainingMessages} chatRef={chatRef} moduleContext={moduleContext} setInput={setInput} handleKeyDown={handleKeyDown} handleSend={handleSend} resetChat={resetChat} onChangeAgent={() => setSelectedAgent(null)} onNavigate={onNavigate}/>;
+  return <AgentConversation compact={compact} activeContext={activeContext} selectedAgent={selectedAgent} messages={messages} input={input} loading={loading} error={error} tokenExhausted={tokenExhausted} balanceLoading={balanceLoading} balanceTokens={balanceTokens} suspended={balance?.is_suspended} chatRef={chatRef} moduleContext={moduleContext} setInput={setInput} handleKeyDown={handleKeyDown} handleSend={handleSend} resetChat={resetChat} onChangeAgent={() => setSelectedAgent(null)} onNavigate={onNavigate}/>;
 }
 
 function PlansModal({ plans, subscription, onClose, onSubscribed }) {
