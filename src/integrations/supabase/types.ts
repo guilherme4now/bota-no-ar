@@ -776,6 +776,71 @@ export type Database = {
         }
         Relationships: []
       }
+      protege_record_events: {
+        Row: {
+          action: string
+          created_at: string
+          id: string
+          kind: string
+          record_id: string
+          user_id: string
+        }
+        Insert: {
+          action: string
+          created_at?: string
+          id?: string
+          kind: string
+          record_id: string
+          user_id: string
+        }
+        Update: {
+          action?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          record_id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      protege_records: {
+        Row: {
+          asset_id: string | null
+          created_at: string
+          details: Json
+          id: string
+          kind: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          asset_id?: string | null
+          created_at?: string
+          details: Json
+          id?: string
+          kind: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          asset_id?: string | null
+          created_at?: string
+          details?: Json
+          id?: string
+          kind?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "protege_records_asset_id_fkey"
+            columns: ["asset_id"]
+            isOneToOne: false
+            referencedRelation: "protege_assets"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       scale_crm_records: {
         Row: {
           company_id: string

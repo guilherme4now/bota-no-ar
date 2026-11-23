@@ -1,0 +1,15 @@
+CREATE TABLE public.protege_records (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, kind text NOT NULL CHECK (kind IN ('policy','payment','claim','quote')), asset_id uuid REFERENCES public.protege_assets(id) ON DELETE SET NULL, details jsonb NOT NULL CHECK (jsonb_typeof(details)='object'), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX protege_records_owner ON public.protege_records(user_id, kind);
+CREATE INDEX protege_records_asset ON public.protege_records(asset_id);
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.protege_records TO authenticated; GRANT ALL ON public.protege_records TO service_role;
+ALTER TABLE public.protege_records ENABLE ROW LEVEL SECURITY;
+CREATE POLICY protege_record_owner ON public.protege_records FOR ALL TO authenticated USING (user_id=auth.uid()) WITH CHECK (user_id=auth.uid() AND (asset_id IS NULL OR EXISTS (SELECT 1 FROM public.protege_assets a WHERE a.id=asset_id AND a.user_id=auth.uid())));
+CREATE TRIGGER protege_record_stamp BEFORE UPDATE ON public.protege_records FOR EACH ROW EXECUTE FUNCTION public.protege_update_stamp();
+CREATE TABLE public.protege_record_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, record_id uuid NOT NULL, kind text NOT NULL, action text NOT NULL CHECK (action IN ('created','updated','deleted')), created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX protege_record_events_owner ON public.protege_record_events(user_id, created_at DESC);
+GRANT SELECT ON public.protege_record_events TO authenticated; GRANT ALL ON public.protege_record_events TO service_role;
+ALTER TABLE public.protege_record_events ENABLE ROW LEVEL SECURITY;
+CREATE POLICY protege_record_events_owner ON public.protege_record_events FOR SELECT TO authenticated USING (user_id=auth.uid());
+CREATE FUNCTION public.protege_record_audit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ DECLARE r public.protege_records; BEGIN r := COALESCE(NEW, OLD); INSERT INTO public.protege_record_events(user_id,record_id,kind,action) VALUES (r.user_id, r.id, r.kind, CASE TG_OP WHEN 'INSERT' THEN 'created' WHEN 'UPDATE' THEN 'updated' ELSE 'deleted' END); RETURN NULL; END $$;
+REVOKE EXECUTE ON FUNCTION public.protege_record_audit() FROM PUBLIC, anon, authenticated;
+CREATE TRIGGER protege_record_audit AFTER INSERT OR UPDATE OR DELETE ON public.protege_records FOR EACH ROW EXECUTE FUNCTION public.protege_record_audit();

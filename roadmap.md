@@ -31,3 +31,8 @@
 - [x] Preparar boas-vindas do Bolso e Escala ao próprio número escaneado, com identidade obtida do provedor e bloqueio de envio duplicado; testes de concorrência e falha passaram. Protege permanece demonstrativo.
 - [ ] Confirmar entrega das boas-vindas no aparelho — depende de uma leitura real do QR Code e conferência da conversa consigo mesma após publicar.
 - [ ] Habilitar conversa contínua consigo mesma — depende de verificar eventos reais do celular e distinguir com segurança mensagens humanas de ecos do robô; filtro de mensagens do próprio remetente preservado para evitar loops.
+## Protege — Central (documento "Funcionalidade Protege")
+- [x] Seguros/apólices, pagamentos, sinistros, comparador, calendário, alertas preventivos, histórico, exportação CSV/PDF
+- [ ] Assistente "Atentai Protege IA" com leitura de apólices e confirmação antes de atualizar
+- [ ] Organização por família/empresa com permissões
+- [ ] Notificações reais (WhatsApp oficial, calendário) — aguarda número Business

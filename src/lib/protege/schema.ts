@@ -20,7 +20,7 @@ export type ProtectionState = z.infer<typeof stateSchema>;
 export type Answers = z.infer<typeof answersSchema>;
 export const categories = ['Imóvel','Veículo','Celular','Notebook','Eletrônicos','Móveis','Joias','Equipamentos profissionais','Documentos','Outros'] as const;
 export const fileSchema = z.object({path:z.string().max(250),name:z.string().min(1).max(150),kind:z.enum(['photo','receipt','warranty'])});
-export const assetSchema = z.object({name:z.string().trim().min(2,'Informe o nome do bem.').max(100),category:z.enum(categories),value:z.number().finite().min(0).max(100000000),acquired:z.string().max(10).default(''),location:z.string().max(120).default(''),serial:z.string().max(120).default(''),protected:z.boolean().default(false),notes:z.string().max(1000).default(''),files:z.array(fileSchema).max(12).default([])}).strict();
+export const assetSchema = z.object({name:z.string().trim().min(2,'Informe o nome do bem.').max(100),category:z.enum(categories),value:z.number().finite().min(0).max(100000000),acquired:z.string().max(10).default(''),location:z.string().max(120).default(''),serial:z.string().max(120).default(''),warrantyEnd:z.string().max(10).default(''),protected:z.boolean().default(false),notes:z.string().max(1000).default(''),files:z.array(fileSchema).max(12).default([])}).strict();
 export type AssetDetails = z.infer<typeof assetSchema>;
 export interface ProtectionAsset {id:string; details:AssetDetails; updated_at:string}
 export interface ProtectionData {state:ProtectionState; version:number; assets:ProtectionAsset[]; userId:string}
