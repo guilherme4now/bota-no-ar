@@ -1,8 +1,9 @@
 # Entrada centralizada e experiência compacta
+- [x] Ajustar as opções de acompanhamento para 3 dias e 2 dias para assuntos importantes — 12 testes passaram, incluindo limites exatos, restauração da escolha e reinício do intervalo ao dispensar; preferências anteriores preservadas sem aumentar a frequência automaticamente.
 - [x] Centralizar início em conversa por módulo e pesquisa gratuita nas áreas disponíveis — Bolso/Escala usam o envio existente; Protege permanece uma prévia explicitamente demonstrativa.
 - [x] Reduzir fontes do menu e títulos do painel, preservar branco e aprimorar detalhes verdes do site — computador e celular conferidos.
 - [x] Apresentar primeiros passos do módulo na entrada, com demonstração antes do WhatsApp — cadastro do Bolso termina na conversa; três apresentações verificadas, sem gerar QR nem enviar mensagens automaticamente.
-- [x] Adicionar acompanhamento opcional no painel, sem envio automático nem consumo de tokens — desativado por padrão, semanal/quinzenal, por usuário e módulo neste navegador; opção semanal restaurada após recarregar.
+- [x] Adicionar acompanhamento opcional no painel, sem envio automático nem consumo de tokens — desativado por padrão, opções de 3 dias e 2 dias para assuntos importantes, por usuário e módulo neste navegador; escolhas anteriores semanais/quinzenais continuam válidas.
 - [x] Verificar entrada autenticada, conversa, pesquisa e primeiros passos no computador e celular — 14 testes passaram, busca leva às áreas certas, resumo usa contexto Escala, composição visível em 390×844 e sem transbordamento; envio sem saldo retorna recarga. Resposta com saldo não retestada nesta conta temporária; integração existente preservada.
 - [ ] Ativar acompanhamentos reais no WhatsApp — depende de consentimento persistente e envio durável; Protege também depende de conexão oficial Business.
 

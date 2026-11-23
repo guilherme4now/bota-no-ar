@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { HeartHandshake, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isCheckInDue, type CheckInCadence } from "@/lib/workspace-search";
+import { isCheckInCadence, isCheckInDue, type CheckInCadence } from "@/lib/workspace-search";
 export interface WorkspaceCheckInProps {
   userId: string;
   moduleKey: string;
@@ -21,9 +21,7 @@ export default function WorkspaceCheckIn({ userId, moduleKey, onTalk }: Workspac
         typeof parsed === "object" &&
         "cadence" in parsed &&
         "lastSeen" in parsed &&
-        (parsed.cadence === "off" ||
-          parsed.cadence === "weekly" ||
-          parsed.cadence === "fortnightly") &&
+        isCheckInCadence(parsed.cadence) &&
         typeof parsed.lastSeen === "number"
       )
         return { cadence: parsed.cadence, lastSeen: parsed.lastSeen };
@@ -78,13 +76,18 @@ export default function WorkspaceCheckIn({ userId, moduleKey, onTalk }: Workspac
             value={state.cadence}
             onChange={(e) => {
               const cadence = e.target.value;
-              if (cadence === "off" || cadence === "weekly" || cadence === "fortnightly")
-                save({ cadence, lastSeen: Date.now() });
+              if (isCheckInCadence(cadence)) save({ cadence, lastSeen: Date.now() });
             }}
           >
             <option value="off">Desativado</option>
-            <option value="weekly">Uma vez por semana</option>
-            <option value="fortnightly">A cada quinze dias</option>
+            <option value="every-three-days">A cada 3 dias</option>
+            <option value="important-two-days">Assuntos importantes · a cada 2 dias</option>
+            {state.cadence === "weekly" && (
+              <option value="weekly">Semanal · preferência anterior</option>
+            )}
+            {state.cadence === "fortnightly" && (
+              <option value="fortnightly">Quinzenal · preferência anterior</option>
+            )}
           </select>
         </label>
         <small>

@@ -28,8 +28,24 @@ export function searchWorkspace<T extends WorkspaceDestination>(
     words.every((word) => normalize(`${item.label} ${keywords[item.view] ?? ""}`).includes(word)),
   );
 }
-export type CheckInCadence = "off" | "weekly" | "fortnightly";
+export type CheckInCadence =
+  "off" | "every-three-days" | "important-two-days" | "weekly" | "fortnightly";
+export function isCheckInCadence(value: unknown): value is CheckInCadence {
+  return (
+    value === "off" ||
+    value === "every-three-days" ||
+    value === "important-two-days" ||
+    value === "weekly" ||
+    value === "fortnightly"
+  );
+}
+const checkInDays: Record<Exclude<CheckInCadence, "off">, number> = {
+  "every-three-days": 3,
+  "important-two-days": 2,
+  weekly: 7,
+  fortnightly: 14,
+};
 export function isCheckInDue(cadence: CheckInCadence, lastSeen: number, now: number): boolean {
   if (cadence === "off" || !Number.isFinite(lastSeen) || !Number.isFinite(now)) return false;
-  return now - lastSeen >= (cadence === "weekly" ? 7 : 14) * 86_400_000;
+  return now - lastSeen >= checkInDays[cadence] * 86_400_000;
 }

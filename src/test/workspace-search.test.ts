@@ -18,6 +18,16 @@ describe("Quiet opt-in check-ins", () => {
   it("does not invite users who have not opted in", () => {
     expect(isCheckInDue("off", 0, 100 * day)).toBe(false);
   });
+  it("waits 3 full days for ordinary follow-ups", () => {
+    expect(isCheckInDue("every-three-days", 0, 2 * day)).toBe(false);
+    expect(isCheckInDue("every-three-days", 0, 3 * day - 1)).toBe(false);
+    expect(isCheckInDue("every-three-days", 0, 3 * day)).toBe(true);
+  });
+  it("waits 2 full days when important follow-ups are selected", () => {
+    expect(isCheckInDue("important-two-days", 0, day)).toBe(false);
+    expect(isCheckInDue("important-two-days", 0, 2 * day - 1)).toBe(false);
+    expect(isCheckInDue("important-two-days", 0, 2 * day)).toBe(true);
+  });
   it("waits a full week rather than inviting every day", () => {
     expect(isCheckInDue("weekly", 0, day)).toBe(false);
     expect(isCheckInDue("weekly", 0, 7 * day - 1)).toBe(false);
