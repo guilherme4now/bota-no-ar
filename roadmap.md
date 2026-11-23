@@ -1,3 +1,8 @@
+# Perfil pessoal e recarga da Aline
+- [ ] Exibir nome, e-mail, telefone editável e conexões WhatsApp reais no perfil.
+- [ ] Adicionar 1.000.000 tokens a testebolso@atentai.com.br e conferir saldo e registro da recarga.
+- [ ] Verificar salvamento e leitura do perfil em sessão autenticada no computador e celular.
+
 # Revisão de saldo e acesso direto aos módulos
 - [ ] Identificar a conta da Aline e conferir saldo e consumo — aguarda e-mail, pois nenhuma conta foi encontrada por e-mail contendo Aline.
 - [ ] Destacar Protege junto a Bolso e Escala no site; preço do combo com três módulos aguarda confirmação, sem alterar cobrança.
