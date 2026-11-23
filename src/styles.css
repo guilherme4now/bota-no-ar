@@ -564,3 +564,44 @@
   .public-protege-benefits { grid-template-columns: 1fr; gap: 18px; }
   .public-protege-availability { flex-direction: column; align-items: flex-start; }
 }
+
+/* Personal identity stays separate from organization WhatsApp connections. */
+.legacy-app .personal-profile-trigger { height: auto; max-width: 265px; border-radius: 6px; }
+.personal-profile-topbar { display: grid; text-align: left; min-width: 0; gap: 2px; }
+.personal-profile-topbar strong { font-size: 12px; font-weight: 600; }
+.personal-profile-topbar small { font-size: 10px; color: var(--muted-foreground); }
+.personal-profile-topbar strong, .personal-profile-topbar small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.personal-profile { max-width: 740px; margin: 28px auto; color: var(--foreground); }
+.personal-profile header { padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+.personal-profile-eyebrow { color: var(--primary); font-size: 11px; }
+.personal-profile h1 { font-size: 24px; margin: 6px 0; }
+.personal-profile p { font-size: 13px; line-height: 1.6; color: var(--muted-foreground); }
+.personal-profile-identity { display: flex; gap: 12px; align-items: center; margin: 24px 0; }
+.personal-profile-identity > div:last-child { display: grid; gap: 4px; min-width: 0; }
+.personal-profile-identity strong { font-size: 16px; overflow-wrap: anywhere; }
+.personal-profile-identity span { font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.personal-profile-form { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.personal-profile-form label { display: grid; gap: 8px; font-size: 12px; min-width: 0; }
+.personal-profile-form label > span { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.personal-profile-form label:first-child { grid-column: 1 / -1; }
+.legacy-app .personal-profile-form input { width: 100%; min-width: 0; border: 1px solid var(--input); border-radius: 6px; padding: 10px 12px; color: var(--foreground); background: var(--background); font-size: 13px; outline: none; }
+.personal-profile-form input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.personal-profile-form input[readonly] { background: var(--muted); }
+.personal-profile-form small { color: var(--muted-foreground); font-size: 11px; line-height: 1.5; }
+.personal-profile-form > button { justify-self: start; grid-column: 1 / -1; }
+.personal-profile-form > p { grid-column: 1 / -1; margin: 0; }
+.personal-profile .personal-profile-success { display: flex; gap: 6px; align-items: center; color: var(--primary); }
+.personal-profile-channels { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--border); }
+.personal-profile-channels h2 { font-size: 16px; margin: 0; }
+.personal-profile-connection { display: flex; gap: 12px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--border); }
+.personal-profile-connection > svg { color: var(--primary); flex-shrink: 0; }
+.personal-profile-connection > div { flex: 1; min-width: 0; }
+.personal-profile-connection strong { font-size: 13px; }
+.personal-profile-connection p { margin: 4px 0; overflow-wrap: anywhere; font-size: 12px; }
+.personal-profile-connection small { font-size: 11px; color: var(--muted-foreground); }
+@media(max-width:700px) {
+  .personal-profile-form { grid-template-columns: 1fr; }
+  .personal-profile-topbar { display: none; }
+  .legacy-app .personal-profile-trigger { padding: 2px; }
+  .personal-profile { margin-top: 20px; }
+}

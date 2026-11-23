@@ -7,6 +7,7 @@ export interface WorkspaceDestination {
 }
 const keywords: Record<string, string> = {
   home: "inicio conversa assistente resumo",
+  profile: "perfil nome email telefone whatsapp contato conta",
   bolso: "financas gastos despesas receitas supermercado academia netflix spotify orçamento",
   scale: "escala 5x2 cinco dois equipe colaboradores funcionarios turnos ferias folgas jornada crm",
   protege: "protecao seguros patrimonio documentos golpes emergencia apolices sinistros",

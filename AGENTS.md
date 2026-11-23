@@ -52,3 +52,5 @@ use the editor.
 - Optional home check-ins are browser-local, user-and-module scoped, disabled by default and never schedule outbound messages or model calls; WhatsApp automation requires separate durable consent and delivery.
 - Home snapshots query only authorized personal or active-organization records and distinguish calendar windows, published shifts, missing data and educational scores; these deterministic summaries never invoke AI or consume prepaid tokens.
 - Agent inference shares an atomic prepaid input/output reservation in both channels; settle against reported usage, keep ambiguous calls reserved for reconciliation, and never let legacy monthly quotas block a credited balance. Scale WhatsApp charges the verified company owner rather than employees' personal balances.
+
+- Personal profile edits reuse the owner-scoped Bolso profile endpoint; account email remains auth-owned and contact phone never connects WhatsApp. Show organization connection details only to managers, separately from personal contact data.
