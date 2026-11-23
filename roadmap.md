@@ -1,3 +1,11 @@
+# Entrada centralizada e experiência compacta
+- [x] Centralizar início em conversa por módulo e pesquisa gratuita nas áreas disponíveis — Bolso/Escala usam o envio existente; Protege permanece uma prévia explicitamente demonstrativa.
+- [x] Reduzir fontes do menu e títulos do painel, preservar branco e aprimorar detalhes verdes do site — computador e celular conferidos.
+- [x] Apresentar primeiros passos do módulo na entrada, com demonstração antes do WhatsApp — cadastro do Bolso termina na conversa; três apresentações verificadas, sem gerar QR nem enviar mensagens automaticamente.
+- [x] Adicionar acompanhamento opcional no painel, sem envio automático nem consumo de tokens — desativado por padrão, semanal/quinzenal, por usuário e módulo neste navegador; opção semanal restaurada após recarregar.
+- [x] Verificar entrada autenticada, conversa, pesquisa e primeiros passos no computador e celular — 14 testes passaram, busca leva às áreas certas, resumo usa contexto Escala, composição visível em 390×844 e sem transbordamento; envio sem saldo retorna recarga. Resposta com saldo não retestada nesta conta temporária; integração existente preservada.
+- [ ] Ativar acompanhamentos reais no WhatsApp — depende de consentimento persistente e envio durável; Protege também depende de conexão oficial Business.
+
 # Navegação simples e Bolso
 - [x] Substituir abas com rolagem lateral por acessos principais e menu pesquisável no Bolso, Escala e Protege — menus de Privacidade, Férias e Emergência verificados com sessão real.
 - [x] Criar início compacto do Bolso com busca nos lançamentos, acesso ao agente existente e atalhos de despesas/assinaturas — assinatura Netflix salva e lida pela busca; conversa abre com pergunta em rascunho, sem envio automático.

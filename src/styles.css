@@ -434,3 +434,83 @@
 .intro-footer { display: flex; justify-content: space-between; gap: 12px; padding-top: 18px; border-top: 1px solid var(--border); }
 .intro-footer button { white-space: normal; height: auto; min-height: 40px; }
 @media(max-width:700px) { .entry-dialog { padding: 24px 20px; } .entry-dialog h2 { font-size: 23px; } .intro-stepper { gap: 10px; } .intro-stepper li { font-size: 11px; } .legacy-app .public-hero h1 { font-size: 38px; } }
+
+/* Compact workspace: conversation first, secondary details on demand. */
+.legacy-app .app-shell { font-size: 13px; }
+.legacy-app .sidebar .nav-item span { font-size: 12px; }
+.legacy-app .sidebar .nav-item { min-height: 36px; border-radius: 6px; }
+.legacy-app .sidebar .nav-item.active { color: var(--primary); background: var(--accent); }
+.legacy-app .app-shell .module-header h2 { font-size: 22px; line-height: 1.35; }
+.legacy-app .app-shell .section-h3 { font-size: 15px; }
+.legacy-app .app-shell .protege :is(h2,.protection-overview h2) { font-size: 24px; }
+.legacy-app .app-shell .scale-crm h3 { font-size: 19px; }
+.legacy-app .app-shell .bolso-home-heading h3 { font-size: 20px; }
+.legacy-app .topbar { margin-bottom: 12px; }
+.legacy-app .workspace-search-trigger { justify-content: flex-start; width: min(320px,100%); font-size: 12px; min-width: 0; border-radius: 6px; color: var(--muted-foreground); background: var(--background); }
+.workspace-search-popover { width: min(360px,calc(100vw - 28px)); border-radius: 8px; font-family: var(--font-app); }
+.workspace-search-input { display: flex; gap: 10px; align-items: center; padding: 8px 0 14px; border-bottom: 1px solid var(--border); color: var(--primary); }
+.workspace-search-input input { width: 100%; min-width: 0; color: var(--foreground); background: transparent; border: 0; outline: none; font-size: 14px; }
+.workspace-search-results { display: grid; padding: 8px 0; max-height: 320px; overflow-y: auto; }
+.workspace-search-results button { justify-content: space-between; white-space: normal; height: auto; min-height: 38px; font-size: 13px; }
+.workspace-search-popover small { display: block; color: var(--muted-foreground); font-size: 11px; border-top: 1px solid var(--border); padding-top: 10px; }
+.workspace-home { max-width: 820px; margin: 0 auto; padding: 0 0 28px; min-width: 0; }
+.workspace-home-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: var(--muted-foreground); font-size: 11px; }
+.workspace-home-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-home-meta button { font-size: 11px; flex-shrink: 0; }
+.workspace-home-heading { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 8px 0; }
+.workspace-home-heading img { object-fit: contain; }
+.legacy-app .workspace-home-heading h1 { font-size: 22px; line-height: 1.4; font-weight: 600; max-width: 660px; margin: 0; overflow-wrap: anywhere; }
+.workspace-contexts { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.workspace-contexts .workspace-context { border-radius: 6px; font-size: 12px; padding: 7px 12px; height: 36px; color: var(--muted-foreground); }
+.workspace-contexts .workspace-context.is-active { background: var(--accent); color: var(--primary); }
+.workspace-home .intro-entry { margin: 4px 0; }
+.workspace-home .intro-entry button { font-size: 11px; height: 30px; }
+.legacy-app .workspace-chat { padding: 0; margin: 0; }
+.workspace-chat .workspace-chat-heading { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.workspace-chat-heading .module-kicker { display: none; }
+.legacy-app .workspace-chat .workspace-chat-heading h2 { font-size: 13px; font-weight: 600; color: var(--muted-foreground); margin: 0; }
+.workspace-chat-heading button { font-size: 11px; height: 30px; }
+.legacy-app .workspace-chat .demo-chat-wrap { border: 0; background: transparent; box-shadow: none; padding: 0; }
+.legacy-app .workspace-chat .demo-chat { height: 160px; min-height: 140px; max-height: 360px; overflow-y: auto; background: var(--background); border: 0; padding: 8px 4px; scroll-behavior: smooth; }
+.workspace-chat .demo-context-empty { display: grid; place-items: center; min-height: 140px; padding: 12px; border: 0; text-align: center; }
+.workspace-chat .demo-context-empty p { font-size: 14px; line-height: 1.7; max-width: 440px; color: var(--muted-foreground); margin: 0 auto; }
+.workspace-chat .demo-bubble-body { font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.legacy-app .workspace-chat .demo-chat-actions { border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--card); }
+.legacy-app .workspace-chat .demo-chat-actions:focus-within { border-color: var(--primary); }
+.workspace-message-input { flex: 1; width: 100%; min-width: 0; height: 42px; padding: 0 12px; font-size: 14px; background: var(--card); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; }
+.workspace-chat-tools { display: flex; align-items: center; gap: 8px; }
+.legacy-app .workspace-conversation-wrap { max-width: none; margin: 0; }
+.workspace-composer { display: flex; align-items: center; gap: 8px; }
+.workspace-composer > button { flex-shrink: 0; }
+.workspace-chat .workspace-message-input { border: 0; padding-left: 2px; }
+.workspace-suggestions { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 12px 0 0; }
+.workspace-suggestions button { font-size: 12px; height: auto; min-height: 34px; white-space: normal; text-align: left; }
+.workspace-token-note { color: var(--muted-foreground); font-size: 11px; margin: 10px 0 0; line-height: 1.6; }
+.workspace-agent-empty { min-height: 220px; display: grid; place-content: center; gap: 12px; text-align: center; color: var(--muted-foreground); }
+.workspace-checkin { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; }
+.workspace-checkin summary { cursor: pointer; width: fit-content; }
+.workspace-checkin label { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0 8px; }
+.workspace-checkin select { padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--foreground); background: var(--card); font-size: 12px; }
+.workspace-checkin small { display: block; font-size: 11px; }
+.workspace-checkin-message { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; color: var(--primary); background: var(--accent); padding: 10px; border-radius: 6px; margin-bottom: 12px; }
+.workspace-checkin-message > span { flex: 1; font-size: 12px; min-width: 120px; }
+.workspace-protege-preview { padding: 20px 0 0; }
+.workspace-protege-preview h2 { font-size: 18px; margin-bottom: 14px; }
+.workspace-protege-preview > p { color: var(--muted-foreground); font-size: 11px; }
+.legacy-app .public-section .section-label { color: var(--primary); }
+.legacy-app .public-section .pricing-card.featured { border-color: var(--primary); background: var(--accent); }
+.legacy-app .public-section .pricing-badge { background: var(--primary); color: var(--primary-foreground); }
+.legacy-app .coverage-section { background: var(--accent); border-radius: 0; }
+.entry-dialog.intro-dialog h2 { font-size: 23px; }
+@media(max-width:800px) {
+  .legacy-app .topbar { padding-left: 48px; }
+  .legacy-app .workspace-search-trigger { flex: 1; width: auto; max-width: 320px; }
+  .legacy-app .topbar .topbar-spacer { display: none; }
+  .legacy-app .topbar .profile-area { margin-left: auto; padding-left: 7px; }
+  .legacy-app .workspace-home-heading h1 { font-size: 21px; }
+  .workspace-home-heading { padding-top: 12px; }
+  .legacy-app .workspace-chat .demo-chat { height: 150px; }
+  .workspace-suggestions { justify-content: flex-start; }
+  .workspace-contexts .workspace-context { padding-inline: 9px; }
+}
+@media(prefers-reduced-motion:reduce) { .legacy-app .workspace-chat .demo-chat { scroll-behavior: auto; } }

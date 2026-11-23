@@ -47,3 +47,6 @@ use the editor.
 - Existing Evolution connection greetings use provider-resolved owner identity and a durable conditional claim; never automatically replay ambiguous sends or enable replies to bot-authored self-message echoes.
 - Module area navigation uses a shared primary-actions plus searchable-menu control so every destination stays reachable without horizontal scrolling.
 - Wallet shortcuts open the existing validated entry flow and reuse the existing wallet-context agent; shopping checklists and shortcut preferences are browser-local and keyed by authenticated user, never treated as financial records or payments.
+
+- The signed-in home reuses the existing agent transport with an explicit enabled-module context; switching organization or context resets the conversation, while local destination search consumes only the filtered navigation list and never invokes AI.
+- Optional home check-ins are browser-local, user-and-module scoped, disabled by default and never schedule outbound messages or model calls; WhatsApp automation requires separate durable consent and delivery.

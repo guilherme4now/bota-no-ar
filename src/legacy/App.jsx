@@ -10,6 +10,7 @@ import { apiFetch } from './lib/api';
 const DemoSection = lazy(() => import('./DemoSection'));
 import AppSidebar from './AppSidebar';
 import HomeDashboard from './HomeDashboard';
+import WorkspaceSearch from './WorkspaceSearch';
 import PasswordUpdateScreen from './PasswordUpdateScreen';
 import TokenBalanceModule, { LowBalanceAlert, useTokenBalance } from './TokenBalanceModule';
 
@@ -221,14 +222,14 @@ function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAcce
         const profileRes = await apiFetch('/bolso/profile', { method: 'POST', body: JSON.stringify({ display_name: displayName.trim() || 'Eu', onboarding_completed: true, onboarding_step: 'done' }) });
         if (!profileRes.ok) throw new Error('Não conseguimos salvar seu nome. Tente novamente.');
         clearOnboardingDraft();
-        onCreated('bolso');
+        onCreated('home');
       } else {
         if (!companyName.trim() || !unitName.trim()) throw new Error('Preencha os campos.');
         const companyId = await createOrg(companyName.trim(), unitName.trim());
         await setModule(companyId, 'scale', true);
         await setModule(companyId, 'wallet', plan === 'combo');
         clearOnboardingDraft();
-        onCreated(plan === 'combo' ? 'home' : 'scale');
+        onCreated('home');
       }
     } catch (err) { setError(err.message || 'Não foi possível configurar sua conta. Tente novamente.'); }
     finally { setLoading(false); }
@@ -408,7 +409,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
     .map((m) => m.module_key);
 
   const navItems = [
-    { label: 'Início', icon: 'home', view: 'home' },
+    { label: 'Conversa', icon: 'chat', view: 'home' },
     { label: 'Bolso', icon: 'wallet', view: 'bolso', moduleKey: 'wallet' },
     { label: 'Escala', icon: 'calendar', view: 'scale', moduleKey: 'scale' },
     { label: 'Atentai Protege', icon: 'shield', view: 'protege' },
@@ -433,7 +434,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   }
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { balance: tokenBalance, loading: tokenLoading } = useTokenBalance();
+  const { balance: tokenBalance, loading: tokenLoading, reload: reloadTokens } = useTokenBalance();
 
   if (loadingProfile) return <div className="loading-screen"><Brand compact /><p>Carregando seu perfil...</p></div>;
 
@@ -445,7 +446,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
 
   if (activeView === 'platform-admin' && profile?.is_platform_admin) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content" style={{ padding: '24px' }}><PlatformAdminPanel onSwitchView={() => setView('home')} /><PlatformIntegrations /></main></div>;
 
-  return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content"><header className="topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Abrir menu"><Icon name="menu" size={22} /></button>{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<div className="topbar-spacer" /><div className="profile-area"><div className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</div><div className="profile-name">{profile?.display_name || (profile?.email ? profile.email.split('@')[0] : 'Minha conta')}</div></div></header>{!tokenLoading && activeView !== 'protege' && <LowBalanceAlert balance={tokenBalance} onNavigate={setView} />}{introModule && <ModuleIntroduction key={`${session.user.id}-${introModule}-${activeOrgId || 'personal'}`} moduleKey={introModule} userId={session.user.id} {...(activeMembership ? { activeOrg: activeMembership } : {})} />}<Suspense fallback={<p className="loading-text" style={{ padding: 24 }}>Carregando...</p>}>{activeView === 'home' && <HomeDashboard profile={profile} activeMembership={activeMembership} onNavigate={handleNav} />}{activeView === 'bolso' && <BolsoModule key={session.user.id} activeOrg={activeMembership} userId={session.user.id} />}{activeView === 'scale' && <ScaleModule activeOrg={activeMembership} />}{activeView === 'protege' && <ProtegeModule userId={session.user.id} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'subscription' && <SubscriptionModule onNavigate={setView} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={setView} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}{activeView === 'whatsapp-inbox' && <div style={{ padding: 24 }}><h2 style={{ marginTop: 0, color: "#eaf4fb" }}>Chat WhatsApp</h2><PlatformWhatsAppTab /></div>}</Suspense></main></div>;
+  return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} /><main className="main-content"><header className="topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Abrir menu"><Icon name="menu" size={22} /></button>{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<WorkspaceSearch items={navItems} onNavigate={handleNav} /><div className="topbar-spacer" /><div className="profile-area"><div className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</div><div className="profile-name">{profile?.display_name || (profile?.email ? profile.email.split('@')[0] : 'Minha conta')}</div></div></header>{!tokenLoading && activeView !== 'protege' && <LowBalanceAlert balance={tokenBalance} onNavigate={setView} />}{introModule && <ModuleIntroduction key={`${session.user.id}-${introModule}-${activeOrgId || 'personal'}`} moduleKey={introModule} userId={session.user.id} {...(activeMembership ? { activeOrg: activeMembership } : {})} />}<Suspense fallback={<p className="loading-text" style={{ padding: 24 }}>Carregando...</p>}>{activeView === 'home' && <HomeDashboard key={`${session.user.id}-${activeOrgId}`} profile={profile} userId={session.user.id} activeMembership={activeMembership} onNavigate={handleNav} enabledModuleKeys={enabledModuleKeys} tokenBalance={tokenBalance} tokenLoading={tokenLoading} pendingPlan={pendingPlan} onUsageChange={reloadTokens} />}{activeView === 'bolso' && <BolsoModule key={session.user.id} activeOrg={activeMembership} userId={session.user.id} />}{activeView === 'scale' && <ScaleModule activeOrg={activeMembership} />}{activeView === 'protege' && <ProtegeModule userId={session.user.id} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'subscription' && <SubscriptionModule onNavigate={setView} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={setView} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}{activeView === 'whatsapp-inbox' && <div style={{ padding: 24 }}><h2 style={{ marginTop: 0, color: "#eaf4fb" }}>Chat WhatsApp</h2><PlatformWhatsAppTab /></div>}</Suspense></main></div>;
 }
 
 function App() {

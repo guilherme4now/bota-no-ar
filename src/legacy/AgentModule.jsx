@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from './lib/supabase';
+import { Button } from '@/components/ui/button';
+import AgentConversation from './AgentConversation';
 import { SCALE_AGENT_PRESENTATION } from './lib/scaleCrm';
 
 const CATEGORY_LABELS = {
@@ -18,11 +20,11 @@ function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-export default function AgentModule({ activeOrg, walletOnly = false, initialInput = '' }) {
+export default function AgentModule({ activeOrg, walletOnly = false, initialInput = '', compact = false, initialContext = 'bolso', onNavigate, onReply }) {
   const [status, setStatus] = useState('loading');
   const [agents, setAgents] = useState(null);
   const [selectedAgent, setSelectedAgent] = useState(null);
-  const [moduleContext, setModuleContext] = useState('bolso');
+  const [moduleContext, setModuleContext] = useState(initialContext === 'escala' && !walletOnly ? 'escala' : 'bolso');
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState(initialInput);
   const [loading, setLoading] = useState(false);
@@ -50,7 +52,10 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
       if (!agentsRes.ok || !plansRes.ok || !subRes.ok || !usageRes.ok) throw new Error('load');
       const [agentsData, plansData, subData, usageData] = await Promise.all([agentsRes.json(), plansRes.json(), subRes.json(), usageRes.json()]);
       setAgents(agentsData.data);
-      if (walletOnly) setSelectedAgent(agentsData.data.find(agent => agent.category === 'accounting') || null);
+      if (walletOnly || compact) {
+        const categories = MODULE_CONTEXTS[walletOnly ? 'bolso' : initialContext]?.categories || MODULE_CONTEXTS.bolso.categories;
+        setSelectedAgent(agentsData.data.find(agent => categories.includes(agent.category)) || null);
+      }
       setPlans(plansData.data);
       setSubscription(subData.data);
       setUsage(usageData.summary);
@@ -58,7 +63,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
     } catch {
       setStatus('error');
     }
-  }, [walletOnly]);
+  }, [walletOnly, compact, initialContext]);
 
   useEffect(() => {
     loadInitial();
@@ -75,7 +80,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
 
   async function handleSend() {
     if (!input.trim() || !selectedAgent || loading || quotaExhausted) return;
-    const userMsg = { role: 'user', content: input.trim() };
+    const userMsg = { id: crypto.randomUUID(), role: 'user', content: input.trim() };
     const history = [...messages, userMsg];
     setMessages(history);
     setInput('');
@@ -92,8 +97,9 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Erro ao processar');
-      setMessages([...history, { role: 'assistant', content: data.reply, agent: data.agent }]);
+      setMessages([...history, { id: crypto.randomUUID(), role: 'assistant', content: data.reply, agent: data.agent }]);
       setUsage({ total_tokens: (usage?.total_tokens || 0) + (data.tokens_used || 0), message_count: (usage?.message_count || 0) + 1 });
+      onReply?.();
     } catch (err) {
       setError(err.message || 'Nao foi possivel obter resposta do agente.');
     } finally {
@@ -119,6 +125,8 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
     return presentation ? { ...agent, display_name: presentation.name, description: presentation.description } : agent;
   });
   const activeContext = MODULE_CONTEXTS[moduleContext];
+
+  if (compact && !selectedAgent) return <div className="workspace-agent-empty" role="status">{status === 'loading' ? 'Preparando seu assistente…' : status === 'error' ? <><p>Não conseguimos abrir a conversa agora.</p><Button variant="outline" onClick={loadInitial}>Tentar novamente</Button></> : 'Nenhum assistente disponível para este módulo.'}</div>;
 
   if (!selectedAgent) {
     return (
@@ -170,65 +178,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
     );
   }
 
-  return (
-    <div className="module-shell">
-      <div className="module-header">
-        <div>
-          <span className="module-kicker">{activeContext.label} · {CATEGORY_LABELS[selectedAgent.category]}</span>
-          <h2>{selectedAgent.display_name}</h2>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="toggle-btn" onClick={resetChat}>Nova conversa</button>
-          <button className="secondary-cta" style={{ borderRadius: 10, padding: '8px 14px', fontSize: 11 }} onClick={() => setSelectedAgent(null)}>Trocar agente</button>
-        </div>
-      </div>
-      {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
-      {quotaExhausted && <div className="auth-error" style={{ marginBottom: 12 }}>Você atingiu o limite de mensagens deste período.</div>}
-      {!quotaExhausted && remainingMessages <= 5 && (
-        <div className="auth-error" style={{ marginBottom: 12 }}>Você tem apenas {remainingMessages} mensagens restantes neste período.</div>
-      )}
-      <div className="demo-chat-wrap" style={{ maxWidth: 'none', margin: 0 }}>
-        <div className="demo-chat" ref={chatRef} role="log" aria-live="polite">
-          {messages.length === 0 && (
-            <div className="demo-context-empty">
-              <p>Envie uma mensagem para iniciar a conversa com {selectedAgent.display_name}. O agente está focado em {activeContext.description}.</p>
-            </div>
-          )}
-          {messages.map((msg, i) => (
-            msg.role === 'user' ? (
-              <div key={i} className="demo-bubble user"><div className="demo-bubble-body">{msg.content}</div></div>
-            ) : (
-              <div key={i} className="demo-bubble agent">
-                <span className="demo-agent-avatar" style={{ width: 26, height: 26 }}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m12 3-1.2 5.8L5 10l5.8 1.2L12 17l1.2-5.8L19 10l-5.8-1.2L12 3Z" /></svg></span>
-                <div className="demo-bubble-body">{msg.content}</div>
-              </div>
-            )
-          ))}
-          {loading && (
-            <div className="demo-bubble agent">
-              <span className="demo-agent-avatar" style={{ width: 26, height: 26 }}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m12 3-1.2 5.8L5 10l5.8 1.2L12 17l1.2-5.8L19 10l-5.8-1.2L12 3Z" /></svg></span>
-              <div className="demo-bubble-body"><div className="demo-typing"><span /><span /><span /></div></div>
-            </div>
-          )}
-        </div>
-        <div className="demo-chat-actions" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <input
-            autoFocus
-            aria-label="Mensagem ao assistente"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Digite sua mensagem..."
-            disabled={loading || quotaExhausted}
-            style={{ flex: 1, height: 40, padding: '0 14px', color: '#effaff', border: '1px solid rgba(114,183,214,.25)', borderRadius: 12, background: 'rgba(2,25,55,.45)', fontSize: 13, outline: 'none' }}
-          />
-          <button className="auth-submit" style={{ width: 'auto', padding: '0 18px', height: 40 }} disabled={loading || !input.trim() || quotaExhausted} onClick={handleSend}>
-            {loading ? '...' : 'Enviar'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+  return <AgentConversation compact={compact} activeContext={activeContext} selectedAgent={selectedAgent} messages={messages} input={input} loading={loading} error={error} quotaExhausted={quotaExhausted} remainingMessages={remainingMessages} chatRef={chatRef} moduleContext={moduleContext} setInput={setInput} handleKeyDown={handleKeyDown} handleSend={handleSend} resetChat={resetChat} onChangeAgent={() => setSelectedAgent(null)} onNavigate={onNavigate}/>;
 }
 
 function PlansModal({ plans, subscription, onClose, onSubscribed }) {
