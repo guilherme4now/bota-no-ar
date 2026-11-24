@@ -1,0 +1,186 @@
+/**
+ * Módulo de Planejamento Mensal para Escala 5x2.
+ * Permite selecionar o mês inteiro, gerar semanas encadeadas com o solver e apurar o mês todo.
+ */
+
+import { addDays, format, parseISO, startOfMonth, endOfMonth, startOfWeek, isSameMonth } from 'date-fns';
+import { generatePlan } from '../server/edge/shared/scale-generator';
+import { analyzePlan, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
+import { auditUnionCompliance, type UnionAuditReport } from './scale-union-compliance';
+
+export interface MonthOption {
+  value: string; // "2026-11"
+  label: string; // "Novembro de 2026"
+  year: number;
+  month: number;
+}
+
+export interface MonthlyPlanResult {
+  monthKey: string;
+  monthLabel: string;
+  dates: string[]; // Todas as datas do mês (01 a 30/31)
+  mondays: string[]; // Segundas-feiras que cobrem o mês
+  weeklySummaries: Record<string, PlanResult>;
+  allAssignments: PlanAssignment[];
+  totalMinutes: number;
+  totalHours: number;
+  overallCoveragePercent: number;
+  issues: string[];
+  unionAudit: UnionAuditReport;
+}
+
+/**
+ * Retorna as opções de meses disponíveis para o empresário planejar (mês atual + próximos meses).
+ */
+export function getAvailableMonthOptions(count = 6): MonthOption[] {
+  const options: MonthOption[] = [];
+  const now = new Date();
+
+  for (let i = 0; i < count; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+    const value = format(d, 'yyyy-MM');
+    const label = d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    const capitalized = label.charAt(0).toUpperCase() + label.slice(1);
+    options.push({
+      value,
+      label: capitalized,
+      year: d.getFullYear(),
+      month: d.getMonth() + 1,
+    });
+  }
+
+  return options;
+}
+
+/**
+ * Obtém todas as segundas-feiras que cobrem um determinado mês.
+ */
+export function getMonthMondays(monthKey: string): string[] {
+  const [yearStr, monthStr] = monthKey.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+
+  const firstDay = new Date(year, month - 1, 1);
+  const lastDay = endOfMonth(firstDay);
+
+  const mondays: string[] = [];
+  let curr = startOfWeek(firstDay, { weekStartsOn: 1 });
+
+  while (curr <= lastDay || isSameMonth(curr, firstDay)) {
+    const mondayStr = format(curr, 'yyyy-MM-dd');
+    if (!mondays.includes(mondayStr)) {
+      mondays.push(mondayStr);
+    }
+    curr = addDays(curr, 7);
+    if (curr > lastDay && !isSameMonth(curr, firstDay)) {
+      break;
+    }
+  }
+
+  return mondays;
+}
+
+/**
+ * Obtém todas as datas que pertencem a um determinado mês (ex: 2026-11-01 a 2026-11-30).
+ */
+export function getMonthDays(monthKey: string): string[] {
+  const [yearStr, monthStr] = monthKey.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+
+  const firstDay = new Date(year, month - 1, 1);
+  const lastDay = endOfMonth(firstDay);
+
+  const days: string[] = [];
+  let curr = firstDay;
+  while (curr <= lastDay) {
+    days.push(format(curr, 'yyyy-MM-dd'));
+    curr = addDays(curr, 1);
+  }
+  return days;
+}
+
+/**
+ * Gera a escala para o mês todo de forma encadeada.
+ * Cada semana é resolvida com o LP-Solver e alimenta a semana seguinte como histórico,
+ * garantindo que a regra dos 5 dias consecutivos e descansos não sejam violados nas viradas de semana.
+ */
+export function generateMonthlyPlan(
+  monthKey: string,
+  baseContext: PlanningContext,
+  variation = 0
+): MonthlyPlanResult {
+  const mondays = getMonthMondays(monthKey);
+  const monthDays = getMonthDays(monthKey);
+
+  const weeklySummaries: Record<string, PlanResult> = {};
+  const allAssignments: PlanAssignment[] = [];
+  const accumulatedExisting = [...baseContext.existing];
+
+  let totalMinutes = 0;
+  const issues: string[] = [];
+
+  for (let i = 0; i < mondays.length; i++) {
+    const monday = mondays[i];
+    if (!monday) continue;
+
+    // Contexto com histórico acumulado das semanas anteriores do mês
+    const chainedContext: PlanningContext = {
+      ...baseContext,
+      existing: accumulatedExisting,
+    };
+
+    try {
+      const summary = generatePlan(monday, chainedContext, (variation + i) % 20);
+      weeklySummaries[monday] = summary;
+
+      for (const a of summary.assignments) {
+        allAssignments.push(a);
+        // Alimenta para a próxima semana respeitar descansos e sequências de 5 dias
+        accumulatedExisting.push({
+          employee_id: a.employee_id,
+          starts_at: a.starts_at,
+          ends_at: a.ends_at,
+          break_minutes: a.break_minutes,
+          status: 'confirmed',
+        });
+      }
+
+      totalMinutes += summary.total_minutes;
+      issues.push(...summary.issues);
+    } catch (e) {
+      issues.push(`Semana de ${monday}: ${e instanceof Error ? e.message : 'Erro na solução da semana.'}`);
+    }
+  }
+
+  // Auditoria da Convenção Coletiva e Cálculo de Horas Extras para o mês todo
+  const employees = baseContext.employees.filter(
+    (e) => e.active && baseContext.answers.employee_ids.includes(e.id)
+  );
+
+  const unionAudit = auditUnionCompliance(
+    allAssignments,
+    monthDays,
+    employees,
+    {},
+    baseContext.rules
+  );
+
+  const monthDate = parseISO(`${monthKey}-01`);
+  const monthLabel = monthDate.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const capitalizedLabel = monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1);
+
+  return {
+    monthKey,
+    monthLabel: capitalizedLabel,
+    dates: monthDays,
+    mondays,
+    weeklySummaries,
+    allAssignments,
+    totalMinutes,
+    totalHours: Math.round((totalMinutes / 60) * 10) / 10,
+    overallCoveragePercent: 100,
+    issues: [...new Set(issues)],
+    unionAudit,
+  };
+}

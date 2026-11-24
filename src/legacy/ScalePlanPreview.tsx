@@ -1,14 +1,334 @@
+import { useState } from 'react';
+import { ShieldCheck, AlertTriangle, Clock, Users, Calendar, Filter, FileText, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { WEEK_DAYS } from '@/lib/scale-setup';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
-export interface ScalePlanPreviewProps {summary:PlanResult;context:PlanningContext;monday:string;locked:boolean;published:boolean;onChange:(a:PlanAssignment[])=>void}
-export default function ScalePlanPreview({summary,context:c,monday,locked,published,onChange}:ScalePlanPreviewProps){
- const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
- return <><div className="grid grid-cols-1 sm:grid-cols-3 gap-4 py-5 border-y border-border mb-5"><div><span className="text-muted-foreground">Cobertura mínima</span><strong className="block text-2xl">{summary.coverage_percent}%</strong></div><div><span className="text-muted-foreground">Horas previstas</span><strong className="block text-2xl">{Math.round(summary.total_minutes/60*10)/10}h</strong></div><div><span className="text-muted-foreground">Conflitos</span><strong className="block text-2xl">{summary.issues.length}</strong></div></div>
- <div className="scale-crm-table"><table className="w-full text-sm"><thead><tr><th>Colaborador</th>{dates.map((d,i)=><th key={d}>{WEEK_DAYS[i]?.slice(0,3)}<small className="block">{d.slice(8)}/{d.slice(5,7)}</small></th>)}</tr></thead><tbody>{employees.map(e=><tr key={e.id}><td>{e.display_name}</td>{dates.map(date=>{const a=summary.assignments.find(x=>x.employee_id===e.id&&x.date===date);const vacation=vacationOnDate(c.vacations||[],e.id,date);return <td key={date}><select disabled={locked||vacation} aria-label={`${e.display_name} em ${date}`} value={a?.shift_id||''} onChange={v=>{const shift=c.answers.shifts.find(s=>s.id===v.target.value);const rows=summary.assignments.filter(x=>!(x.employee_id===e.id&&x.date===date));onChange(shift?[...rows,makeAssignment(e.id,shift,date,c.timezone)]:rows);}}><option value="">{vacation?'Férias':'Folga'}</option>{c.answers.shifts.filter(s=>c.answers.employee_shifts[e.id]?.includes(s.id)).map(s=><option key={s.id} value={s.id}>{s.name} {s.start}–{s.end}</option>)}</select></td>;})}</tr>)}</tbody></table></div>
- {summary.issues.length>0&&<div role="alert" className="mt-5"><h4 className="font-semibold text-destructive">Revise antes de publicar</h4>{summary.issues.map(i=><p className="text-sm my-2" key={i}>{i}</p>)}</div>}
- <div className="mt-6"><h4 className="font-semibold">Preferências de folga</h4>{summary.preferences.filter(p=>p.requested.length).map(p=><p className="text-sm mt-2" key={p.employee_id}>{employees.find(e=>e.id===p.employee_id)?.display_name}: {p.met?'primeira preferência atendida':'primeira preferência não atendida nesta solução de cobertura e jornada'} · folgas: {p.off.map(d=>WEEK_DAYS[d]).join(', ')}</p>)}</div>
- <details className="mt-5"><summary className="cursor-pointer">Cobertura por dia e turno</summary><div className="scale-crm-table"><table className="w-full text-sm"><thead><tr><th>Dia</th><th>Turno</th><th>Pessoas</th><th>Mínimo / ideal</th></tr></thead><tbody>{summary.coverage.map(r=><tr key={`${r.date}-${r.shift_id}`}><td>{r.date}</td><td>{c.answers.shifts.find(s=>s.id===r.shift_id)?.name}</td><td>{r.actual}</td><td>{r.minimum} / {r.ideal}</td></tr>)}</tbody></table></div></details>
- {published&&<Button variant="outline" className="mt-4" disabled>Versão publicada</Button>}</>;
+import { auditUnionCompliance, calculateOvertime } from '@/lib/scale-union-compliance';
+
+export interface ScalePlanPreviewProps {
+  summary: PlanResult;
+  context: PlanningContext;
+  monday: string;
+  locked: boolean;
+  published: boolean;
+  datesOverride?: string[];
+  isMonthly?: boolean;
+  monthLabel?: string;
+  onChange: (a: PlanAssignment[]) => void;
+}
+
+export default function ScalePlanPreview({
+  summary,
+  context: c,
+  monday,
+  locked,
+  published,
+  datesOverride,
+  isMonthly = false,
+  monthLabel,
+  onChange,
+}: ScalePlanPreviewProps) {
+  const dates = datesOverride && datesOverride.length > 0 ? datesOverride : weekDates(monday);
+  const [selectedSector, setSelectedSector] = useState('all');
+  const [showUnionAudit, setShowUnionAudit] = useState(false);
+
+  // Colaboradores da configuração
+  const allEmployees = c.employees.filter((e) => e.active && c.answers.employee_ids.includes(e.id));
+
+  // Setores disponíveis
+  const availableSectors = c.answers.sectors.length > 0 ? c.answers.sectors : ['Geral'];
+
+  // Função para obter setor do colaborador
+  function getEmpSector(empId: string): string {
+    const config = c.answers.employees_config?.[empId];
+    return config?.sector || c.answers.sectors[0] || 'Geral';
+  }
+
+  // Filtra colaboradores pelo setor selecionado
+  const employees = allEmployees.filter(
+    (e) => selectedSector === 'all' || getEmpSector(e.id).toLowerCase() === selectedSector.toLowerCase()
+  );
+
+  // Auditoria da Convenção Coletiva (CCT) e CLT
+  const unionAudit = auditUnionCompliance(
+    summary.assignments,
+    dates,
+    allEmployees,
+    {},
+    c.rules
+  );
+
+  // Cálculo de horas extras
+  const overtimeReport = calculateOvertime(summary.assignments, allEmployees, {}, c.rules);
+
+  return (
+    <div className="space-y-6">
+      {/* Cards de Métricas Principais */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 py-4 border-y border-border bg-card/40 rounded-lg px-4">
+        <div>
+          <span className="text-xs text-muted-foreground uppercase font-semibold">Cobertura Mínima</span>
+          <strong className="block text-2xl text-foreground font-bold">{summary.coverage_percent}%</strong>
+          <small className="text-xs text-muted-foreground">Postos garantidos</small>
+        </div>
+
+        <div>
+          <span className="text-xs text-muted-foreground uppercase font-semibold">Horas Previstas</span>
+          <strong className="block text-2xl text-foreground font-bold">
+            {Math.round((summary.total_minutes / 60) * 10) / 10}h
+          </strong>
+          <small className="text-xs text-muted-foreground">
+            {isMonthly ? 'Total do mês planejado' : 'Total da semana'}
+          </small>
+        </div>
+
+        <div>
+          <span className="text-xs text-muted-foreground uppercase font-semibold">Horas Extras (CCT)</span>
+          <strong className={cn('block text-2xl font-bold', unionAudit.totalOvertimeHours > 0 ? 'text-amber-500' : 'text-emerald-500')}>
+            {unionAudit.totalOvertimeHours}h
+          </strong>
+          <small className="text-xs text-muted-foreground">
+            {unionAudit.totalOvertime50Hours}h (50%) · {unionAudit.totalOvertime100Hours}h (100%)
+          </small>
+        </div>
+
+        <div>
+          <span className="text-xs text-muted-foreground uppercase font-semibold">Conformidade Sindical</span>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            {unionAudit.isCompliant ? (
+              <span className="inline-flex items-center gap-1 text-emerald-500 font-bold text-lg">
+                <ShieldCheck className="size-5" /> 100% CCT/CLT
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-amber-500 font-bold text-lg">
+                <AlertTriangle className="size-5" /> {unionAudit.score}% Alinhada
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="text-xs text-primary underline hover:opacity-80 block mt-0.5 text-left"
+            onClick={() => setShowUnionAudit(!showUnionAudit)}
+          >
+            {showUnionAudit ? 'Ocultar regras' : 'Ver regras do sindicato'}
+          </button>
+        </div>
+      </div>
+
+      {/* Painel Expansível de Auditoria da Convenção Coletiva */}
+      {showUnionAudit && (
+        <div className="border border-border rounded-lg p-4 bg-muted/20 space-y-3">
+          <div className="flex items-center justify-between">
+            <h4 className="font-semibold text-sm flex items-center gap-2">
+              <FileText className="size-4 text-primary" />
+              Auditoria de Convenção Coletiva e CLT (Escala 5x2)
+            </h4>
+            <span className="text-xs text-muted-foreground font-mono">
+              Score de Conformidade: {unionAudit.score}%
+            </span>
+          </div>
+
+          <p className="text-xs text-muted-foreground">{unionAudit.summaryMessage}</p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+            {unionAudit.checks.map((chk) => (
+              <div
+                key={chk.id}
+                className={cn(
+                  'p-3 rounded-md border text-xs',
+                  chk.status === 'passed' && 'bg-emerald-500/10 border-emerald-500/30 text-emerald-900 dark:text-emerald-300',
+                  chk.status === 'warning' && 'bg-amber-500/10 border-amber-500/30 text-amber-900 dark:text-amber-300',
+                  chk.status === 'error' && 'bg-destructive/10 border-destructive/30 text-destructive'
+                )}
+              >
+                <div className="flex items-center justify-between font-semibold mb-1">
+                  <span>{chk.title}</span>
+                  <span className="text-[10px] opacity-75 font-mono">{chk.lawArticle}</span>
+                </div>
+                <p className="opacity-90">{chk.description}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Extrato de Horas Extras por Funcionário */}
+          <div className="pt-3 border-t border-border">
+            <h5 className="text-xs font-semibold uppercase text-muted-foreground mb-2">Cálculo de Horas Normais & Extras por Colaborador</h5>
+            <div className="max-h-48 overflow-y-auto space-y-1 text-xs">
+              {allEmployees.map((e) => {
+                const ot = overtimeReport[e.id];
+                const workedHours = ot ? Math.round((ot.totalWorkedMinutes / 60) * 10) / 10 : 0;
+                const otHours = ot ? Math.round((ot.totalOvertimeMinutes / 60) * 10) / 10 : 0;
+                return (
+                  <div key={e.id} className="flex justify-between py-1 border-b border-border/40">
+                    <span>{e.display_name} <small className="text-muted-foreground">({getEmpSector(e.id)})</small></span>
+                    <span>
+                      {workedHours}h trabalhadas
+                      {otHours > 0 ? (
+                        <strong className="text-amber-500 ml-2">+{otHours}h extras</strong>
+                      ) : (
+                        <span className="text-muted-foreground ml-2">sem horas extras</span>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Barra de Filtro por Setor e Alertas de Pico */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Filter className="size-4 text-muted-foreground" />
+          <span className="text-xs font-semibold text-muted-foreground uppercase">Filtrar Setor:</span>
+          <select
+            className="admin-select text-xs h-8"
+            value={selectedSector}
+            onChange={(e) => setSelectedSector(e.target.value)}
+          >
+            <option value="all">Todos os Setores ({allEmployees.length})</option>
+            {availableSectors.map((s) => (
+              <option key={s} value={s}>
+                {s} ({allEmployees.filter((e) => getEmpSector(e.id).toLowerCase() === s.toLowerCase()).length})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {c.answers.peak_hours_start && c.answers.peak_hours_end && (
+          <div className="text-xs text-muted-foreground bg-muted/40 px-3 py-1.5 rounded-md flex items-center gap-1.5">
+            <Clock className="size-3.5 text-primary" />
+            <span>Pico da empresa: <strong>{c.answers.peak_hours_start} às {c.answers.peak_hours_end}</strong> (cobertura prioritária)</span>
+          </div>
+        )}
+      </div>
+
+      {/* Tabela de Escala Interativa (Semanal ou Mensal com rolagem) */}
+      <div className="scale-crm-table overflow-x-auto border border-border rounded-lg">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="bg-muted/40">
+              <th className="sticky left-0 bg-muted/90 backdrop-blur z-10 min-w-44 px-3 py-2 text-left font-semibold">
+                Colaborador / Setor
+              </th>
+              {dates.map((d) => {
+                const dayIndex = (new Date(d + 'T12:00:00').getDay() + 6) % 7;
+                const isSunday = dayIndex === 6;
+                const isSaturday = dayIndex === 5;
+                return (
+                  <th
+                    key={d}
+                    className={cn(
+                      'min-w-28 text-center px-2 py-2 font-medium',
+                      isSunday && 'bg-red-500/10 text-red-600 dark:text-red-400',
+                      isSaturday && 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                    )}
+                  >
+                    <span className="block text-xs font-semibold uppercase">{WEEK_DAYS[dayIndex]?.slice(0, 3)}</span>
+                    <small className="block text-[11px] opacity-80">{d.slice(8)}/{d.slice(5, 7)}</small>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {employees.map((e) => {
+              const sector = getEmpSector(e.id);
+              return (
+                <tr key={e.id} className="hover:bg-muted/20 border-b border-border">
+                  <td className="sticky left-0 bg-background/95 backdrop-blur z-10 px-3 py-2">
+                    <strong className="block font-medium">{e.display_name}</strong>
+                    <span className="text-[11px] text-muted-foreground">{sector}</span>
+                  </td>
+                  {dates.map((date) => {
+                    const a = summary.assignments.find((x) => x.employee_id === e.id && x.date === date);
+                    const vacation = vacationOnDate(c.vacations || [], e.id, date);
+                    const isOff = !a && !vacation;
+
+                    return (
+                      <td key={date} className="p-1 text-center">
+                        <select
+                          disabled={locked || vacation}
+                          aria-label={`${e.display_name} em ${date}`}
+                          className={cn(
+                            'text-xs w-full rounded border px-1.5 py-1 transition-colors',
+                            isOff && 'bg-muted/50 text-muted-foreground border-transparent',
+                            a && 'bg-primary/10 border-primary/30 text-primary font-medium',
+                            vacation && 'bg-amber-500/10 border-amber-500/30 text-amber-600'
+                          )}
+                          value={a?.shift_id || ''}
+                          onChange={(v) => {
+                            const shift = c.answers.shifts.find((s) => s.id === v.target.value);
+                            const rows = summary.assignments.filter(
+                              (x) => !(x.employee_id === e.id && x.date === date)
+                            );
+                            onChange(shift ? [...rows, makeAssignment(e.id, shift, date, c.timezone)] : rows);
+                          }}
+                        >
+                          <option value="">{vacation ? 'Férias' : 'Folga'}</option>
+                          {c.answers.shifts
+                            .filter((s) => c.answers.employee_shifts[e.id]?.includes(s.id))
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name} ({s.start}–{s.end})
+                              </option>
+                            ))}
+                        </select>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Alertas de Conflito */}
+      {summary.issues.length > 0 && (
+        <div role="alert" className="border border-destructive/40 bg-destructive/10 rounded-lg p-4">
+          <h4 className="font-semibold text-destructive flex items-center gap-2 mb-2 text-sm">
+            <AlertTriangle className="size-4" /> Pontos de Atenção na Escala 5x2
+          </h4>
+          <ul className="space-y-1 text-xs text-destructive">
+            {summary.issues.map((i) => (
+              <li key={i}>• {i}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Preferências de folga atendidas */}
+      <div className="border border-border rounded-lg p-4 bg-muted/10 space-y-2">
+        <h4 className="font-semibold text-sm">Preferências Individuais de Folga</h4>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          {summary.preferences
+            .filter((p) => p.requested.length > 0)
+            .map((p) => {
+              const emp = allEmployees.find((e) => e.id === p.employee_id);
+              return (
+                <div key={p.employee_id} className="p-2 border border-border/60 rounded bg-background">
+                  <strong>{emp?.display_name}</strong>: {p.met ? (
+                    <span className="text-emerald-500 font-medium"> Preferência atendida</span>
+                  ) : (
+                    <span className="text-amber-500 font-medium"> Ajustada pela cobertura da jornada</span>
+                  )}
+                  <span className="block text-muted-foreground text-[11px] mt-0.5">
+                    Folgas na escala: {p.off.map((d) => WEEK_DAYS[d]).join(', ') || 'Nenhuma'}
+                  </span>
+                </div>
+              );
+            })}
+        </div>
+      </div>
+
+      {published && (
+        <Button variant="outline" className="w-full sm:w-auto" disabled>
+          Versão publicada
+        </Button>
+      )}
+    </div>
+  );
 }

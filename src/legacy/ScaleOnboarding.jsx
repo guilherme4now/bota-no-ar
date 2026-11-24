@@ -2,9 +2,11 @@ import { useState, useEffect } from 'react';
 import { apiFetch } from './lib/api';
 import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 import { REST_DAY_OPTIONS, weeklyRestMinutesFor } from './lib/scaleRestDays';
+import { BUSINESS_SEGMENTS, getSegmentPreset } from '../lib/scale-segments';
 
 const ALL_STEPS = [
   { key: 'welcome', label: 'Bem-vindo' },
+  { key: 'segment', label: 'Segmento' },
   { key: 'unit', label: 'Unidade' },
   { key: 'team', label: 'Equipe' },
   { key: 'rules', label: 'Jornada' },
@@ -45,9 +47,14 @@ export default function ScaleOnboarding({ activeOrg, onComplete, onSkip }) {
   const [unitName, setUnitName] = useState('');
   const [employeeName, setEmployeeName] = useState('');
   const [employees, setEmployees] = useState([]);
-  const [dailyMax, setDailyMax] = useState(480);
-  const [weeklyMax, setWeeklyMax] = useState(2400);
+  const [dailyMax, setDailyMax] = useState(528); // 8h48min padrão 5x2 (44h)
+  const [weeklyMax, setWeeklyMax] = useState(2640);
   const [restDay, setRestDay] = useState('sabado_domingo');
+  const [segment, setSegment] = useState('padaria');
+  const [openingTime, setOpeningTime] = useState('06:00');
+  const [closingTime, setClosingTime] = useState('21:30');
+  const [lunchClose, setLunchClose] = useState(false);
+  const [peakHours, setPeakHours] = useState('06:30 - 09:30');
 
   const companyId = activeOrg?.company_id;
 
@@ -175,7 +182,69 @@ export default function ScaleOnboarding({ activeOrg, onComplete, onSkip }) {
           <div className="onboarding-body">
             <span className="auth-symbol"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m12 3-1.2 5.8L5 10l5.8 1.2L12 17l1.2-5.8L19 10l-5.8-1.2L12 3Z" /></svg></span>
             <h2>Configure sua escala em minutos</h2>
-            <p className="onboarding-desc">Vamos adicionar sua equipe, configurar a jornada e conectar o WhatsApp. Leva menos de 2 minutos.</p>
+            <p className="onboarding-desc">Vamos identificar o segmento da sua empresa, horários de pico e equipe para montar a melhor escala 5x2 com IA.</p>
+          </div>
+        )}
+
+        {step === 'segment' && (
+          <div className="onboarding-body">
+            <h2>Qual é o segmento da sua empresa?</h2>
+            <p className="onboarding-desc">A IA ajusta os setores, turnos, horários de pico e regras sindicais recomendadas para o seu negócio.</p>
+            
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8, marginBottom: 16 }}>
+              {Object.values(BUSINESS_SEGMENTS).map((s) => {
+                const isSelected = segment === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setSegment(s.id);
+                      setOpeningTime(s.defaultOpening);
+                      setClosingTime(s.defaultClosing);
+                      setLunchClose(s.closesForLunch);
+                      setPeakHours(`${s.peakHours.start} - ${s.peakHours.end}`);
+                      setDailyMax(Math.round(s.cctGuidelines.dailyHours * 60));
+                      setWeeklyMax(Math.round(s.cctGuidelines.weeklyHours * 60));
+                      if (!unitName) setUnitName(`Matriz ${s.name.split('/')[0].trim()}`);
+                    }}
+                    style={{
+                      border: isSelected ? '2px solid var(--primary, #10b981)' : '1px solid var(--border, #e5e7eb)',
+                      borderRadius: 8,
+                      padding: '10px 8px',
+                      background: isSelected ? 'rgba(16, 185, 129, 0.08)' : 'transparent',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ fontSize: 20 }}>{s.icon}</span>
+                    <strong style={{ display: 'block', fontSize: 13, marginTop: 4 }}>{s.name}</strong>
+                    <small style={{ color: 'var(--muted-foreground, #6b7280)', fontSize: 11 }}>{s.peakHours.label}</small>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: 12 }}>
+              <label className="auth-form-label">
+                Horário de funcionamento
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input type="time" value={openingTime} onChange={(e) => setOpeningTime(e.target.value)} />
+                  <span style={{ alignSelf: 'center' }}>às</span>
+                  <input type="time" value={closingTime} onChange={(e) => setClosingTime(e.target.value)} />
+                </div>
+              </label>
+
+              <label className="auth-form-label" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
+                <input type="checkbox" checked={lunchClose} onChange={(e) => setLunchClose(e.target.checked)} />
+                <span>Fecha no horário de almoço?</span>
+              </label>
+
+              <label className="auth-form-label" style={{ marginTop: 10 }}>
+                🔥 Horário de maior fluxo / pico da empresa
+                <input value={peakHours} onChange={(e) => setPeakHours(e.target.value)} placeholder="Ex: 11:30 às 14:30" />
+              </label>
+            </div>
           </div>
         )}
 

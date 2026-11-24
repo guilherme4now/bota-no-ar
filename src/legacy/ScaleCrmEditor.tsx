@@ -1,35 +1,123 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { CRM_STAGES, normalizeEmployeePhone } from './lib/scaleCrm';
+
+export const SCALE_REGIMES = {
+  '5x2_8h48': 'Escala 5x2 (8h48/dia · 44h semanais)',
+  '5x2_8h': 'Escala 5x2 (8h/dia · 40h semanais)',
+  'scale_6h': 'Escala de 6 horas diárias',
+  'scale_12x36': 'Escala 12x36 (12h de trabalho · 36h de folga)',
+  'custom': 'Personalizada',
+} as const;
+
+export const COMMON_SECTORS = [
+  'Cozinha',
+  'Balcão / Atendimento',
+  'Salão',
+  'Caixa',
+  'Produção / Pães',
+  'Reposição / Estoque',
+  'Farmácia / CRF',
+  'Limpeza / Apoio',
+  'Geral',
+] as const;
+
 export interface CrmContact { id: string; display_name: string; phone: string | null; job_title: string; active: boolean; scale_crm_records: { stage: string; notes: string; follow_up_at: string | null }[] }
 export interface ScaleCrmEditorProps { contact: CrmContact | null; saving: boolean; onClose: () => void; onSave: (data: Record<string, unknown>) => Promise<void> }
+
+function extractMeta(notes: string) {
+  const sectorMatch = notes.match(/\[Setor:\s*([^\]]+)\]/i);
+  const regimeMatch = notes.match(/\[Escala:\s*([^\]]+)\]/i);
+  const clean = notes.replace(/\[Setor:\s*[^\]]+\]\s*/gi, '').replace(/\[Escala:\s*[^\]]+\]\s*/gi, '').trim();
+  return {
+    sector: sectorMatch ? sectorMatch[1]?.trim() : 'Geral',
+    regime: regimeMatch ? regimeMatch[1]?.trim() : '5x2_8h48',
+    cleanNotes: clean,
+  };
+}
+
 export default function ScaleCrmEditor({ contact, saving, onClose, onSave }: ScaleCrmEditorProps) {
   const record = contact?.scale_crm_records?.[0];
-  const [form, setForm] = useState({ display_name: contact?.display_name || '', phone: contact?.phone || '', job_title: contact?.job_title || '', stage: record?.stage || (contact?.active === false ? 'inactive' : 'active'), notes: record?.notes || '', follow_up_at: record?.follow_up_at || '' });
+  const meta = extractMeta(record?.notes || '');
+  const [form, setForm] = useState({
+    display_name: contact?.display_name || '',
+    phone: contact?.phone || '',
+    job_title: contact?.job_title || '',
+    stage: record?.stage || (contact?.active === false ? 'inactive' : 'active'),
+    sector: meta.sector || 'Geral',
+    regime: meta.regime || '5x2_8h48',
+    notes: meta.cleanNotes || '',
+    follow_up_at: record?.follow_up_at || '',
+  });
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState('');
   const update = (field: string, value: string) => { setForm({ ...form, [field]: value }); setConfirming(false); };
+
   async function submit() {
     setError('');
     try {
       const phone = normalizeEmployeePhone(form.phone);
       if (!form.display_name.trim()) throw new Error('Informe o nome do funcionário.');
       if (!confirming) { setConfirming(true); return; }
-      await onSave({ ...form, phone, employee_id: contact?.id, confirmed: true });
+
+      // Empacota setor e regime nas notas de forma estruturada e transparente
+      const combinedNotes = [
+        `[Setor: ${form.sector || 'Geral'}]`,
+        `[Escala: ${form.regime || '5x2_8h48'}]`,
+        form.notes.trim(),
+      ].filter(Boolean).join(' ');
+
+      await onSave({
+        ...form,
+        phone,
+        notes: combinedNotes,
+        employee_id: contact?.id,
+        confirmed: true,
+      });
     } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível salvar.'); }
   }
+
   return <div className="auth-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="crm-editor-title" className="scale-crm-editor bg-card text-card-foreground border border-border">
     <h3 id="crm-editor-title">{contact ? 'Ficha do funcionário' : 'Novo funcionário'}</h3>
     <form className="auth-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <label>Nome<input required maxLength={160} value={form.display_name} onChange={(e) => update('display_name', e.target.value)} /></label>
-      <label>WhatsApp<input type="tel" placeholder="55 11 99999-9999" value={form.phone} onChange={(e) => update('phone', e.target.value)} /></label>
-      <label>Cargo<input maxLength={160} value={form.job_title} onChange={(e) => update('job_title', e.target.value)} /></label>
-      <label>Etapa<select className="admin-select" value={form.stage} onChange={(e) => update('stage', e.target.value)}>{Object.entries(CRM_STAGES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-      <label>Próximo acompanhamento<input type="date" value={form.follow_up_at} onChange={(e) => update('follow_up_at', e.target.value)} /></label>
-      <label>Observações<textarea maxLength={4000} rows={3} value={form.notes} onChange={(e) => update('notes', e.target.value)} /></label>
-      {confirming && <div role="status" className="border border-border rounded-md p-3"><strong>Confirmar alteração</strong><p>{form.display_name} · {form.phone || 'Sem WhatsApp'} · {CRM_STAGES[form.stage as keyof typeof CRM_STAGES]}{form.follow_up_at ? ` · Acompanhar em ${form.follow_up_at}` : ''}</p><p>{form.stage === 'inactive' ? 'Este funcionário ficará inativo e não receberá respostas automáticas.' : 'O telefone cadastrado identificará este funcionário no WhatsApp do Escala.'}</p></div>}
+      <label>Nome<input required maxLength={160} placeholder="Ex: Aline Silva" value={form.display_name} onChange={(e) => update('display_name', e.target.value)} /></label>
+      
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label>Setor de Atuação
+          <select className="admin-select w-full" value={form.sector} onChange={(e) => update('sector', e.target.value)}>
+            {COMMON_SECTORS.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </label>
+        <label>Tipo de Escala / Jornada
+          <select className="admin-select w-full" value={form.regime} onChange={(e) => update('regime', e.target.value)}>
+            {Object.entries(SCALE_REGIMES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label>Cargo<input maxLength={160} placeholder="Ex: Cozinheira, Padeira, Atendente" value={form.job_title} onChange={(e) => update('job_title', e.target.value)} /></label>
+        <label>WhatsApp<input type="tel" placeholder="55 11 99999-9999" value={form.phone} onChange={(e) => update('phone', e.target.value)} /></label>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label>Etapa<select className="admin-select w-full" value={form.stage} onChange={(e) => update('stage', e.target.value)}>{Object.entries(CRM_STAGES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        <label>Próximo acompanhamento<input type="date" value={form.follow_up_at} onChange={(e) => update('follow_up_at', e.target.value)} /></label>
+      </div>
+
+      <label>Observações do Colaborador<textarea maxLength={4000} rows={3} placeholder="Restrições médicas, preferências acordadas, etc." value={form.notes} onChange={(e) => update('notes', e.target.value)} /></label>
+
+      {confirming && <div role="status" className="border border-border rounded-md p-3">
+        <strong>Confirmar cadastro do colaborador</strong>
+        <p>{form.display_name} · Setor: <strong>{form.sector}</strong> · {SCALE_REGIMES[form.regime as keyof typeof SCALE_REGIMES]}</p>
+        <p>{form.job_title || 'Sem cargo'} · {form.phone || 'Sem WhatsApp'} · {CRM_STAGES[form.stage as keyof typeof CRM_STAGES]}</p>
+      </div>}
+
       {error && <p role="alert" className="text-destructive">{error}</p>}
-      <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancelar</Button><Button type="submit" disabled={saving}>{saving ? 'Salvando…' : confirming ? 'Confirmar e salvar' : 'Revisar alterações'}</Button></div>
+      <div className="flex flex-wrap gap-2 pt-2">
+        <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancelar</Button>
+        <Button type="submit" disabled={saving}>{saving ? 'Salvando…' : confirming ? 'Confirmar e salvar' : 'Revisar alterações'}</Button>
+      </div>
     </form>
   </section></div>;
 }

@@ -1,34 +1,426 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { addDays, format, startOfWeek } from 'date-fns';
-import { CalendarDays, Settings2, WandSparkles, Save, Send } from 'lucide-react';
+import { addDays, format, startOfWeek, parseISO } from 'date-fns';
+import { CalendarDays, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { analyzePlan, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
+import { analyzePlan, type PlanResult, type PlanningContext, type StoredPlan, type PlanAssignment } from '@/lib/scale-planning';
+import { generateMonthlyPlan, getAvailableMonthOptions, getMonthDays, type MonthlyPlanResult } from '@/lib/scale-monthly';
 import { apiFetch } from './lib/api';
 import ScaleCoverageEditor from './ScaleCoverageEditor';
 import ScalePlanPreview from './ScalePlanPreview';
 import ScaleSpecialDatesEditor from './ScaleSpecialDatesEditor';
-export interface ScalePlanningTabProps {companyId:string;unitId:string;onPublished:()=>void}
-export default function ScalePlanningTab({companyId,unitId,onPublished}:ScalePlanningTabProps){
- const qc=useQueryClient();const queryKey=['scale-planning',companyId,unitId];
- const [specialDates,setSpecialDates]=useState(false);
- const [monday,setMonday]=useState(()=>format(startOfWeek(addDays(new Date(),7),{weekStartsOn:1}),'yyyy-MM-dd'));const [coverage,setCoverage]=useState(false);const [preview,setPreview]=useState<PlanResult|null>(null);const [setupVersion,setSetupVersion]=useState(0);const [stored,setStored]=useState<StoredPlan|null>(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [confirmation,setConfirmation]=useState<'save'|'publish'|null>(null);const [variation,setVariation]=useState(0);const [previewContext,setPreviewContext]=useState<PlanningContext|null>(null);
- const query=useQuery<{context:PlanningContext;plans:StoredPlan[]}>({queryKey,staleTime:10000,queryFn:async()=>{const res=await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}`);const body=await res.json();if(!res.ok)throw new Error(body.error);return body.data;}});
- async function action(values:Record<string,unknown>){const res=await apiFetch('/scale/planning',{method:'POST',body:JSON.stringify({...values,company_id:companyId,unit_id:unitId})});const body=await res.json();if(!res.ok)throw new Error(body.error);return body.data;}
- async function generate(){setBusy(true);setError('');setConfirmation(null);try{const data=await action({action:'generate',period_start:monday,variation});setPreview(data.summary);setPreviewContext(data.context);setSetupVersion(data.setup_version);setStored(null);setVariation((variation+1)%20);}catch(e){setError(e instanceof Error?e.message:'Não foi possível gerar.');}finally{setBusy(false);}}
- async function commit(){if(!preview||!confirmation)return;setBusy(true);setError('');try{await action({action:confirmation,confirmed:true,period_start:monday,assignments:preview.assignments,setup_version:setupVersion,plan_id:stored?.id,version:stored?.version});await qc.invalidateQueries({queryKey});setPreview(null);setConfirmation(null);setStored(null);if(confirmation==='publish')onPublished();}catch(e){setError(e instanceof Error?e.message:'Não foi possível salvar.');}finally{setBusy(false);}}
- if(query.isPending)return <p role="status">Preparando planejamento…</p>;
- if(query.error||!query.data)return <div className="scale-crm text-foreground"><p role="alert">{query.error?.message}</p><Button variant="outline" onClick={()=>void query.refetch()}>Tentar novamente</Button></div>;
- const {context:c,plans}=query.data;
- return <section className="scale-crm text-foreground"><header className="flex flex-wrap justify-between items-center gap-3 mb-5"><div><span className="module-kicker">Planejamento semanal</span><h3>Escala 5x2</h3></div><Button variant="outline" disabled={busy} onClick={()=>setCoverage(true)}><Settings2/>Cobertura e equipe</Button></header>
- <div className="flex flex-wrap items-end gap-3 mb-5"><label className="flex-1 min-w-44">Semana começando em<input aria-label="Semana começando em" type="date" value={monday} disabled={busy} onChange={e=>{setMonday(e.target.value);setPreview(null);setStored(null);setConfirmation(null);}}/></label><Button disabled={busy} onClick={()=>void generate()}><WandSparkles/>{busy?'Preparando…':preview?'Gerar outra sugestão':'Gerar sugestão 5x2'}</Button></div>
- <Button variant="outline" className="mb-5" disabled={busy} onClick={()=>setSpecialDates(true)}><CalendarDays/>Feriados e datas especiais</Button>
- {c.answers.special_dates.filter(r=>monday&&r.date>=monday&&!Number.isNaN(Date.parse(monday))&&r.date<=format(addDays(new Date(`${monday}T12:00:00`),6),'yyyy-MM-dd')).map(r=><p key={r.date} className="text-sm mb-3">{r.date} · {r.name} · {r.closed?'Unidade fechada':'Cobertura específica'}</p>)}
- {error&&<p role="alert" className="text-destructive mb-4">{error}</p>}
- {!c.answers.coverage.length&&<p className="text-muted-foreground mb-5">Cobertura mínima e ideal ainda não definidas.</p>}
- {preview&&<><ScalePlanPreview summary={preview} context={previewContext||c} monday={monday} published={stored?.status==='published'} locked={stored?.status==='published'||busy} onChange={assignments=>{setPreview(analyzePlan(assignments,monday,previewContext||c));setConfirmation(null);}}/>{stored?.status!=='published'&&<div className="flex flex-wrap gap-3 mt-6"><Button variant="outline" disabled={busy} onClick={()=>setConfirmation('save')}><Save/>Salvar proposta</Button><Button disabled={busy||preview.issues.length>0} onClick={()=>setConfirmation('publish')}><Send/>Publicar sem enviar</Button></div>}{confirmation&&<div className="border-t border-border mt-5 pt-5"><p>{confirmation==='publish'?`Publicar a escala para ${c.answers.employee_ids.length} colaboradores? A versão será bloqueada e nenhum WhatsApp será enviado.`:'Salvar esta prévia como proposta? Os colaboradores ainda não verão os turnos.'}</p><div className="flex gap-3 mt-3"><Button disabled={busy} onClick={()=>void commit()}>{confirmation==='publish'?'Confirmar publicação':'Confirmar salvamento'}</Button><Button variant="ghost" disabled={busy} onClick={()=>setConfirmation(null)}>Cancelar</Button></div></div>}</>}
- <div className="mt-8 border-t border-border pt-5"><h4 className="font-semibold mb-3">Propostas e publicações</h4>{plans.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-border"><span><CalendarDays className="inline size-4 mr-2"/>{p.period_start} · {p.status==='published'?'Publicada':'Proposta'} · versão {p.version}</span><Button variant="outline" onClick={()=>{setMonday(p.period_start);setStored(p);setPreview(p.summary);setPreviewContext(p.summary.context||c);setSetupVersion(p.setup_version);setConfirmation(null);}}>Abrir</Button></div>)}{!plans.length&&<p className="text-muted-foreground">Nenhuma proposta salva.</p>}</div>
- {coverage&&<ScaleCoverageEditor context={c} saving={busy} onClose={()=>setCoverage(false)} onSave={async(rows,links,rest_mode,fixed_rest_days)=>{setBusy(true);try{await action({action:'configure',confirmed:true,coverage:rows,employee_shifts:links,rest_mode,fixed_rest_days,setup_version:c.setup_version});await qc.invalidateQueries({queryKey});setCoverage(false);setPreview(null);setStored(null);setConfirmation(null);}finally{setBusy(false);}}}/>}
- {specialDates&&<ScaleSpecialDatesEditor answers={c.answers} saving={busy} onClose={()=>setSpecialDates(false)} onSave={async dates=>{setBusy(true);try{await action({action:'special_dates',confirmed:true,special_dates:dates,setup_version:c.setup_version});await qc.invalidateQueries({queryKey});setSpecialDates(false);setPreview(null);setStored(null);setConfirmation(null);}finally{setBusy(false);}}}/>}
- </section>;
+
+export interface ScalePlanningTabProps {
+  companyId: string;
+  unitId: string;
+  onPublished: () => void;
+}
+
+export default function ScalePlanningTab({ companyId, unitId, onPublished }: ScalePlanningTabProps) {
+  const qc = useQueryClient();
+  const queryKey = ['scale-planning', companyId, unitId];
+  const [specialDates, setSpecialDates] = useState(false);
+
+  // Modo de planejamento: 'month' (Mês todo) ou 'week' (Semanal)
+  const [planningMode, setPlanningMode] = useState<'month' | 'week'>('month');
+
+  // Mês selecionado (padrão: mês atual)
+  const monthOptions = getAvailableMonthOptions(6);
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => monthOptions[0]?.value || format(new Date(), 'yyyy-MM'));
+
+  // Semana selecionada
+  const [monday, setMonday] = useState(() => format(startOfWeek(addDays(new Date(), 7), { weekStartsOn: 1 }), 'yyyy-MM-dd'));
+
+  const [coverage, setCoverage] = useState(false);
+  const [preview, setPreview] = useState<PlanResult | null>(null);
+  const [monthlyPreview, setMonthlyPreview] = useState<MonthlyPlanResult | null>(null);
+  const [setupVersion, setSetupVersion] = useState(0);
+  const [stored, setStored] = useState<StoredPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmation, setConfirmation] = useState<'save' | 'publish' | null>(null);
+  const [variation, setVariation] = useState(0);
+  const [previewContext, setPreviewContext] = useState<PlanningContext | null>(null);
+
+  const query = useQuery<{ context: PlanningContext; plans: StoredPlan[] }>({
+    queryKey,
+    staleTime: 10000,
+    queryFn: async () => {
+      const res = await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}`);
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      return body.data;
+    },
+  });
+
+  async function action(values: Record<string, unknown>) {
+    const res = await apiFetch('/scale/planning', {
+      method: 'POST',
+      body: JSON.stringify({ ...values, company_id: companyId, unit_id: unitId }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error);
+    return body.data;
+  }
+
+  // Geração semanal
+  async function generateWeek() {
+    setBusy(true);
+    setError('');
+    setConfirmation(null);
+    setMonthlyPreview(null);
+    try {
+      const data = await action({ action: 'generate', period_start: monday, variation });
+      setPreview(data.summary);
+      setPreviewContext(data.context);
+      setSetupVersion(data.setup_version);
+      setStored(null);
+      setVariation((variation + 1) % 20);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível gerar.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Geração mensal completa
+  async function generateMonth() {
+    if (!query.data) return;
+    setBusy(true);
+    setError('');
+    setConfirmation(null);
+    try {
+      const baseContext = query.data.context;
+      const monthResult = generateMonthlyPlan(selectedMonth, baseContext, variation);
+      setMonthlyPreview(monthResult);
+
+      // Converte o resultado mensal em um PlanResult consolidado
+      const combinedSummary: PlanResult = {
+        assignments: monthResult.allAssignments,
+        issues: monthResult.issues,
+        coverage: Object.values(monthResult.weeklySummaries).flatMap((s) => s.coverage),
+        preferences: Object.values(monthResult.weeklySummaries).flatMap((s) => s.preferences),
+        total_minutes: monthResult.totalMinutes,
+        coverage_percent: monthResult.overallCoveragePercent,
+        context: baseContext,
+      };
+
+      setPreview(combinedSummary);
+      setPreviewContext(baseContext);
+      setSetupVersion(baseContext.setup_version);
+      setStored(null);
+      setVariation((variation + 1) % 20);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível gerar a escala mensal.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function commit() {
+    if (!preview || !confirmation) return;
+    setBusy(true);
+    setError('');
+    try {
+      const effectiveStart = planningMode === 'month' ? `${selectedMonth}-01` : monday;
+      await action({
+        action: confirmation,
+        confirmed: true,
+        period_start: effectiveStart,
+        assignments: preview.assignments,
+        setup_version: setupVersion,
+        plan_id: stored?.id,
+        version: stored?.version,
+      });
+      await qc.invalidateQueries({ queryKey });
+      setPreview(null);
+      setMonthlyPreview(null);
+      setConfirmation(null);
+      setStored(null);
+      if (confirmation === 'publish') onPublished();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível salvar.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (query.isPending) return <p role="status">Preparando planejamento…</p>;
+  if (query.error || !query.data)
+    return (
+      <div className="scale-crm text-foreground">
+        <p role="alert">{query.error?.message}</p>
+        <Button variant="outline" onClick={() => void query.refetch()}>
+          Tentar novamente
+        </Button>
+      </div>
+    );
+
+  const { context: c, plans } = query.data;
+  const currentMonthLabel = monthOptions.find((m) => m.value === selectedMonth)?.label || selectedMonth;
+
+  return (
+    <section className="scale-crm text-foreground space-y-5">
+      <header className="flex flex-wrap justify-between items-center gap-3">
+        <div>
+          <span className="module-kicker">Planejamento Inteligente</span>
+          <h3 className="text-xl font-bold">Escala 5x2 & Análise de Sindicato</h3>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => setCoverage(true)}>
+            <Settings2 className="size-4 mr-1.5" /> Cobertura e equipe
+          </Button>
+          <Button variant="outline" disabled={busy} onClick={() => setSpecialDates(true)}>
+            <CalendarDays className="size-4 mr-1.5" /> Feriados
+          </Button>
+        </div>
+      </header>
+
+      {/* Seletor de Modo: Mês Inteiro vs Semanal */}
+      <div className="flex border border-border rounded-lg p-1 bg-muted/40 max-w-sm">
+        <button
+          type="button"
+          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-md transition-all flex items-center justify-center gap-1.5 ${
+            planningMode === 'month' ? 'bg-background shadow text-foreground' : 'text-muted-foreground hover:text-foreground'
+          }`}
+          onClick={() => {
+            setPlanningMode('month');
+            setPreview(null);
+            setStored(null);
+          }}
+        >
+          <CalendarRange className="size-3.5" /> Mês Todo (Recomendado)
+        </button>
+        <button
+          type="button"
+          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-md transition-all flex items-center justify-center gap-1.5 ${
+            planningMode === 'week' ? 'bg-background shadow text-foreground' : 'text-muted-foreground hover:text-foreground'
+          }`}
+          onClick={() => {
+            setPlanningMode('week');
+            setPreview(null);
+            setStored(null);
+          }}
+        >
+          <CalendarDays className="size-3.5" /> Semanal
+        </button>
+      </div>
+
+      {/* Controles de Geração */}
+      <div className="flex flex-wrap items-end gap-3 p-4 border border-border rounded-lg bg-card">
+        {planningMode === 'month' ? (
+          <>
+            <label className="flex-1 min-w-56 text-sm">
+              <span className="font-medium text-foreground block mb-1">Mês da Escala</span>
+              <select
+                className="admin-select w-full"
+                aria-label="Escolher mês da escala"
+                value={selectedMonth}
+                disabled={busy}
+                onChange={(e) => {
+                  setSelectedMonth(e.target.value);
+                  setPreview(null);
+                  setMonthlyPreview(null);
+                  setStored(null);
+                }}
+              >
+                {monthOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button disabled={busy} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold">
+              <WandSparkles className="size-4 mr-2" />
+              {busy ? 'Calculando Mês com IA…' : preview ? 'Gerar Outra Proposta Mensal' : `Gerar Escala 5x2 de ${currentMonthLabel}`}
+            </Button>
+          </>
+        ) : (
+          <>
+            <label className="flex-1 min-w-44 text-sm">
+              <span className="font-medium text-foreground block mb-1">Semana começando em</span>
+              <input
+                aria-label="Semana começando em"
+                type="date"
+                className="w-full"
+                value={monday}
+                disabled={busy}
+                onChange={(e) => {
+                  setMonday(e.target.value);
+                  setPreview(null);
+                  setMonthlyPreview(null);
+                  setStored(null);
+                }}
+              />
+            </label>
+            <Button disabled={busy} onClick={() => void generateWeek()}>
+              <WandSparkles className="size-4 mr-2" />
+              {busy ? 'Gerando…' : preview ? 'Gerar Outra Sugestão' : 'Gerar Sugestão Semanal'}
+            </Button>
+          </>
+        )}
+      </div>
+
+      {/* Resumo de Feriados no Período */}
+      {c.answers.special_dates.length > 0 && (
+        <div className="text-xs text-muted-foreground space-y-1">
+          {c.answers.special_dates.map((r) => (
+            <p key={r.date}>
+              • {r.date}: <strong>{r.name}</strong> — {r.closed ? 'Unidade Fechada' : 'Cobertura Especial'}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {error && <p role="alert" className="text-destructive font-medium">{error}</p>}
+      {!c.answers.coverage.length && (
+        <p className="text-muted-foreground">Cobertura mínima e ideal ainda não definidas. Configure em 'Cobertura e equipe'.</p>
+      )}
+
+      {/* Visualização da Escala e Ações */}
+      {preview && (
+        <>
+          <ScalePlanPreview
+            summary={preview}
+            context={previewContext || c}
+            monday={monday}
+            datesOverride={monthlyPreview ? monthlyPreview.dates : undefined}
+            isMonthly={planningMode === 'month'}
+            monthLabel={currentMonthLabel}
+            published={stored?.status === 'published'}
+            locked={stored?.status === 'published' || busy}
+            onChange={(assignments) => {
+              if (monthlyPreview) {
+                setPreview({
+                  ...preview,
+                  assignments,
+                  total_minutes: assignments.reduce((acc, a) => acc + (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - a.break_minutes, 0),
+                });
+              } else {
+                setPreview(analyzePlan(assignments, monday, previewContext || c));
+              }
+              setConfirmation(null);
+            }}
+          />
+
+          {stored?.status !== 'published' && (
+            <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-border">
+              <Button variant="outline" disabled={busy} onClick={() => setConfirmation('save')}>
+                <Save className="size-4 mr-2" /> Salvar Proposta
+              </Button>
+              <Button disabled={busy || preview.issues.length > 0} onClick={() => setConfirmation('publish')}>
+                <Send className="size-4 mr-2" /> Publicar Escala
+              </Button>
+            </div>
+          )}
+
+          {confirmation && (
+            <div className="border border-border bg-muted/30 rounded-lg p-4 mt-5 space-y-3">
+              <p className="text-sm">
+                {confirmation === 'publish'
+                  ? `Publicar a escala para ${c.answers.employee_ids.length} colaboradores? A versão será bloqueada para edições.`
+                  : 'Salvar esta prévia como proposta de trabalho?'}
+              </p>
+              <div className="flex gap-3">
+                <Button disabled={busy} onClick={() => void commit()}>
+                  {confirmation === 'publish' ? 'Confirmar Publicação' : 'Confirmar Salvamento'}
+                </Button>
+                <Button variant="ghost" disabled={busy} onClick={() => setConfirmation(null)}>
+                  Cancelar
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Histórico de Propostas Salvas */}
+      <div className="mt-8 border-t border-border pt-5">
+        <h4 className="font-semibold text-sm mb-3">Escalas Salvas & Histórico</h4>
+        <div className="space-y-2">
+          {plans.map((p) => (
+            <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 p-3 border border-border rounded-lg bg-card">
+              <span>
+                <CalendarDays className="inline size-4 mr-2 text-primary" />
+                <strong>{p.period_start}</strong> · {p.status === 'published' ? 'Publicada' : 'Proposta'} · versão {p.version}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setMonday(p.period_start);
+                  setStored(p);
+                  setPreview(p.summary);
+                  setPreviewContext(p.summary.context || c);
+                  setSetupVersion(p.setup_version);
+                  setConfirmation(null);
+                }}
+              >
+                Abrir
+              </Button>
+            </div>
+          ))}
+          {!plans.length && <p className="text-muted-foreground text-sm">Nenhuma proposta salva ainda.</p>}
+        </div>
+      </div>
+
+      {coverage && (
+        <ScaleCoverageEditor
+          context={c}
+          saving={busy}
+          onClose={() => setCoverage(false)}
+          onSave={async (rows, links, rest_mode, fixed_rest_days) => {
+            setBusy(true);
+            try {
+              await action({
+                action: 'configure',
+                confirmed: true,
+                coverage: rows,
+                employee_shifts: links,
+                rest_mode,
+                fixed_rest_days,
+                setup_version: c.setup_version,
+              });
+              await qc.invalidateQueries({ queryKey });
+              setCoverage(false);
+              setPreview(null);
+              setMonthlyPreview(null);
+              setStored(null);
+              setConfirmation(null);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      )}
+
+      {specialDates && (
+        <ScaleSpecialDatesEditor
+          answers={c.answers}
+          saving={busy}
+          onClose={() => setSpecialDates(false)}
+          onSave={async (dates) => {
+            setBusy(true);
+            try {
+              await action({
+                action: 'special_dates',
+                confirmed: true,
+                special_dates: dates,
+                setup_version: c.setup_version,
+              });
+              await qc.invalidateQueries({ queryKey });
+              setSpecialDates(false);
+              setPreview(null);
+              setMonthlyPreview(null);
+              setStored(null);
+              setConfirmation(null);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      )}
+    </section>
+  );
 }

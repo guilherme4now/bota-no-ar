@@ -21,6 +21,31 @@ export const setupAnswersSchema = z.object({
  employee_shifts: z.record(z.string().uuid(),z.array(z.string().uuid()).max(100)).default({}),
  fixed_rest_days: z.record(z.string().uuid(),days.refine(v=>v.length<=2,'No máximo duas folgas fixas.')).default({}),
  special_dates:specialDatesSchema.default([]),
+ segment: z.string().default('geral'),
+ segment_custom: z.string().default(''),
+ opening_time: z.string().default('08:00'),
+ closing_time: z.string().default('18:00'),
+ lunch_break_enabled: z.boolean().default(false),
+ lunch_break_start: z.string().default('12:00'),
+ lunch_break_end: z.string().default('13:30'),
+ peak_hours_start: z.string().default('11:30'),
+ peak_hours_end: z.string().default('14:30'),
+ peak_extra_staff: z.number().int().min(0).max(50).default(2),
+ employees_config: z.record(z.string().uuid(), z.object({
+  sector: z.string().default('Geral'),
+  regime: z.enum(['5x2_8h48', '5x2_8h', 'scale_6h', 'scale_12x36', 'custom']).default('5x2_8h48'),
+  daily_hours: z.number().default(8.8),
+  weekly_hours: z.number().default(44),
+ })).default({}),
+ union_cct: z.object({
+  union_name: z.string().default('Convenção Coletiva Geral'),
+  max_overtime_daily_hours: z.number().default(2),
+  overtime_rate_weekday: z.number().default(50),
+  overtime_rate_sunday: z.number().default(100),
+  sunday_rotation_max_weeks: z.number().default(3),
+  min_interjourney_hours: z.number().default(11),
+  min_intrajourney_minutes: z.number().default(60),
+ }).default({}),
 });
 export type SetupAnswers = z.infer<typeof setupAnswersSchema>;
 export interface SetupConfig { id: string; company_id: string; unit_id: string; status: 'draft'|'completed'; step: number; answers: SetupAnswers; version: number }
