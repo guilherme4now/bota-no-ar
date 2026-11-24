@@ -258,5 +258,5 @@ export const BUSINESS_SEGMENTS: Record<string, SegmentPreset> = {
  */
 export function getSegmentPreset(segmentId: string): SegmentPreset {
   const normalized = (segmentId || '').toLowerCase().trim();
-  return BUSINESS_SEGMENTS[normalized] || BUSINESS_SEGMENTS.geral;
+  return BUSINESS_SEGMENTS[normalized] ?? BUSINESS_SEGMENTS['geral']!;
 }

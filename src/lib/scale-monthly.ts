@@ -4,7 +4,7 @@
  */
 
 import { addDays, format, parseISO, startOfMonth, endOfMonth, startOfWeek, isSameMonth } from 'date-fns';
-import { generatePlan } from '../server/edge/shared/scale-generator';
+import { generatePlan } from './scale-generator';
 import { analyzePlan, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
 import { auditUnionCompliance, type UnionAuditReport } from './scale-union-compliance';
 

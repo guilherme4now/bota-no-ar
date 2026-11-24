@@ -1,10 +1,10 @@
 import { addDays, format, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import solver, { type Model } from 'javascript-lp-solver';
-import { vacationWorkdays } from '../../../lib/scale-vacations';
-import { fixedRestDays, restConfigurationIssues } from '../../../lib/scale-rest';
-import { coverageForDate, specialDateIssues } from '../../../lib/scale-special-dates';
-import { analyzePlan, assignmentAllowed, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '../../../lib/scale-planning';
+import { vacationWorkdays } from './scale-vacations';
+import { fixedRestDays, restConfigurationIssues } from './scale-rest';
+import { coverageForDate, specialDateIssues } from './scale-special-dates';
+import { analyzePlan, assignmentAllowed, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
 export function generatePlan(monday:string,c:PlanningContext,variation=0):PlanResult {
  const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  if(!employees.length)throw new Error('Selecione colaboradores ativos na configuração.');

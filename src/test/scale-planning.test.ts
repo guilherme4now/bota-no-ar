@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {setupAnswersSchema} from '../lib/scale-setup';
 import {analyzePlan,makeAssignment,weekDates,type PlanningContext} from '../lib/scale-planning';
-import {generatePlan} from '../server/edge/shared/scale-generator';
+import {generatePlan} from '../lib/scale-generator';
 const employee='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
 function context():PlanningContext {return {answers:setupAnswersSchema.parse({sectors:['Operação'],shifts:[{id:shift,name:'Comercial',sector:'Operação',start:'08:00',end:'17:00',pause:60}],employee_ids:[employee],employee_shifts:{[employee]:[shift]},coverage:[0,1,2,3,4].map(day=>({day,shift_id:shift,minimum:1,ideal:1}))}),employees:[{id:employee,display_name:'Aline',active:true}],existing:[],availability:[],absences:[],timezone:'America/Sao_Paulo',setup_version:1,rules:{daily:480,weekly:2400,rest:660,pause:60,weeklyRest:1440,restDay:'flexible'}};}
 describe('5x2 planning',()=>{

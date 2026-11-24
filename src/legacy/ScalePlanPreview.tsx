@@ -13,7 +13,7 @@ export interface ScalePlanPreviewProps {
   monday: string;
   locked: boolean;
   published: boolean;
-  datesOverride?: string[];
+  datesOverride?: string[] | undefined;
   isMonthly?: boolean;
   monthLabel?: string;
   onChange: (a: PlanAssignment[]) => void;

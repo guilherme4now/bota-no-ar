@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { vacationInputSchema,vacationOnDate,vacationOverlaps,vacationWorkdays,type ScaleVacation } from '../lib/scale-vacations';
 import { setupAnswersSchema } from '../lib/scale-setup';
 import { analyzePlan,weekDates,type PlanningContext } from '../lib/scale-planning';
-import { generatePlan } from '../server/edge/shared/scale-generator';
+import { generatePlan } from '../lib/scale-generator';
 import { handleScaleVacations } from '../server/edge/shared/scale-vacations-api';
 const employee='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
 const leave:ScaleVacation={id:employee,employee_id:employee,start_date:'2027-06-07',end_date:'2027-06-13',note:'',status:'approved',version:1};

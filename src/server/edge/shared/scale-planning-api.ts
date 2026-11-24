@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { addDays, format, parseISO } from 'date-fns';
 import { completionIssues, setupAnswersSchema } from '../../../lib/scale-setup';
 import { analyzePlan, assignmentSchema, completeCoverage, coverageSchema, weekDates, type PlanningContext } from '../../../lib/scale-planning';
-import { generatePlan } from './scale-generator';
+import { generatePlan } from '../../../lib/scale-generator';
 import { restConfigurationIssues } from '../../../lib/scale-rest';
 import { specialDateIssues } from '../../../lib/scale-special-dates';
 const scope=z.object({company_id:z.string().uuid(),unit_id:z.string().uuid()});

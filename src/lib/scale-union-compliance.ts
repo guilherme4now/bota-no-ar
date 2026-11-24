@@ -66,7 +66,7 @@ export function calculateOvertime(
   const result: Record<string, OvertimeDetail> = {};
 
   for (const emp of employees) {
-    const regime = employeeRegimes[emp.id] || DEFAULT_REGIMES['5x2_8h48'];
+    const regime = employeeRegimes[emp.id] ?? DEFAULT_REGIMES['5x2_8h48']!;
     const contractDailyMin = Math.round(regime.dailyHours * 60);
     const contractWeeklyMin = Math.round(regime.weeklyHours * 60);
 
@@ -195,7 +195,7 @@ export function auditUnionCompliance(
   // 3. Limite Diário de Horas Extras (CLT Art. 59: Máximo 2h extras/dia)
   const overtimeLimitViolators: string[] = [];
   for (const emp of employees) {
-    const regime = employeeRegimes[emp.id] || DEFAULT_REGIMES['5x2_8h48'];
+    const regime = employeeRegimes[emp.id] ?? DEFAULT_REGIMES['5x2_8h48']!;
     const maxAllowedDailyMin = Math.round((regime.dailyHours + 2) * 60);
 
     const empRows = assignments.filter((a) => a.employee_id === emp.id);
