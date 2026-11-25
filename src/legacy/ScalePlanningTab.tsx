@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, startOfWeek, parseISO } from 'date-fns';
 import { CalendarDays, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
@@ -162,6 +162,17 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     }
   }
 
+  const [syncedSetup, setSyncedSetup] = useState(false);
+
+  useEffect(() => {
+    if (!query.data || syncedSetup) return;
+    const ans = query.data.context.answers;
+    if (ans.planning_mode) setPlanningMode(ans.planning_mode);
+    if (ans.planning_month) setSelectedMonth(ans.planning_month);
+    if (ans.planning_week) setMonday(ans.planning_week);
+    setSyncedSetup(true);
+  }, [query.data, syncedSetup]);
+
   if (query.isPending) return <p role="status">Preparando planejamento…</p>;
   if (query.error || !query.data) {
     const msg = query.error?.message || 'Não foi possível carregar o planejamento.';
@@ -197,7 +208,11 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   }
 
   const { context: c, plans } = query.data;
+  const effectiveMode = c.answers.planning_mode || planningMode;
+  const effectiveMonth = c.answers.planning_month || selectedMonth;
   const currentMonthLabel = monthOptions.find((m) => m.value === selectedMonth)?.label || selectedMonth;
+  void effectiveMode;
+  void effectiveMonth;
 
   return (
     <section className="scale-crm text-foreground space-y-5">

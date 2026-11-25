@@ -257,10 +257,11 @@ export const handler = (async (req: Request) => {
       return json({ error: "Modelo de IA nao configurado. Contate o administrador." }, 503);
     }
 
+    const nowBr = new Date().toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" });
     const moduleInstructions = moduleContext === "bolso" ? BOLSO_PROMPT : ESCALA_PROMPT;
     const financeContext = moduleContext === "bolso" ? await buildMonthlyFinanceContext(client) : "";
     const scaleInfo = moduleContext === "escala" ? await buildScaleContext(client, userId) : { text: "", companyId: null, isManager: false };
-    const systemPrompt = `Especialidade auxiliar: ${agent.display_name}.\n${moduleInstructions}\n\n${financeContext}${scaleInfo.text}\nLicense: ${agent.license_notice}`;
+    const systemPrompt = `Especialidade auxiliar: ${agent.display_name}.\nDATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${financeContext}${scaleInfo.text}\nLicense: ${agent.license_notice}`;
     const messages = [
       { role: "system", content: systemPrompt },
       ...conversationHistory.slice(-10).map((h: any) => ({

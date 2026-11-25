@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { WEEK_DAYS, shiftMinutes, type SetupAnswers } from '@/lib/scale-setup';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
+import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { SCALE_REGIMES } from './ScaleCrmEditor';
 
 export interface SetupEmployee { id:string; display_name:string; job_title:string; active:boolean; phone:string|null; sector?: string; regime?: string }
@@ -26,6 +27,15 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
       pause: s.pause,
     }));
 
+    const defaultCoverage = generatedShifts.flatMap((s) =>
+      preset.defaultOperatingDays.map((day) => ({
+        day,
+        shift_id: s.id,
+        minimum: 1,
+        ideal: 1,
+      }))
+    );
+
     onChange({
       ...a,
       segment: segmentId,
@@ -41,6 +51,7 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
       sectors: preset.sectors,
       jobs: preset.jobs,
       shifts: generatedShifts,
+      coverage: defaultCoverage,
       daily_minutes: Math.round(preset.cctGuidelines.dailyHours * 60),
       weekly_minutes: Math.round(preset.cctGuidelines.weeklyHours * 60),
     });
@@ -207,31 +218,124 @@ function ShiftInput({answers,onChange}:{answers:SetupAnswers;onChange:(a:SetupAn
 export default function ScaleSetupFields({step,answers:a,employees,onChange,onCrm,onPreference}:ScaleSetupFieldsProps) {
  const [search,setSearch]=useState('');
  const set=<K extends keyof SetupAnswers>(key:K,value:SetupAnswers[K])=>onChange({...a,[key]:value});
- const options=(key:'model'|'rest_mode',values:Record<string,string>)=><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{Object.entries(values).map(([value,label])=><Button key={value} variant={a[key]===value?'default':'outline'} className="h-auto min-h-12 whitespace-normal text-left" onClick={()=>onChange({...a,[key]:value})}>{label}</Button>)}</div>;
+ const options=(key:'model'|'rest_mode',values:Record<string,string>)=><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{Object.entries(values).map(([value,label])=><Button key={value} type="button" variant={a[key]===value?'default':'outline'} className="h-auto min-h-12 whitespace-normal text-left" onClick={()=>onChange({...a,[key]:value})}>{label}</Button>)}</div>;
+ const monthOptions = getAvailableMonthOptions(6);
 
  if(step===0) return <SegmentSelector answers={a} onChange={onChange} />;
- if(step===1)return <>{options('model',{'5x2':'Sim, cinco dias de trabalho e duas folgas',other:'Outro modelo',unsure:'Ainda não tenho certeza'})}{a.model!=='5x2'&&<p className="mt-4 text-muted-foreground">No 5x2 são cinco dias de trabalho e dois de descanso. As folgas podem variar. Confirme esse modelo para concluir a configuração.</p>}</>;
- if(step===2)return <div className="space-y-4">
-   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-     {WEEK_DAYS.map((day,i)=><label key={day} className="flex items-center gap-3 border border-border rounded-md p-3"><input type="checkbox" checked={a.operating_days.includes(i)} onChange={e=>set('operating_days',e.target.checked?[...a.operating_days,i]:a.operating_days.filter(d=>d!==i))}/>{day}</label>)}
-     <label className="flex items-center gap-3 border border-border rounded-md p-3"><input type="checkbox" checked={a.holidays} onChange={e=>set('holidays',e.target.checked)}/>Feriados</label>
+
+ if(step===1) return (
+  <div className="space-y-6">
+    <div className="border border-border rounded-lg p-4 bg-muted/20 space-y-3">
+      <h4 className="text-sm font-semibold">1. Qual período você quer planejar primeiro?</h4>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <Button type="button" variant={a.planning_mode==='month'?'default':'outline'} className="h-auto py-3 text-left justify-start" onClick={()=>onChange({...a,planning_mode:'month',planning_month:a.planning_month||monthOptions[0]?.value||''})}>
+          <div><strong className="block">Mês inteiro (Recomendado)</strong><small className="opacity-80 font-normal">Gera todas as semanas do mês encadeadas</small></div>
+        </Button>
+        <Button type="button" variant={a.planning_mode==='week'?'default':'outline'} className="h-auto py-3 text-left justify-start" onClick={()=>set('planning_mode','week')}>
+          <div><strong className="block">Semana específica</strong><small className="opacity-80 font-normal">Planejamento pontual de 7 dias</small></div>
+        </Button>
+      </div>
+      {a.planning_mode==='month' ? (
+        <label className="block text-sm pt-1">
+          Mês inicial
+          <select className="admin-select w-full mt-1" value={a.planning_month||monthOptions[0]?.value||''} onChange={e=>set('planning_month',e.target.value)}>
+            {monthOptions.map(m=><option key={m.value} value={m.value}>{m.label}</option>)}
+          </select>
+        </label>
+      ) : (
+        <label className="block text-sm pt-1">
+          Segunda-feira da semana
+          <input type="date" className="w-full mt-1" value={a.planning_week||''} onChange={e=>set('planning_week',e.target.value)} />
+        </label>
+      )}
+    </div>
+
+    <div className="space-y-2">
+      <h4 className="text-sm font-semibold">2. Dias de funcionamento</h4>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {WEEK_DAYS.map((day,i)=><label key={day} className="flex items-center gap-2 border border-border rounded-md p-2.5 text-sm"><input type="checkbox" checked={a.operating_days.includes(i)} onChange={e=>set('operating_days',e.target.checked?[...a.operating_days,i]:a.operating_days.filter(d=>d!==i))}/>{day.slice(0,3)}</label>)}
+        <label className="flex items-center gap-2 border border-border rounded-md p-2.5 text-sm"><input type="checkbox" checked={a.holidays} onChange={e=>set('holidays',e.target.checked)}/>Feriados</label>
+      </div>
+    </div>
+
+    <div className="space-y-3">
+      <h4 className="text-sm font-semibold">3. Modelo 5x2 e Folgas</h4>
+      {options('rest_mode',{fixed:'Duas folgas fixas',variable:'Folgas variáveis',mixed:'Uma fixa e uma variável',suggest:'Sugerir a melhor combinação'})}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+        <label className="block text-sm">Horas por dia<input type="number" min={1} max={12} step={0.1} className="w-full mt-1" value={Number((a.daily_minutes/60).toFixed(2))} onChange={e=>set('daily_minutes',Math.round(Number(e.target.value)*60))}/></label>
+        <label className="block text-sm">Horas por semana<input type="number" min={1} max={60} step={0.5} className="w-full mt-1" value={Number((a.weekly_minutes/60).toFixed(1))} onChange={e=>set('weekly_minutes',Math.round(Number(e.target.value)*60))}/></label>
+      </div>
+    </div>
+  </div>
+ );
+
+ if(step===2) {
+  const fillDefaultCoverage = () => {
+    const nextCoverage = a.shifts.flatMap((s) =>
+      a.operating_days.map((day) => {
+        const existing = a.coverage.find((c) => c.day === day && c.shift_id === s.id);
+        return existing || { day, shift_id: s.id, minimum: 1, ideal: 1 };
+      })
+    );
+    set('coverage', nextCoverage);
+  };
+
+  return (
+   <div className="space-y-6">
+     <div>
+       <h4 className="text-sm font-semibold mb-2">1. Setores participantes</h4>
+       <Names label="Nome do setor (ex: Cozinha, Balcão, Caixa)" values={a.sectors} onChange={v=>set('sectors',v)}/>
+     </div>
+     <div className="border-t border-border pt-4">
+       <h4 className="text-sm font-semibold mb-2">2. Cargos da equipe</h4>
+       <Names label="Nome do cargo" values={a.jobs} onChange={v=>set('jobs',v)}/>
+     </div>
+     <div className="border-t border-border pt-4">
+       <h4 className="text-sm font-semibold mb-2">3. Turnos da operação</h4>
+       <ShiftInput answers={a} onChange={onChange}/>
+     </div>
+     {a.shifts.length > 0 && a.operating_days.length > 0 && (
+       <div className="border-t border-border pt-4 space-y-3">
+         <div className="flex flex-wrap items-center justify-between gap-2">
+           <div>
+             <h4 className="text-sm font-semibold">4. Quantas pessoas por turno (Cobertura mínima)</h4>
+             <p className="text-xs text-muted-foreground">Defina quantas pessoas precisam estar em cada turno nos dias de funcionamento.</p>
+           </div>
+           <Button type="button" variant="outline" size="sm" onClick={fillDefaultCoverage}>
+             Preencher padrão (1 por turno)
+           </Button>
+         </div>
+         <div className="space-y-2">
+           {a.shifts.map((s) => {
+             const firstRow = a.coverage.find((c) => c.shift_id === s.id);
+             const minVal = firstRow?.minimum ?? 1;
+             const idealVal = firstRow?.ideal ?? 1;
+             const updateShiftCov = (min: number, ideal: number) => {
+               const others = a.coverage.filter((c) => c.shift_id !== s.id);
+               const rows = a.operating_days.map((day) => ({ day, shift_id: s.id, minimum: min, ideal: Math.max(min, ideal) }));
+               set('coverage', [...others, ...rows]);
+             };
+             return (
+               <div key={s.id} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center border border-border rounded-md p-2.5 text-sm">
+                 <div><strong>{s.name}</strong><small className="block text-muted-foreground">{s.sector} · {s.start}–{s.end}</small></div>
+                 <label className="text-xs">Mínimo/dia<input type="number" min={0} max={50} className="w-full mt-1" value={minVal} onChange={(e)=>updateShiftCov(Number(e.target.value), idealVal)}/></label>
+                 <label className="text-xs">Ideal/dia<input type="number" min={0} max={50} className="w-full mt-1" value={idealVal} onChange={(e)=>updateShiftCov(minVal, Number(e.target.value))}/></label>
+               </div>
+             );
+           })}
+         </div>
+       </div>
+     )}
    </div>
-   <div className="border-t border-border pt-4">
-     <p className="text-sm text-muted-foreground">Horário geral de funcionamento: <strong>{a.opening_time || '08:00'} às {a.closing_time || '18:00'}</strong> {a.lunch_break_enabled ? `(fecha almoço ${a.lunch_break_start}–${a.lunch_break_end})` : '(direto sem fechar)'}.</p>
-     <p className="text-sm text-muted-foreground mt-1">Horário de pico configurado: <strong>{a.peak_hours_start || '11:30'} às {a.peak_hours_end || '14:30'}</strong>.</p>
-   </div>
- </div>;
- if(step===3)return options('rest_mode',{fixed:'Duas folgas fixas',variable:'Folgas variáveis',mixed:'Uma fixa e uma variável',suggest:'Sugerir a melhor combinação'});
- if(step===4||step===5)return <label className="block">{step===4?'Horas por dia':'Horas por semana'}<input type="number" min={1} max={step===4?12:60} step={0.5} value={(step===4?a.daily_minutes:a.weekly_minutes)/60} onChange={e=>set(step===4?'daily_minutes':'weekly_minutes',Math.round(Number(e.target.value)*60))}/><small className="text-muted-foreground">Informe a jornada contratual; regras legais e coletivas exigem validação própria.</small></label>;
- if(step===6)return <Names label="Nome do setor (ex: Cozinha, Balcão, Caixa)" values={a.sectors} onChange={v=>set('sectors',v)}/>;
- if(step===7)return <Names label="Nome do cargo" values={a.jobs} onChange={v=>set('jobs',v)}/>;
- if(step===8)return <ShiftInput answers={a} onChange={onChange}/>;
- if(step===9)return <div className="space-y-4">
-   <p className="text-muted-foreground">Selecione e configure os colaboradores por setor e tipo de escala (ex: Aline no setor Cozinha com jornada de 6h ou 8h):</p>
+  );
+ }
+
+ if(step===3) return <div className="space-y-4">
+   <p className="text-muted-foreground">Selecione os colaboradores, defina setor, regime e clique em "Preferência" se alguém tiver folga preferida:</p>
    <div className="flex flex-wrap gap-2">
-     <Button variant="outline" onClick={()=>set('employee_ids',employees.map(e=>e.id))}>Todos</Button>
-     <Button variant="outline" onClick={()=>set('employee_ids',employees.filter(e=>e.active).map(e=>e.id))}>Somente ativos</Button>
-     <Button variant="outline" onClick={onCrm}><Plus />Cadastrar no CRM</Button>
+     <Button type="button" variant="outline" onClick={()=>set('employee_ids',employees.map(e=>e.id))}>Todos</Button>
+     <Button type="button" variant="outline" onClick={()=>set('employee_ids',employees.filter(e=>e.active).map(e=>e.id))}>Somente ativos</Button>
+     <Button type="button" variant="outline" onClick={onCrm}><Plus />Cadastrar no CRM</Button>
    </div>
    <input aria-label="Buscar colaborador na configuração" placeholder="Buscar por nome, setor ou cargo" value={search} onChange={e=>setSearch(e.target.value)}/>
    <div className="max-h-80 overflow-y-auto space-y-2">
@@ -240,10 +344,13 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
        const empConfig = a.employees_config[e.id] || { sector: a.sectors[0] || 'Geral', regime: '5x2_8h48', daily_hours: 8.8, weekly_hours: 44 };
        return (
          <div key={e.id} className="p-3 border border-border rounded-md bg-card">
-           <label className="flex gap-3 items-center cursor-pointer">
-             <input type="checkbox" checked={isSelected} onChange={v=>set('employee_ids',v.target.checked?[...a.employee_ids,e.id]:a.employee_ids.filter(id=>id!==e.id))}/>
-             <span className="font-medium flex-1">{e.display_name} <small className="text-muted-foreground font-normal">({e.job_title||'Sem cargo'})</small></span>
-           </label>
+           <div className="flex flex-wrap items-center justify-between gap-2">
+             <label className="flex gap-3 items-center cursor-pointer flex-1">
+               <input type="checkbox" checked={isSelected} onChange={v=>set('employee_ids',v.target.checked?[...a.employee_ids,e.id]:a.employee_ids.filter(id=>id!==e.id))}/>
+               <span className="font-medium">{e.display_name} <small className="text-muted-foreground font-normal">({e.job_title||'Sem cargo'})</small></span>
+             </label>
+             {isSelected && <Button type="button" variant="outline" size="sm" onClick={()=>onPreference(e.id)}>Preferência de folga</Button>}
+           </div>
            {isSelected && (
              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 pt-2 border-t border-border/50 pl-6">
                <label className="text-xs">
@@ -283,5 +390,5 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
    </div>
    {!employees.length&&<p className="text-muted-foreground">Você pode cadastrar colaboradores no CRM antes ou durante o uso.</p>}
  </div>;
- return <div className="space-y-3">{employees.filter(e=>a.employee_ids.includes(e.id)).map(e=><div key={e.id} className="flex items-center justify-between gap-3 border-b border-border py-3"><div>{e.display_name}<small className="block text-muted-foreground">{a.preferences[e.id]?.days.map(d=>WEEK_DAYS[d]).join(' → ')||'Sem preferência informada'}</small></div><Button variant="outline" onClick={()=>onPreference(e.id)}>Preferência</Button></div>)}{!a.employee_ids.length&&<p className={cn('text-muted-foreground')}>Você pode incluir a equipe e configurar as preferências depois.</p>}</div>;
+ return null;
 }
