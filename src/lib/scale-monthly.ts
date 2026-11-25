@@ -6,7 +6,7 @@
 import { addDays, format, parseISO, startOfMonth, endOfMonth, startOfWeek, isSameMonth } from 'date-fns';
 import { generatePlan } from '../server/edge/shared/scale-generator';
 import { analyzePlan, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
-import { auditUnionCompliance, type UnionAuditReport } from './scale-union-compliance';
+import { auditUnionCompliance, type EmployeeContractRegime, type UnionAuditReport } from './scale-union-compliance';
 
 export interface MonthOption {
   value: string; // "2026-11"
@@ -158,13 +158,32 @@ export function generateMonthlyPlan(
     (e) => e.active && baseContext.answers.employee_ids.includes(e.id)
   );
 
+  const employeeRegimes: Record<string, EmployeeContractRegime> = {};
+  for (const e of employees) {
+    const cfg = baseContext.answers.employees_config?.[e.id];
+    if (cfg) {
+      employeeRegimes[e.id] = {
+        sector: cfg.sector,
+        regime: cfg.regime,
+        dailyHours: cfg.daily_hours,
+        weeklyHours: cfg.weekly_hours,
+      };
+    }
+  }
+
   const unionAudit = auditUnionCompliance(
     allAssignments,
     monthDays,
     employees,
-    {},
+    employeeRegimes,
     baseContext.rules
   );
+
+  const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage);
+  const minTotal = allCoverage.reduce((n, r) => n + r.minimum, 0);
+  const overallCoveragePercent = minTotal
+    ? Math.round((100 * allCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
+    : 100;
 
   const monthDate = parseISO(`${monthKey}-01`);
   const monthLabel = monthDate.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
@@ -179,7 +198,7 @@ export function generateMonthlyPlan(
     allAssignments,
     totalMinutes,
     totalHours: Math.round((totalMinutes / 60) * 10) / 10,
-    overallCoveragePercent: 100,
+    overallCoveragePercent,
     issues: [...new Set(issues)],
     unionAudit,
   };
