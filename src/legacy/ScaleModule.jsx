@@ -30,20 +30,46 @@ const SHIFT_STATUS = {
 };
 
 const TABS_MANAGER = [
+  { key: 'overview', label: 'Início' },
   { key: 'planning', label: 'Planejar escala' },
-  { key: 'chat', label: 'Assistente IA' },
-  { key: 'crm', label: 'CRM da equipe' },
-  { key: 'overview', label: 'Visão geral' },
+  { key: 'crm', label: 'Equipe & Férias' },
+  { key: 'chat', label: 'Assistente & WhatsApp' },
+];
+
+const ALL_MANAGER_SECTIONS = [
+  { key: 'overview' }, { key: 'planning' }, { key: 'agenda' }, { key: 'shifts' },
+  { key: 'conflicts' }, { key: 'rules' }, { key: 'versions' },
+  { key: 'crm' }, { key: 'employees' }, { key: 'vacations' }, { key: 'requests' },
+  { key: 'chat' }, { key: 'whatsapp' },
+];
+
+const PLANNING_SUBTABS = [
+  { key: 'planning', label: 'Gerar escala' },
   { key: 'agenda', label: 'Agenda' },
   { key: 'shifts', label: 'Turnos' },
-  { key: 'rules', label: 'Jornada' },
   { key: 'conflicts', label: 'Alertas' },
-  { key: 'requests', label: 'Solicitações' },
-  { key: 'vacations', label: 'Férias' },
-  { key: 'employees', label: 'Equipe' },
+  { key: 'rules', label: 'Regras' },
   { key: 'versions', label: 'Histórico' },
+];
+
+const TEAM_SUBTABS = [
+  { key: 'crm', label: 'CRM da equipe' },
+  { key: 'employees', label: 'Colaboradores' },
+  { key: 'vacations', label: 'Férias' },
+  { key: 'requests', label: 'Solicitações' },
+];
+
+const ASSISTANT_SUBTABS = [
+  { key: 'chat', label: 'Assistente IA' },
   { key: 'whatsapp', label: 'WhatsApp' },
 ];
+
+function groupForTab(tab) {
+  if (['planning', 'agenda', 'shifts', 'conflicts', 'rules', 'versions'].includes(tab)) return 'planning';
+  if (['crm', 'employees', 'vacations', 'requests'].includes(tab)) return 'crm';
+  if (['chat', 'whatsapp'].includes(tab)) return 'chat';
+  return 'overview';
+}
 
 const TABS_EMPLOYEE = [
   { key: 'my-shifts', label: 'Meus turnos' },
@@ -52,7 +78,7 @@ const TABS_EMPLOYEE = [
 ];
 
 export default function ScaleModule({ activeOrg, initialSection }) {
-  const [tab, setTab] = useState(() => validSection(TABS_MANAGER, initialSection, 'overview'));
+  const [tab, setTab] = useState(() => validSection(ALL_MANAGER_SECTIONS, initialSection, 'overview'));
   const [units, setUnits] = useState(null);
   const [selectedUnit, setSelectedUnit] = useState('');
   const [dataVersion, setDataVersion] = useState(0);
@@ -99,7 +125,34 @@ export default function ScaleModule({ activeOrg, initialSection }) {
       {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma unidade cadastrada. Peça ao administrador para criar uma unidade.</p>}
       {selectedUnit && <>
         <ScaleSetupEntry key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupOpen(false); refreshData(); setTab('planning'); }} />
-        <ModuleNavigation items={tabs} value={tab} onSelect={setTab} label="Escala" />
+        <ModuleNavigation items={tabs} value={groupForTab(tab)} onSelect={setTab} label="Escala" />
+        {groupForTab(tab) === 'planning' && (
+          <div className="bolso-pills" style={{ marginBottom: 14 }}>
+            {PLANNING_SUBTABS.map((sub) => (
+              <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {groupForTab(tab) === 'crm' && (
+          <div className="bolso-pills" style={{ marginBottom: 14 }}>
+            {TEAM_SUBTABS.map((sub) => (
+              <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {groupForTab(tab) === 'chat' && (
+          <div className="bolso-pills" style={{ marginBottom: 14 }}>
+            {ASSISTANT_SUBTABS.map((sub) => (
+              <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+                {sub.label}
+              </button>
+            ))}
+          </div>
+        )}
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
         {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule activeOrg={activeOrg} scaleOnly compact initialContext="escala" /></Suspense>}
         {tab === 'planning' && <ScalePlanningTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} />}

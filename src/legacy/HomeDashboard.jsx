@@ -8,9 +8,9 @@ import WorkspaceSnapshot from './WorkspaceSnapshot';
 import { moduleAreas } from '@/lib/module-destinations';
 const AgentModule = lazy(() => import('./AgentModule'));
 const CONTEXTS = {
-  wallet: { label: 'Bolso', icon: Wallet, view: 'bolso', prompt: 'Me ajude a organizar meus gastos e assinaturas.' },
-  scale: { label: 'Escala 5x2', icon: CalendarDays, view: 'scale', prompt: 'Me dá um resumo sobre a escala 5x2.' },
-  protege: { label: 'Protege', icon: ShieldCheck, view: 'protege', prompt: '' },
+  wallet: { label: 'Atentai no Bolso', icon: Wallet, view: 'bolso', prompt: 'Me ajude a organizar meus gastos e assinaturas.' },
+  scale: { label: 'Atentai Escala 5x2', icon: CalendarDays, view: 'scale', prompt: 'Me dá um resumo sobre a escala 5x2.' },
+  protege: { label: 'Atentai Protege', icon: ShieldCheck, view: 'protege', prompt: '' },
 };
 export default function HomeDashboard({ profile, activeMembership, onNavigate, enabledModuleKeys = [], tokenBalance, tokenLoading, pendingPlan, userId, onUsageChange }) {
   const available = [...['wallet', 'scale'].filter(key => enabledModuleKeys.includes(key)), 'protege'];
@@ -23,8 +23,8 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
   const goalKeys = current === 'wallet' ? ['transactions', 'shopping', 'dashboard', 'whatsapp'] : current === 'scale' ? ['overview', 'planning', 'requests', 'vacations'] : ['scams', 'assets', 'central:policy', 'emergency'];
   const goals = current === 'scale' && !manager ? [{key:'my-shifts',label:'Meus turnos'},{key:'my-requests',label:'Minhas solicitações'}] : moduleAreas[areaName].filter(area => goalKeys.includes(area.key));
   return <div className="workspace-home">
-    <div className="workspace-home-meta"><span>{activeMembership?.companies?.name || 'Meu espaço'}</span><Button variant="ghost" size="sm" onClick={() => onNavigate('tokens')}>{tokenLoading ? 'Consultando tokens…' : tokenBalance == null ? 'Consultar saldo de tokens' : `${Number(tokenBalance.balance_tokens ?? 0).toLocaleString('pt-BR')} tokens`}</Button></div>
-    <header className="workspace-home-heading"><img src="/favicon.png" alt="Atentai" width="40" height="40"/><h1>Oi, {displayName}. O que vamos organizar hoje?</h1></header>
+    <div className="workspace-home-meta"><span>{activeMembership?.companies?.name || 'Meu espaço'}</span><Button variant="ghost" size="sm" onClick={() => onNavigate('tokens')}>{tokenLoading ? 'Atualizando uso…' : tokenBalance == null ? 'Meu plano e uso' : `Uso de IA: ${Number(tokenBalance.balance_tokens ?? 0).toLocaleString('pt-BR')} disponíveis`}</Button></div>
+    <header className="workspace-home-heading"><img src="/favicon.png" alt="Atentai" width="40" height="40"/><div><h1>Oi, {displayName}. O que vamos organizar hoje?</h1><p className="text-sm text-muted-foreground mt-0.5">Escolha abaixo se quer falar de finanças pessoais, escala da equipe ou proteção patrimonial.</p></div></header>
     <div className="workspace-contexts" aria-label="Assunto da conversa">{available.map(key => { const item = CONTEXTS[key]; const Icon = item.icon; return <Button key={key} variant="ghost" className={cn('workspace-context', current === key && 'is-active')} aria-pressed={current === key} onClick={() => setContext(key)}><Icon size={16}/>{item.label}</Button>; })}</div>
     <ModuleIntroduction key={`${userId}-${current}-${activeMembership?.company_id}`} userId={userId} moduleKey={current} {...(activeMembership ? { activeOrg: activeMembership } : {})}/>
     <nav className="workspace-goals" aria-label={`Objetivos ${areaName}`}>{goals.map(goal => <Button key={goal.key} variant="outline" onClick={() => onNavigate(CONTEXTS[current].view, goal.key)}>{goal.label}<ArrowUpRight size={14}/></Button>)}</nav>
