@@ -21,17 +21,39 @@ function formatDate(dateStr) {
 
 const TABS = [
   { key: 'home', label: 'Início' },
-  { key: 'chat', label: 'Conversa' },
   { key: 'transactions', label: 'Lançamentos' },
+  { key: 'dashboard', label: 'Resumo & Reserva' },
+  { key: 'chat', label: 'Assistente & Ajustes' },
+];
+
+const ALL_BOLSO_SECTIONS = [
+  { key: 'home' }, { key: 'shopping' },
+  { key: 'transactions' },
+  { key: 'dashboard' },
+  { key: 'chat' }, { key: 'whatsapp' }, { key: 'preferences' }, { key: 'privacy' },
+];
+
+const HOME_SUBTABS = [
+  { key: 'home', label: 'Início' },
   { key: 'shopping', label: 'Supermercado' },
-  { key: 'dashboard', label: 'Resumo' },
+];
+
+const ASSISTANT_SUBTABS = [
+  { key: 'chat', label: 'Conversa IA' },
   { key: 'whatsapp', label: 'WhatsApp' },
   { key: 'preferences', label: 'Preferências' },
   { key: 'privacy', label: 'Privacidade' },
 ];
 
+function bolsoGroupForTab(tab) {
+  if (tab === 'home' || tab === 'shopping') return 'home';
+  if (tab === 'transactions') return 'transactions';
+  if (tab === 'dashboard') return 'dashboard';
+  return 'chat';
+}
+
 export default function BolsoModule({ activeOrg, userId, initialSection }) {
-  const [tab, setTab] = useState(() => validSection(TABS, initialSection, 'home'));
+  const [tab, setTab] = useState(() => validSection(ALL_BOLSO_SECTIONS, initialSection, 'home'));
   const routine = useBolsoRoutine(userId);
   const [entryDescription, setEntryDescription] = useState('');
   const [chatQuestion, setChatQuestion] = useState('');
@@ -133,9 +155,32 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
             <button type="button" className="bolso-name-edit" onClick={startEditName}>Editar nome</button>
           )}
         </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button type="button" className="auth-submit" style={{ width: 'auto', padding: '8px 16px', fontSize: 13 }} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
+            + Novo lançamento
+          </button>
+        </div>
         {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       </div>
-      <ModuleNavigation items={TABS} value={tab} onSelect={setTab} label="Bolso" />
+      <ModuleNavigation items={TABS} value={bolsoGroupForTab(tab)} onSelect={setTab} label="Bolso" />
+      {bolsoGroupForTab(tab) === 'home' && (
+        <div className="bolso-pills" style={{ marginBottom: 14 }}>
+          {HOME_SUBTABS.map((sub) => (
+            <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+              {sub.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {bolsoGroupForTab(tab) === 'chat' && (
+        <div className="bolso-pills" style={{ marginBottom: 14 }}>
+          {ASSISTANT_SUBTABS.map((sub) => (
+            <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+              {sub.label}
+            </button>
+          ))}
+        </div>
+      )}
       {routine.error && <p className="auth-error" role="status">{routine.error}</p>}
       {tab === 'home' && <BolsoHome state={routine.state} update={routine.update} ready={routine.ready} entries={entries || []} onNavigate={setTab} onExpense={(shortcut) => { setEntryDescription(shortcut.description); setShowAddEntry(true); }} onChat={(question) => { setChatQuestion(question); setTab('chat'); }} />}
       {tab === 'shopping' && <BolsoShopping state={routine.state} update={routine.update} ready={routine.ready} />}
