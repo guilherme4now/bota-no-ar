@@ -45,10 +45,13 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished }: Sca
   const query = useQuery<{ context: PlanningContext; plans: StoredPlan[] }>({
     queryKey,
     staleTime: 10000,
-    queryFn: async () => {
-      const res = await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}`);
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error);
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const timeoutSignal = typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(15000) : undefined;
+      const combinedSignal = signal && timeoutSignal && 'any' in AbortSignal ? AbortSignal.any([signal, timeoutSignal]) : signal ?? timeoutSignal;
+      const res = await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}`, { signal: combinedSignal });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error || 'Não foi possível carregar o planejamento.');
       return body.data;
     },
   });
@@ -159,15 +162,22 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished }: Sca
   }
 
   if (query.isPending) return <p role="status">Preparando planejamento…</p>;
-  if (query.error || !query.data)
+  if (query.error || !query.data) {
+    const msg = query.error?.message || 'Não foi possível carregar o planejamento.';
+    const needsSetup = msg.toLowerCase().includes('configuração guiada');
     return (
-      <div className="scale-crm text-foreground">
-        <p role="alert">{query.error?.message}</p>
-        <Button variant="outline" onClick={() => void query.refetch()}>
+      <div className="scale-crm text-foreground space-y-3 p-4 border border-border rounded-lg bg-card">
+        <p role="alert" className={needsSetup ? 'text-sm text-foreground font-medium' : 'text-sm text-destructive font-medium'}>
+          {needsSetup
+            ? 'Para gerar ou planejar sua Escala 5x2, conclua primeiro a configuração guiada no botão "Começar configuração" acima.'
+            : msg}
+        </p>
+        <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
           Tentar novamente
         </Button>
       </div>
     );
+  }
 
   const { context: c, plans } = query.data;
   const currentMonthLabel = monthOptions.find((m) => m.value === selectedMonth)?.label || selectedMonth;
