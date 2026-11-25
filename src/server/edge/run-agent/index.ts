@@ -7,6 +7,7 @@ import { normalizeAgentText } from '../../../lib/agent-text';
 import { relationRows } from '../../../lib/agent-context';
 import { TokenBalanceError, withPrepaidTokens } from '../shared/prepaid-tokens';
 import { processScaleAgentActions } from '../shared/scale-agent-actions';
+import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -310,7 +311,7 @@ export const handler = (async (req: Request) => {
       .join("") || aiData?.output_text || "";
     const reply = moduleContext === "escala"
       ? await processScaleAgentActions(serviceClient(), scaleInfo.companyId, scaleInfo.isManager, rawReply)
-      : rawReply;
+      : await processBolsoAgentActions(serviceClient(), userId, rawReply);
     const promptTokens = aiData?.usage?.input_tokens ?? 0;
     const completionTokens = aiData?.usage?.output_tokens ?? 0;
     const totalTokens = promptTokens + completionTokens;

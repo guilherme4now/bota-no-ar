@@ -22,6 +22,19 @@ const actionSchema = z.discriminatedUnion('type', [
     type: z.literal('set_segment'),
     segment: z.string().trim().min(1).max(60),
   }),
+  z.object({
+    type: z.literal('add_shift'),
+    name: z.string().trim().min(1).max(80),
+    sector: z.string().trim().min(1).max(80),
+    start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    pause: z.number().int().min(0).max(240).optional().default(60),
+  }),
+  z.object({
+    type: z.literal('set_rest_days'),
+    employee_name: z.string().trim().min(1).max(160),
+    days: z.array(z.number().int().min(0).max(6)).min(1).max(2),
+  }),
 ]);
 
 const ACTION_TAG_RE = /\[\[SCALE_ACTION:(\{[\s\S]*?\})\]\]/g;
@@ -193,6 +206,95 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string):
       if (insErr) return 'Não foi possível salvar o segmento inicial.';
     }
     return `Segmento "${preset.name}" aplicado com ${preset.sectors.length} setores e ${generatedShifts.length} turnos sugeridos.`;
+  }
+
+  if (act.type === 'add_shift') {
+    const { data: current } = await admin
+      .from('scale_setup_configs')
+      .select('id, answers, version')
+      .eq('unit_id', unitId)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    const baseAnswers = setupAnswersSchema.parse(current?.answers || {});
+    const sectors = baseAnswers.sectors.includes(act.sector)
+      ? baseAnswers.sectors
+      : [...baseAnswers.sectors, act.sector];
+    const newShift = {
+      id: crypto.randomUUID(),
+      name: act.name,
+      sector: act.sector,
+      start: act.start,
+      end: act.end,
+      pause: act.pause,
+    };
+    const nextAnswers = setupAnswersSchema.parse({
+      ...baseAnswers,
+      sectors,
+      shifts: [...baseAnswers.shifts, newShift],
+    });
+
+    if (current) {
+      const { error: updErr } = await admin
+        .from('scale_setup_configs')
+        .update({ answers: nextAnswers })
+        .eq('id', current.id)
+        .eq('version', current.version);
+      if (updErr) return 'Não foi possível adicionar o turno na configuração.';
+    } else {
+      const { error: insErr } = await admin
+        .from('scale_setup_configs')
+        .insert({ company_id: companyId, unit_id: unitId, answers: nextAnswers, step: 8, status: 'draft' });
+      if (insErr) return 'Não foi possível criar a configuração com o turno.';
+    }
+    return `Turno "${act.name}" (${act.sector}: ${act.start}–${act.end}) salvo na configuração.`;
+  }
+
+  if (act.type === 'set_rest_days') {
+    const { data: employees } = await admin
+      .from('scale_employees')
+      .select('id, display_name')
+      .eq('company_id', companyId)
+      .eq('unit_id', unitId)
+      .eq('active', true);
+
+    const target = act.employee_name.toLocaleLowerCase('pt-BR');
+    const exact = (employees ?? []).filter((e: any) => e.display_name.trim().toLocaleLowerCase('pt-BR') === target);
+    const partial = exact.length ? exact : (employees ?? []).filter((e: any) => e.display_name.trim().toLocaleLowerCase('pt-BR').includes(target));
+    if (partial.length === 0) return `Colaborador "${act.employee_name}" não encontrado na equipe ativa.`;
+    if (partial.length > 1) return `Mais de um colaborador corresponde a "${act.employee_name}". Informe o nome completo.`;
+    const emp = partial[0];
+
+    const { data: current } = await admin
+      .from('scale_setup_configs')
+      .select('id, answers, version')
+      .eq('unit_id', unitId)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    const baseAnswers = setupAnswersSchema.parse(current?.answers || {});
+    const uniqueDays = [...new Set(act.days)];
+    const nextAnswers = setupAnswersSchema.parse({
+      ...baseAnswers,
+      rest_mode: uniqueDays.length === 2 ? 'fixed' : 'mixed',
+      fixed_rest_days: { ...baseAnswers.fixed_rest_days, [emp.id]: uniqueDays },
+    });
+
+    if (current) {
+      const { error: updErr } = await admin
+        .from('scale_setup_configs')
+        .update({ answers: nextAnswers })
+        .eq('id', current.id)
+        .eq('version', current.version);
+      if (updErr) return 'Não foi possível salvar a folga fixa.';
+    } else {
+      const { error: insErr } = await admin
+        .from('scale_setup_configs')
+        .insert({ company_id: companyId, unit_id: unitId, answers: nextAnswers, step: 3, status: 'draft' });
+      if (insErr) return 'Não foi possível salvar a folga fixa.';
+    }
+    const dayNames = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+    return `Folga fixa atualizada para ${emp.display_name}: ${uniqueDays.map((d) => dayNames[d]).join(' e ')}.`;
   }
 
   return 'Ação não suportada.';

@@ -6,6 +6,7 @@ import { normalizeEmployeePhone } from '../../../legacy/lib/scaleCrm';
 import { normalizeAgentText } from '../../../lib/agent-text';
 import { TokenBalanceError, withPrepaidTokens } from '../shared/prepaid-tokens';
 import { processScaleAgentActions } from '../shared/scale-agent-actions';
+import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
 
 const RECENT_WINDOW_SECONDS = 300;
 const UNAVAILABLE_MESSAGE = "O assistente não está disponível no momento. Tente novamente mais tarde.";
@@ -257,7 +258,7 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
     });
     const finalReply = moduleKey === 'scale'
       ? normalizeAgentText(await processScaleAgentActions(admin, instance.company_id, manager, answer.reply))
-      : normalizeAgentText(answer.reply);
+      : normalizeAgentText(await processBolsoAgentActions(admin, userId, answer.reply));
     const { error: usageError } = await admin.from("agent_usage").insert({
       user_id: usageUser,
       agent_slug: agent.slug,
