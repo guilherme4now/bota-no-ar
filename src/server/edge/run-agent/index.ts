@@ -77,24 +77,54 @@ async function buildScaleContext(client: any, userId: string): Promise<string> {
     return `- ${s.scale_employees?.display_name ?? "Funcionário"}: ${start}–${end} (${s.status}${brk})`;
   }).join("\n") || "- nenhum turno agendado para os próximos 7 dias";
 
-  // Fetch current journey rules
-  const { data: rules } = await client
-    .from("scale_rules")
-    .select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, min_coverage, effective_from")
-    .eq("company_id", companyId)
-    .order("effective_from", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  // Fetch current journey rules, setup config, and vacations
+  const [{ data: rules }, { data: setupConfig }, { data: vacations }] = await Promise.all([
+    client
+      .from("scale_rules")
+      .select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, min_coverage, effective_from")
+      .eq("company_id", companyId)
+      .order("effective_from", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    client
+      .from("scale_setup_configs")
+      .select("status, answers")
+      .eq("company_id", companyId)
+      .is("deleted_at", null)
+      .limit(1)
+      .maybeSingle(),
+    client
+      .from("scale_vacations")
+      .select("starts_on, ends_on, status, scale_employees(display_name)")
+      .eq("company_id", companyId)
+      .in("status", ["approved", "pending"])
+      .order("starts_on", { ascending: true })
+      .limit(20),
+  ]);
 
   const rulesText = rules
     ? `Regras de jornada ativas: jornada diária máx ${formatMinutes(rules.daily_max_minutes)}, jornada semanal máx ${formatMinutes(rules.weekly_max_minutes)}, intervalo mínimo entre jornadas ${formatMinutes(rules.min_rest_minutes)}, pausa intrajornada mínima ${formatMinutes(rules.min_intrajourney_break_minutes)}, cobertura mínima ${rules.min_coverage} pessoa(s).`
     : "Regras de jornada: não configuradas para esta organização.";
 
+  const answers = setupConfig?.answers ?? {};
+  const setupShifts = Array.isArray(answers.shifts)
+    ? answers.shifts.map((s: any) => `${s.name} (${s.sector}: ${s.start}-${s.end}, pausa ${s.pause}min)`).join("; ")
+    : "";
+  const setupText = setupConfig
+    ? `Configuração (${setupConfig.status}): segmento=${answers.segment ?? "não definido"}, abertura=${answers.opening_time ?? "-"}, fechamento=${answers.closing_time ?? "-"}, pico=${answers.peak_hours_start ?? "-"}-${answers.peak_hours_end ?? "-"}, setores=${Array.isArray(answers.sectors) ? answers.sectors.join(", ") : "-"}, turnos=${setupShifts || "nenhum"}.`
+    : "Configuração guiada: ainda não iniciada.";
+
+  const vacationList = (vacations ?? []).map((v: any) =>
+    `- ${v.scale_employees?.display_name ?? "Colaborador"}: ${v.starts_on} até ${v.ends_on} (${v.status})`
+  ).join("\n") || "- nenhuma férias registrada";
+
   const unitsText = units.map((u: any) => u.name).join(", ") || "sem unidades";
 
   return `DADOS REAIS DA ESCALA DO USUÁRIO (use estes dados, não invente):\n` +
     `Organização: ${companyName} · Unidades: ${unitsText}\n` +
+    `${setupText}\n` +
     `Funcionários:\n${employeeList}\n` +
+    `Férias:\n${vacationList}\n` +
     `Turnos dos próximos 7 dias:\n${shiftList}\n` +
     `${rulesText}\n\n`;
 }

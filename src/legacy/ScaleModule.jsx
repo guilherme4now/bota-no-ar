@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { apiFetch } from './lib/api';
 import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 import { REST_DAY_OPTIONS, restDayLabel } from './lib/scaleRestDays';
@@ -8,6 +8,7 @@ import ScalePlanningTab from './ScalePlanningTab';
 import ScaleVacationsTab from './ScaleVacationsTab';
 import { ModuleNavigation } from './ModuleNavigation';
 import { validSection } from '@/lib/module-destinations';
+const AgentModule = lazy(() => import('./AgentModule'));
 
 function formatDate(dateStr) {
   return new Date(dateStr).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -30,6 +31,7 @@ const SHIFT_STATUS = {
 
 const TABS_MANAGER = [
   { key: 'planning', label: 'Planejar escala' },
+  { key: 'chat', label: 'Assistente IA' },
   { key: 'crm', label: 'CRM da equipe' },
   { key: 'overview', label: 'Visão geral' },
   { key: 'agenda', label: 'Agenda' },
@@ -98,6 +100,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         <ScaleSetupEntry key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} onComplete={refreshData} />
         <ModuleNavigation items={tabs} value={tab} onSelect={setTab} label="Escala" />
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
+        {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule activeOrg={activeOrg} scaleOnly compact initialContext="escala" /></Suspense>}
         {tab === 'planning' && <ScalePlanningTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} />}
         {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 
