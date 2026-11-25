@@ -21,11 +21,11 @@ function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-export default function AgentModule({ activeOrg, walletOnly = false, initialInput = '', compact = false, initialContext = 'bolso', onNavigate, onReply }) {
+export default function AgentModule({ activeOrg, walletOnly = false, scaleOnly = false, initialInput = '', compact = false, initialContext = 'bolso', onNavigate, onReply }) {
   const [status, setStatus] = useState('loading');
   const [agents, setAgents] = useState(null);
   const [selectedAgent, setSelectedAgent] = useState(null);
-  const [moduleContext, setModuleContext] = useState(initialContext === 'escala' && !walletOnly ? 'escala' : 'bolso');
+  const [moduleContext, setModuleContext] = useState(scaleOnly ? 'escala' : walletOnly ? 'bolso' : initialContext === 'escala' ? 'escala' : 'bolso');
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState(initialInput);
   const [loading, setLoading] = useState(false);
@@ -54,8 +54,9 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
       if (!agentsRes.ok || !plansRes.ok || !subRes.ok || !usageRes.ok) throw new Error('load');
       const [agentsData, plansData, subData, usageData] = await Promise.all([agentsRes.json(), plansRes.json(), subRes.json(), usageRes.json()]);
       setAgents(agentsData.data);
-      if (walletOnly || compact) {
-        const categories = MODULE_CONTEXTS[walletOnly ? 'bolso' : initialContext]?.categories || MODULE_CONTEXTS.bolso.categories;
+      if (walletOnly || scaleOnly || compact) {
+        const ctxKey = scaleOnly ? 'escala' : walletOnly ? 'bolso' : initialContext;
+        const categories = MODULE_CONTEXTS[ctxKey]?.categories || MODULE_CONTEXTS.bolso.categories;
         setSelectedAgent(agentsData.data.find(agent => categories.includes(agent.category)) || null);
       }
       setPlans(plansData.data);
@@ -65,7 +66,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
     } catch {
       setStatus('error');
     }
-  }, [walletOnly, compact, initialContext]);
+  }, [walletOnly, scaleOnly, compact, initialContext]);
 
   useEffect(() => {
     loadInitial();
@@ -161,7 +162,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, initialInpu
         {status === 'error' && <div className="auth-error" style={{ marginBottom: 16 }}>Não foi possível carregar os agentes agora. <button className="toggle-btn" onClick={loadInitial}>Tentar novamente</button></div>}
         <p className="section-h3" style={{ marginBottom: 10 }}>Escolha onde você precisa de ajuda:</p>
         <div className="bolso-pills" style={{ marginBottom: 18 }}>
-          {Object.entries(MODULE_CONTEXTS).filter(([key]) => !walletOnly || key === 'bolso').map(([key, context]) => <button key={key} className={`bolso-pill ${moduleContext === key ? 'selected' : ''}`} onClick={() => { setModuleContext(key); setSelectedAgent(null); setMessages([]); }}>{context.label}</button>)}
+          {Object.entries(MODULE_CONTEXTS).filter(([key]) => (!walletOnly || key === 'bolso') && (!scaleOnly || key === 'escala')).map(([key, context]) => <button key={key} className={`bolso-pill ${moduleContext === key ? 'selected' : ''}`} onClick={() => { setModuleContext(key); setSelectedAgent(null); setMessages([]); }}>{context.label}</button>)}
         </div>
         <p className="section-h3" style={{ marginBottom: 16 }}>Agentes para {activeContext.label}:</p>
         <div className="admin-list">

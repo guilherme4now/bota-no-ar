@@ -3,8 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, startOfWeek, parseISO } from 'date-fns';
 import { CalendarDays, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { analyzePlan, type PlanResult, type PlanningContext, type StoredPlan, type PlanAssignment } from '@/lib/scale-planning';
-import { generateMonthlyPlan, getAvailableMonthOptions, getMonthDays, type MonthlyPlanResult } from '@/lib/scale-monthly';
+import { analyzePlan, weekDates, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
+import { generateMonthlyPlan, getAvailableMonthOptions, type MonthlyPlanResult } from '@/lib/scale-monthly';
 import { apiFetch } from './lib/api';
 import ScaleCoverageEditor from './ScaleCoverageEditor';
 import ScalePlanPreview from './ScalePlanPreview';
@@ -45,10 +45,13 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished }: Sca
   const query = useQuery<{ context: PlanningContext; plans: StoredPlan[] }>({
     queryKey,
     staleTime: 10000,
-    queryFn: async () => {
-      const res = await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}`);
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error);
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const timeoutSignal = typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(15000) : undefined;
+      const combinedSignal = signal && timeoutSignal && 'any' in AbortSignal ? AbortSignal.any([signal, timeoutSignal]) : signal ?? timeoutSignal;
+      const res = await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}`, { signal: combinedSignal });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error || 'Não foi possível carregar o planejamento.');
       return body.data;
     },
   });
@@ -122,16 +125,29 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished }: Sca
     setBusy(true);
     setError('');
     try {
-      const effectiveStart = planningMode === 'month' ? `${selectedMonth}-01` : monday;
-      await action({
-        action: confirmation,
-        confirmed: true,
-        period_start: effectiveStart,
-        assignments: preview.assignments,
-        setup_version: setupVersion,
-        plan_id: stored?.id,
-        version: stored?.version,
-      });
+      if (planningMode === 'month' && monthlyPreview) {
+        for (const weekMonday of monthlyPreview.mondays) {
+          const weekDateSet = new Set(weekDates(weekMonday));
+          const weekAssignments = preview.assignments.filter((a) => weekDateSet.has(a.date));
+          await action({
+            action: confirmation,
+            confirmed: true,
+            period_start: weekMonday,
+            assignments: weekAssignments,
+            setup_version: setupVersion,
+          });
+        }
+      } else {
+        await action({
+          action: confirmation,
+          confirmed: true,
+          period_start: monday,
+          assignments: preview.assignments,
+          setup_version: setupVersion,
+          plan_id: stored?.id,
+          version: stored?.version,
+        });
+      }
       await qc.invalidateQueries({ queryKey });
       setPreview(null);
       setMonthlyPreview(null);
@@ -146,15 +162,22 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished }: Sca
   }
 
   if (query.isPending) return <p role="status">Preparando planejamento…</p>;
-  if (query.error || !query.data)
+  if (query.error || !query.data) {
+    const msg = query.error?.message || 'Não foi possível carregar o planejamento.';
+    const needsSetup = msg.toLowerCase().includes('configuração guiada');
     return (
-      <div className="scale-crm text-foreground">
-        <p role="alert">{query.error?.message}</p>
-        <Button variant="outline" onClick={() => void query.refetch()}>
+      <div className="scale-crm text-foreground space-y-3 p-4 border border-border rounded-lg bg-card">
+        <p role="alert" className={needsSetup ? 'text-sm text-foreground font-medium' : 'text-sm text-destructive font-medium'}>
+          {needsSetup
+            ? 'Para gerar ou planejar sua Escala 5x2, conclua primeiro a configuração guiada no botão "Começar configuração" acima.'
+            : msg}
+        </p>
+        <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
           Tentar novamente
         </Button>
       </div>
     );
+  }
 
   const { context: c, plans } = query.data;
   const currentMonthLabel = monthOptions.find((m) => m.value === selectedMonth)?.label || selectedMonth;
@@ -164,7 +187,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished }: Sca
       <header className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <span className="module-kicker">Planejamento Inteligente</span>
-          <h3 className="text-xl font-bold">Escala 5x2 & Análise de Sindicato</h3>
+          <h3 className="text-xl font-bold">Escala 5x2</h3>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" disabled={busy} onClick={() => setCoverage(true)}>
@@ -291,14 +314,29 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished }: Sca
             published={stored?.status === 'published'}
             locked={stored?.status === 'published' || busy}
             onChange={(assignments) => {
+              const activeCtx = previewContext || c;
               if (monthlyPreview) {
+                const weeklyResults = monthlyPreview.mondays.map((weekMonday) => {
+                  const weekDateSet = new Set(weekDates(weekMonday));
+                  const weekAssignments = assignments.filter((a) => weekDateSet.has(a.date));
+                  return analyzePlan(weekAssignments, weekMonday, activeCtx);
+                });
+                const combinedCoverage = weeklyResults.flatMap((r) => r.coverage);
+                const minTotal = combinedCoverage.reduce((n, r) => n + r.minimum, 0);
+                const coveragePercent = minTotal
+                  ? Math.round((100 * combinedCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
+                  : 100;
                 setPreview({
                   ...preview,
                   assignments,
-                  total_minutes: assignments.reduce((acc, a) => acc + (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - a.break_minutes, 0),
+                  issues: [...new Set(weeklyResults.flatMap((r) => r.issues))],
+                  coverage: combinedCoverage,
+                  preferences: weeklyResults.flatMap((r) => r.preferences),
+                  total_minutes: weeklyResults.reduce((acc, r) => acc + r.total_minutes, 0),
+                  coverage_percent: coveragePercent,
                 });
               } else {
-                setPreview(analyzePlan(assignments, monday, previewContext || c));
+                setPreview(analyzePlan(assignments, monday, activeCtx));
               }
               setConfirmation(null);
             }}

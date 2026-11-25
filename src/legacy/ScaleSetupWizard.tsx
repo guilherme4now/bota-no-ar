@@ -12,8 +12,8 @@ const questions=['Qual o segmento e horários da sua empresa?','Sua equipe traba
 async function read<T>(path:string):Promise<T>{const res=await apiFetch(path);const body=await res.json();if(!res.ok)throw new Error(body.error||'Não foi possível carregar.');return body.data;}
 export default function ScaleSetupWizard(props:ScaleSetupWizardProps){
  const {companyId,unitId}=props;
- const query=useQuery({queryKey:['scale-setup',companyId,unitId],staleTime:30000,queryFn:()=>read<SetupConfig|null>(`/scale/setup?company_id=${companyId}&unit_id=${unitId}`)});
- const team=useQuery({queryKey:['scale-setup-team',companyId,unitId],staleTime:30000,queryFn:()=>read<SetupEmployee[]>(`/scale/crm?company_id=${companyId}&unit_id=${unitId}`)});
+ const query=useQuery({queryKey:['scale-setup',companyId,unitId],staleTime:30000,retry:false,queryFn:()=>read<SetupConfig|null>(`/scale/setup?company_id=${companyId}&unit_id=${unitId}`)});
+ const team=useQuery({queryKey:['scale-setup-team',companyId,unitId],staleTime:30000,retry:false,queryFn:()=>read<SetupEmployee[]>(`/scale/crm?company_id=${companyId}&unit_id=${unitId}`)});
  return <section className="scale-crm text-foreground max-w-3xl mx-auto py-6 px-3 sm:px-6">{query.isPending||team.isPending?<p role="status">Preparando sua configuração…</p>:query.error||team.error?<div role="alert"><p>Não foi possível carregar a configuração.</p><Button onClick={()=>{void query.refetch();void team.refetch();}}>Tentar novamente</Button></div>:<SetupSession {...props} initial={query.data??null} employees={team.data??[]}/>}</section>;
 }
 interface SetupSessionProps extends ScaleSetupWizardProps{initial:SetupConfig|null;employees:SetupEmployee[]}

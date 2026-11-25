@@ -6,6 +6,8 @@ import { createClient } from "../_shim";
 import { normalizeAgentText } from '../../../lib/agent-text';
 import { relationRows } from '../../../lib/agent-context';
 import { TokenBalanceError, withPrepaidTokens } from '../shared/prepaid-tokens';
+import { processScaleAgentActions } from '../shared/scale-agent-actions';
+import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -30,7 +32,7 @@ function formatMinutes(min: number): string {
   return m > 0 ? `${h}h${m}min` : `${h}h`;
 }
 
-async function buildScaleContext(client: any, userId: string): Promise<string> {
+async function buildScaleContext(client: any, userId: string): Promise<{ text: string; companyId: string | null; isManager: boolean }> {
   // Find the user's company memberships
   const { data: memberships, error: mbrError } = await client
     .from("company_members")
@@ -38,11 +40,16 @@ async function buildScaleContext(client: any, userId: string): Promise<string> {
     .eq("user_id", userId);
 
   if (mbrError || !memberships || memberships.length === 0) {
-    return "DADOS DE ESCALA: não foi possível identificar a organização do usuário. Não invente turnos nem funcionários; diga que não há dados de escala disponíveis no momento.\n\n";
+    return {
+      text: "DADOS DE ESCALA: não foi possível identificar a organização do usuário. Não invente turnos nem funcionários; diga que não há dados de escala disponíveis no momento.\n\n",
+      companyId: null,
+      isManager: false,
+    };
   }
 
   const membership = memberships[0];
   const companyId = membership.company_id;
+  const isManager = ["owner", "admin", "manager"].includes(membership.role);
   const companyName = membership.companies?.name ?? "Organização";
   const units = relationRows(membership.company_units);
 
@@ -77,26 +84,60 @@ async function buildScaleContext(client: any, userId: string): Promise<string> {
     return `- ${s.scale_employees?.display_name ?? "Funcionário"}: ${start}–${end} (${s.status}${brk})`;
   }).join("\n") || "- nenhum turno agendado para os próximos 7 dias";
 
-  // Fetch current journey rules
-  const { data: rules } = await client
-    .from("scale_rules")
-    .select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, min_coverage, effective_from")
-    .eq("company_id", companyId)
-    .order("effective_from", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  // Fetch current journey rules, setup config, and vacations
+  const [{ data: rules }, { data: setupConfig }, { data: vacations }] = await Promise.all([
+    client
+      .from("scale_rules")
+      .select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, min_coverage, effective_from")
+      .eq("company_id", companyId)
+      .order("effective_from", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    client
+      .from("scale_setup_configs")
+      .select("status, answers")
+      .eq("company_id", companyId)
+      .is("deleted_at", null)
+      .limit(1)
+      .maybeSingle(),
+    client
+      .from("scale_vacations")
+      .select("start_date, end_date, status, scale_employees(display_name)")
+      .eq("company_id", companyId)
+      .in("status", ["approved", "pending"])
+      .order("start_date", { ascending: true })
+      .limit(20),
+  ]);
 
   const rulesText = rules
     ? `Regras de jornada ativas: jornada diária máx ${formatMinutes(rules.daily_max_minutes)}, jornada semanal máx ${formatMinutes(rules.weekly_max_minutes)}, intervalo mínimo entre jornadas ${formatMinutes(rules.min_rest_minutes)}, pausa intrajornada mínima ${formatMinutes(rules.min_intrajourney_break_minutes)}, cobertura mínima ${rules.min_coverage} pessoa(s).`
     : "Regras de jornada: não configuradas para esta organização.";
 
+  const answers = setupConfig?.answers ?? {};
+  const setupShifts = Array.isArray(answers.shifts)
+    ? answers.shifts.map((s: any) => `${s.name} (${s.sector}: ${s.start}-${s.end}, pausa ${s.pause}min)`).join("; ")
+    : "";
+  const setupText = setupConfig
+    ? `Configuração (${setupConfig.status}): segmento=${answers.segment ?? "não definido"}, abertura=${answers.opening_time ?? "-"}, fechamento=${answers.closing_time ?? "-"}, pico=${answers.peak_hours_start ?? "-"}-${answers.peak_hours_end ?? "-"}, setores=${Array.isArray(answers.sectors) ? answers.sectors.join(", ") : "-"}, turnos=${setupShifts || "nenhum"}.`
+    : "Configuração guiada: ainda não iniciada.";
+
+  const vacationList = (vacations ?? []).map((v: any) =>
+    `- ${v.scale_employees?.display_name ?? "Colaborador"}: ${v.start_date} até ${v.end_date} (${v.status})`
+  ).join("\n") || "- nenhuma férias registrada";
+
   const unitsText = units.map((u: any) => u.name).join(", ") || "sem unidades";
 
-  return `DADOS REAIS DA ESCALA DO USUÁRIO (use estes dados, não invente):\n` +
-    `Organização: ${companyName} · Unidades: ${unitsText}\n` +
-    `Funcionários:\n${employeeList}\n` +
-    `Turnos dos próximos 7 dias:\n${shiftList}\n` +
-    `${rulesText}\n\n`;
+  return {
+    companyId,
+    isManager,
+    text: `DADOS REAIS DA ESCALA DO USUÁRIO (PAPEL: ${isManager ? "GESTOR" : "FUNCIONÁRIO"}):\n` +
+      `Organização: ${companyName} · Unidades: ${unitsText}\n` +
+      `${setupText}\n` +
+      `Funcionários:\n${employeeList}\n` +
+      `Férias:\n${vacationList}\n` +
+      `Turnos dos próximos 7 dias:\n${shiftList}\n` +
+      `${rulesText}\n\n`,
+  };
 }
 
 async function buildMonthlyFinanceContext(client: any): Promise<string> {
@@ -218,8 +259,8 @@ export const handler = (async (req: Request) => {
 
     const moduleInstructions = moduleContext === "bolso" ? BOLSO_PROMPT : ESCALA_PROMPT;
     const financeContext = moduleContext === "bolso" ? await buildMonthlyFinanceContext(client) : "";
-    const scaleContext = moduleContext === "escala" ? await buildScaleContext(client, userId) : "";
-    const systemPrompt = `Especialidade auxiliar: ${agent.display_name}.\n${moduleInstructions}\n\n${financeContext}${scaleContext}\nLicense: ${agent.license_notice}`;
+    const scaleInfo = moduleContext === "escala" ? await buildScaleContext(client, userId) : { text: "", companyId: null, isManager: false };
+    const systemPrompt = `Especialidade auxiliar: ${agent.display_name}.\n${moduleInstructions}\n\n${financeContext}${scaleInfo.text}\nLicense: ${agent.license_notice}`;
     const messages = [
       { role: "system", content: systemPrompt },
       ...conversationHistory.slice(-10).map((h: any) => ({
@@ -262,12 +303,15 @@ export const handler = (async (req: Request) => {
       return json({ error: "Não foi possível concluir a resposta. Se ela já começou, o saldo fica reservado para conferência. Não reenvie automaticamente." }, 502);
     }
 
-    const reply = (aiData?.output ?? [])
+    const rawReply = (aiData?.output ?? [])
       .filter((o: any) => o.type === "message")
       .flatMap((o: any) => o.content ?? [])
       .filter((c: any) => c.type === "output_text")
       .map((c: any) => c.text)
       .join("") || aiData?.output_text || "";
+    const reply = moduleContext === "escala"
+      ? await processScaleAgentActions(serviceClient(), scaleInfo.companyId, scaleInfo.isManager, rawReply)
+      : await processBolsoAgentActions(serviceClient(), userId, rawReply);
     const promptTokens = aiData?.usage?.input_tokens ?? 0;
     const completionTokens = aiData?.usage?.output_tokens ?? 0;
     const totalTokens = promptTokens + completionTokens;

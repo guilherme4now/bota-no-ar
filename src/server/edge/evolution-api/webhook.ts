@@ -13,6 +13,8 @@ import {
   readBody,
   respond,
   getEvolutionConfig,
+  evolutionFetch,
+  encodeName,
 } from "./common";
 
 const SENSITIVE_KEY = /apikey|token|secret|password|base64/i;
@@ -51,6 +53,45 @@ function asList(data: unknown): any[] {
   return Array.isArray(data) ? data : [data];
 }
 
+async function transcribeAudioMessage(instanceName: string, item: any): Promise<string | null> {
+  const apiKey = process.env.LOVABLE_API_KEY;
+  if (!apiKey) return null;
+  try {
+    let base64 = typeof item?.message?.base64 === "string" ? item.message.base64 : null;
+    let mimetype = typeof item?.message?.audioMessage?.mimetype === "string" ? item.message.audioMessage.mimetype : "audio/ogg";
+    if (!base64) {
+      const config = await getEvolutionConfig();
+      const media = await evolutionFetch(config, "POST", `/chat/getBase64FromMediaMessage/${encodeName(instanceName)}`, {
+        message: { key: item.key },
+        convertToMp4: false,
+      });
+      base64 = typeof media?.base64 === "string" ? media.base64 : null;
+      if (typeof media?.mimetype === "string") mimetype = media.mimetype;
+    }
+    if (!base64) return null;
+    const cleanBase64 = base64.includes(",") ? base64.split(",")[1] : base64;
+    const bytes = Uint8Array.from(atob(cleanBase64), (c) => c.charCodeAt(0));
+    const ext = mimetype.includes("mp4") ? "mp4" : mimetype.includes("mpeg") || mimetype.includes("mp3") ? "mp3" : "ogg";
+    const form = new FormData();
+    form.append("file", new Blob([bytes], { type: mimetype.split(";")[0] || "audio/ogg" }), `audio.${ext}`);
+    form.append("model", "openai/gpt-4o-mini-transcribe");
+    form.append("language", "pt");
+
+    const res = await fetch("https://ai.gateway.lovable.dev/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data?.text === "string" && data.text.trim().length > 0 ? data.text.trim() : null;
+  } catch (err) {
+    log("webhook.audio_transcribe_failed", { instanceName, message: err instanceof Error ? err.message : String(err) });
+    return null;
+  }
+}
+
 async function saveMessages(admin: AdminClient, instance: InstanceRow, data: unknown): Promise<Outcome> {
   const rows = [];
   const inboundTexts: { phone: string; text: string }[] = [];
@@ -60,7 +101,12 @@ async function saveMessages(admin: AdminClient, instance: InstanceRow, data: unk
     if (!messageId || !remoteJid) continue;
     if (remoteJid.endsWith("@g.us") || remoteJid === "status@broadcast") continue;
     const fromMe = item.key.fromMe === true;
-    const text = item.message?.conversation ?? item.message?.extendedTextMessage?.text ?? item.message?.imageMessage?.caption ?? null;
+    let text = item.message?.conversation ?? item.message?.extendedTextMessage?.text ?? item.message?.imageMessage?.caption ?? null;
+    const isAudio = Boolean(item.message?.audioMessage);
+    if (!fromMe && !text && isAudio && isRecentMessage(item.messageTimestamp)) {
+      const transcribed = await transcribeAudioMessage(instance.instance_name, item);
+      if (transcribed) text = transcribed;
+    }
     rows.push({
       tenant_id: instance.company_id,
       instance_id: instance.id,

@@ -10,7 +10,8 @@ export interface SetupEmployee { id:string; display_name:string; job_title:strin
 export interface ScaleSetupFieldsProps { step:number; answers:SetupAnswers; employees:SetupEmployee[]; onChange:(a:SetupAnswers)=>void; onCrm:()=>void; onPreference:(id:string)=>void }
 
 function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
-  const currentSegment = a.segment || 'geral';
+  const hasConfiguredSegment = a.sectors.length > 0 || a.shifts.length > 0;
+  const currentSegment = hasConfiguredSegment ? (a.segment || 'geral') : '';
 
   function applySegment(segmentId: string) {
     const preset = getSegmentPreset(segmentId);

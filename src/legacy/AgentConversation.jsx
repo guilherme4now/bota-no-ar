@@ -3,7 +3,13 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 export default function AgentConversation({ compact, activeContext, selectedAgent, messages, input, loading, error, tokenExhausted, balanceLoading, balanceTokens, suspended, chatRef, moduleContext, setInput, handleKeyDown, handleSend, resetChat, onChangeAgent, onNavigate }) {
-  const suggestion = moduleContext === 'escala' ? 'Me dá um resumo sobre a escala 5x2.' : 'Me ajude a organizar meus gastos e assinaturas.';
+  const suggestions = moduleContext === 'escala'
+    ? [
+        { label: 'Resumo da escala 5x2', text: 'Me dá um resumo da escala 5x2, equipe e regras atuais.' },
+        { label: 'Sugerir turnos por segmento', text: 'Trabalho em padaria. Quais turnos 5x2 (manhã, tarde, noite) você recomenda?' },
+        { label: 'Informar férias ou folga', text: 'Quero informar férias e folga de uma colaboradora da equipe.' },
+      ]
+    : [{ label: 'Organizar meus gastos', text: 'Me ajude a organizar meus gastos e assinaturas.' }];
   return <div className={cn('module-shell', compact && 'workspace-chat')}>
     <div className={cn('module-header', compact && 'workspace-chat-heading')}>
       <div><span className="module-kicker">{activeContext.label}</span><h2>{compact ? activeContext.label : selectedAgent.display_name}</h2></div>
@@ -20,6 +26,6 @@ export default function AgentConversation({ compact, activeContext, selectedAgen
       </div>
       <div className="demo-chat-actions workspace-composer"><input aria-label="Mensagem ao assistente" value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown} placeholder="Digite sua mensagem…" disabled={loading || tokenExhausted} className="workspace-message-input"/><Button disabled={loading || !input.trim() || tokenExhausted} onClick={handleSend}>{loading ? 'Respondendo…' : 'Enviar'}</Button></div>
     </div>
-    {compact && <><div className="workspace-suggestions"><Button variant="outline" size="sm" disabled={loading} onClick={() => setInput(suggestion)}><MessageCircle size={14}/>{moduleContext === 'escala' ? 'Resumo da escala 5x2' : 'Organizar meus gastos'}</Button>{onNavigate && <Button variant="ghost" size="sm" onClick={() => onNavigate(moduleContext === 'escala' ? 'scale' : 'bolso')}>Abrir {moduleContext === 'escala' ? 'Escala' : 'Bolso'}<ArrowUpRight size={14}/></Button>}</div><p className="workspace-token-note">A IA usa tokens somente ao enviar uma mensagem. Buscar áreas e ver os primeiros passos não consome tokens.</p></>}
+    {compact && <><div className="workspace-suggestions">{suggestions.map(s => <Button key={s.label} variant="outline" size="sm" disabled={loading} onClick={() => setInput(s.text)}><MessageCircle size={14}/>{s.label}</Button>)}{onNavigate && <Button variant="ghost" size="sm" onClick={() => onNavigate(moduleContext === 'escala' ? 'scale' : 'bolso')}>Abrir {moduleContext === 'escala' ? 'Escala' : 'Bolso'}<ArrowUpRight size={14}/></Button>}</div><p className="workspace-token-note">A IA usa tokens somente ao enviar uma mensagem. Buscar áreas e ver os primeiros passos não consome tokens.</p></>}
   </div>;
 }

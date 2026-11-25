@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 import { WEEK_DAYS } from '@/lib/scale-setup';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
-import { auditUnionCompliance, calculateOvertime } from '@/lib/scale-union-compliance';
+import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 
 export interface ScalePlanPreviewProps {
   summary: PlanResult;
@@ -51,17 +51,31 @@ export default function ScalePlanPreview({
     (e) => selectedSector === 'all' || getEmpSector(e.id).toLowerCase() === selectedSector.toLowerCase()
   );
 
-  // Auditoria da Convenção Coletiva (CCT) e CLT
+  // Regimes contratuais por colaborador
+  const employeeRegimes: Record<string, EmployeeContractRegime> = {};
+  for (const e of allEmployees) {
+    const cfg = c.answers.employees_config?.[e.id];
+    if (cfg) {
+      employeeRegimes[e.id] = {
+        sector: cfg.sector,
+        regime: cfg.regime,
+        dailyHours: cfg.daily_hours,
+        weeklyHours: cfg.weekly_hours,
+      };
+    }
+  }
+
+  // Auditoria de Conformidade CLT / Regras
   const unionAudit = auditUnionCompliance(
     summary.assignments,
     dates,
     allEmployees,
-    {},
+    employeeRegimes,
     c.rules
   );
 
   // Cálculo de horas extras
-  const overtimeReport = calculateOvertime(summary.assignments, allEmployees, {}, c.rules);
+  const overtimeReport = calculateOvertime(summary.assignments, allEmployees, employeeRegimes, c.rules);
 
   return (
     <div className="space-y-6">
@@ -94,11 +108,11 @@ export default function ScalePlanPreview({
         </div>
 
         <div>
-          <span className="text-xs text-muted-foreground uppercase font-semibold">Conformidade Sindical</span>
+          <span className="text-xs text-muted-foreground uppercase font-semibold">Conformidade CLT</span>
           <div className="flex items-center gap-1.5 mt-0.5">
             {unionAudit.isCompliant ? (
               <span className="inline-flex items-center gap-1 text-emerald-500 font-bold text-lg">
-                <ShieldCheck className="size-5" /> 100% CCT/CLT
+                <ShieldCheck className="size-5" /> 100% CLT/Regras
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-amber-500 font-bold text-lg">
@@ -111,18 +125,18 @@ export default function ScalePlanPreview({
             className="text-xs text-primary underline hover:opacity-80 block mt-0.5 text-left"
             onClick={() => setShowUnionAudit(!showUnionAudit)}
           >
-            {showUnionAudit ? 'Ocultar regras' : 'Ver regras do sindicato'}
+            {showUnionAudit ? 'Ocultar regras' : 'Ver regras de conformidade'}
           </button>
         </div>
       </div>
 
-      {/* Painel Expansível de Auditoria da Convenção Coletiva */}
+      {/* Painel Expansível de Auditoria de Conformidade */}
       {showUnionAudit && (
         <div className="border border-border rounded-lg p-4 bg-muted/20 space-y-3">
           <div className="flex items-center justify-between">
             <h4 className="font-semibold text-sm flex items-center gap-2">
               <FileText className="size-4 text-primary" />
-              Auditoria de Convenção Coletiva e CLT (Escala 5x2)
+              Auditoria de Jornada e CLT (Escala 5x2)
             </h4>
             <span className="text-xs text-muted-foreground font-mono">
               Score de Conformidade: {unionAudit.score}%
@@ -306,10 +320,10 @@ export default function ScalePlanPreview({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
           {summary.preferences
             .filter((p) => p.requested.length > 0)
-            .map((p) => {
+            .map((p, idx) => {
               const emp = allEmployees.find((e) => e.id === p.employee_id);
               return (
-                <div key={p.employee_id} className="p-2 border border-border/60 rounded bg-background">
+                <div key={`${p.employee_id}-${idx}`} className="p-2 border border-border/60 rounded bg-background">
                   <strong>{emp?.display_name}</strong>: {p.met ? (
                     <span className="text-emerald-500 font-medium"> Preferência atendida</span>
                   ) : (
