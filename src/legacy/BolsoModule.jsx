@@ -155,6 +155,28 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
             <div className="bolso-health-score"><span>{healthScore}</span><small>/ 100</small></div>
             <button className="bolso-health-action" onClick={() => setTab('transactions')}>Revisar lançamentos</button>
           </div>
+          {(() => {
+            const openingCents = (accounts || []).reduce((acc, a) => acc + Number(a.opening_balance_cents || 0), 0);
+            const reserveCents = Math.max(0, openingCents + Number(summary.balance_cents || 0));
+            const monthsCovered = expense > 0 ? reserveCents / expense : 0;
+            const targetCents = expense * 6;
+            return (
+              <div className="bolso-health-card" style={{ marginTop: 12 }}>
+                <div className="bolso-health-copy">
+                  <span className="bolso-health-kicker">Reserva de emergência (meta 3 a 6 meses)</span>
+                  <strong>{expense > 0 ? `${monthsCovered.toFixed(1)} meses cobertos` : 'Sem despesas no mês'}</strong>
+                  <p>
+                    {expense > 0
+                      ? `Reserva estimada: ${formatCents(reserveCents)} · Ideal (6 meses): ${formatCents(targetCents)}.`
+                      : 'Registre seus gastos mensais para calcular quanto precisa na reserva de emergência.'}
+                  </p>
+                </div>
+                <button className="bolso-health-action" onClick={() => { setChatQuestion('Como montar e investir minha reserva de emergência com base nos meus gastos?'); setTab('chat'); }}>
+                  Plano de reserva com IA
+                </button>
+              </div>
+            );
+          })()}
           <div className="bolso-section">
             <h3 className="section-h3">Resumo por categoria</h3>
             {Object.keys(summary.by_category || {}).length > 0 ? (

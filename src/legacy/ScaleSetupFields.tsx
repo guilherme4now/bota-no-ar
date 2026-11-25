@@ -330,11 +330,24 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
   );
  }
 
- if(step===3) return <div className="space-y-4">
+ if(step===3) {
+   const linkShiftsFor = (ids: string[], configs = a.employees_config) => {
+     const nextShifts = { ...a.employee_shifts };
+     for (const id of ids) {
+       if (nextShifts[id] && nextShifts[id].length > 0) continue;
+       if (a.shifts.length === 0) continue;
+       const sector = configs[id]?.sector || a.sectors[0] || 'Geral';
+       const sectorMatches = a.shifts.filter((s) => s.sector === sector).map((s) => s.id);
+       nextShifts[id] = sectorMatches.length > 0 ? sectorMatches : [a.shifts[0].id];
+     }
+     return nextShifts;
+   };
+
+   return <div className="space-y-4">
    <p className="text-muted-foreground">Selecione os colaboradores, defina setor, regime e clique em "Preferência" se alguém tiver folga preferida:</p>
    <div className="flex flex-wrap gap-2">
-     <Button type="button" variant="outline" onClick={()=>set('employee_ids',employees.map(e=>e.id))}>Todos</Button>
-     <Button type="button" variant="outline" onClick={()=>set('employee_ids',employees.filter(e=>e.active).map(e=>e.id))}>Somente ativos</Button>
+     <Button type="button" variant="outline" onClick={()=>{const ids=employees.map(e=>e.id);onChange({...a,employee_ids:ids,employee_shifts:linkShiftsFor(ids)});}}>Todos</Button>
+     <Button type="button" variant="outline" onClick={()=>{const ids=employees.filter(e=>e.active).map(e=>e.id);onChange({...a,employee_ids:ids,employee_shifts:linkShiftsFor(ids)});}}>Somente ativos</Button>
      <Button type="button" variant="outline" onClick={onCrm}><Plus />Cadastrar no CRM</Button>
    </div>
    <input aria-label="Buscar colaborador na configuração" placeholder="Buscar por nome, setor ou cargo" value={search} onChange={e=>setSearch(e.target.value)}/>
@@ -346,7 +359,12 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
          <div key={e.id} className="p-3 border border-border rounded-md bg-card">
            <div className="flex flex-wrap items-center justify-between gap-2">
              <label className="flex gap-3 items-center cursor-pointer flex-1">
-               <input type="checkbox" checked={isSelected} onChange={v=>set('employee_ids',v.target.checked?[...a.employee_ids,e.id]:a.employee_ids.filter(id=>id!==e.id))}/>
+               <input type="checkbox" checked={isSelected} onChange={v=>{
+                 const checked = v.target.checked;
+                 const nextIds = checked ? [...a.employee_ids, e.id] : a.employee_ids.filter(id => id !== e.id);
+                 const nextShifts = checked ? linkShiftsFor([e.id]) : a.employee_shifts;
+                 onChange({ ...a, employee_ids: nextIds, employee_shifts: nextShifts });
+               }}/>
                <span className="font-medium">{e.display_name} <small className="text-muted-foreground font-normal">({e.job_title||'Sem cargo'})</small></span>
              </label>
              {isSelected && <Button type="button" variant="outline" size="sm" onClick={()=>onPreference(e.id)}>Preferência de folga</Button>}
@@ -360,7 +378,10 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
                    value={empConfig.sector}
                    onChange={(ev) => {
                      const sector = ev.target.value;
-                     set('employees_config', { ...a.employees_config, [e.id]: { ...empConfig, sector } });
+                     const nextConfigs = { ...a.employees_config, [e.id]: { ...empConfig, sector } };
+                     const sectorMatches = a.shifts.filter((s) => s.sector === sector).map((s) => s.id);
+                     const nextShifts = sectorMatches.length > 0 ? { ...a.employee_shifts, [e.id]: sectorMatches } : a.employee_shifts;
+                     onChange({ ...a, employees_config: nextConfigs, employee_shifts: nextShifts });
                    }}
                  >
                    {a.sectors.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -390,5 +411,6 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
    </div>
    {!employees.length&&<p className="text-muted-foreground">Você pode cadastrar colaboradores no CRM antes ou durante o uso.</p>}
  </div>;
+ }
  return null;
 }
