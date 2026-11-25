@@ -14,9 +14,10 @@ export interface ScalePlanningTabProps {
   companyId: string;
   unitId: string;
   onPublished: () => void;
+  onOpenSetup?: () => void;
 }
 
-export default function ScalePlanningTab({ companyId, unitId, onPublished }: ScalePlanningTabProps) {
+export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpenSetup }: ScalePlanningTabProps) {
   const qc = useQueryClient();
   const queryKey = ['scale-planning', companyId, unitId];
   const [specialDates, setSpecialDates] = useState(false);
@@ -165,13 +166,29 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished }: Sca
   if (query.error || !query.data) {
     const msg = query.error?.message || 'Não foi possível carregar o planejamento.';
     const needsSetup = msg.toLowerCase().includes('configuração guiada');
+    if (needsSetup) {
+      return (
+        <div className="scale-crm text-foreground space-y-3 p-5 border border-border rounded-lg bg-card">
+          <h4 className="text-base font-semibold">Configure sua Escala 5x2 em poucos passos</h4>
+          <p className="text-sm text-muted-foreground">
+            Antes de gerar sua escala, informe o segmento da empresa, horários de funcionamento, setores e equipe.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            {onOpenSetup && (
+              <Button onClick={onOpenSetup}>
+                <Settings2 className="size-4 mr-2" /> Começar configuração agora
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+              Atualizar
+            </Button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="scale-crm text-foreground space-y-3 p-4 border border-border rounded-lg bg-card">
-        <p role="alert" className={needsSetup ? 'text-sm text-foreground font-medium' : 'text-sm text-destructive font-medium'}>
-          {needsSetup
-            ? 'Para gerar ou planejar sua Escala 5x2, conclua primeiro a configuração guiada no botão "Começar configuração" acima.'
-            : msg}
-        </p>
+        <p role="alert" className="text-sm text-destructive font-medium">{msg}</p>
         <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
           Tentar novamente
         </Button>
