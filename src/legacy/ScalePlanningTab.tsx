@@ -10,6 +10,7 @@ import { apiFetch } from './lib/api';
 import ScaleCoverageEditor from './ScaleCoverageEditor';
 import ScalePlanPreview from './ScalePlanPreview';
 import ScaleSpecialDatesEditor from './ScaleSpecialDatesEditor';
+import { ScaleCctImporter } from './ScaleCctImporter';
 
 export interface ScalePlanningTabProps {
   companyId: string;
@@ -22,6 +23,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const qc = useQueryClient();
   const queryKey = ['scale-planning', companyId, unitId];
   const [specialDates, setSpecialDates] = useState(false);
+  const [cctOpen, setCctOpen] = useState(false);
 
   // Modo de planejamento: 'month' (Mês todo) ou 'week' (Semanal)
   const [planningMode, setPlanningMode] = useState<'month' | 'week'>('month');
@@ -260,6 +262,12 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         >
           <CalendarDays className="size-3.5" /> Semanal
         </button>
+      </div>
+
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={() => setCctOpen(true)}>
+          Importar Convenção Coletiva (CCT)
+        </Button>
       </div>
 
       {/* Controles de Geração */}
@@ -511,6 +519,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           }}
         />
       )}
+      <ScaleCctImporter open={cctOpen} onOpenChange={setCctOpen} companyId={companyId} />
     </section>
   );
 }

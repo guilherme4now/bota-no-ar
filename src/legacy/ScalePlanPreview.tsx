@@ -30,9 +30,18 @@ export default function ScalePlanPreview({
   monthLabel,
   onChange,
 }: ScalePlanPreviewProps) {
-  const dates = datesOverride && datesOverride.length > 0 ? datesOverride : weekDates(monday);
+  const rawDates = datesOverride && datesOverride.length > 0 ? datesOverride : weekDates(monday);
   const [selectedSector, setSelectedSector] = useState('all');
+  const [selectedShiftId, setSelectedShiftId] = useState('all');
+  const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
   const [showUnionAudit, setShowUnionAudit] = useState(false);
+
+  const specialDateSet = new Set((c.answers.special_dates || []).map((d) => d.date));
+  const dates = rawDates.filter((d) => {
+    if (dayView === 'sundays') return new Date(`${d}T12:00:00`).getDay() === 0;
+    if (dayView === 'holidays') return specialDateSet.has(d);
+    return true;
+  });
 
   // Colaboradores da configuração
   const allEmployees = c.employees.filter((e) => e.active && c.answers.employee_ids.includes(e.id));
@@ -46,10 +55,14 @@ export default function ScalePlanPreview({
     return config?.sector || c.answers.sectors[0] || 'Geral';
   }
 
-  // Filtra colaboradores pelo setor selecionado
-  const employees = allEmployees.filter(
-    (e) => selectedSector === 'all' || getEmpSector(e.id).toLowerCase() === selectedSector.toLowerCase()
-  );
+  // Filtra colaboradores pelo setor e turno selecionados
+  const employees = allEmployees.filter((e) => {
+    const matchesSector = selectedSector === 'all' || getEmpSector(e.id).toLowerCase() === selectedSector.toLowerCase();
+    const matchesShift =
+      selectedShiftId === 'all' ||
+      summary.assignments.some((a) => a.employee_id === e.id && a.shift_id === selectedShiftId);
+    return matchesSector && matchesShift;
+  });
 
   // Regimes contratuais por colaborador
   const employeeRegimes: Record<string, EmployeeContractRegime> = {};
@@ -192,12 +205,12 @@ export default function ScalePlanPreview({
         </div>
       )}
 
-      {/* Barra de Filtro por Setor e Alertas de Pico */}
+      {/* Barra de Filtros: Setor, Turno, Domingos e Feriados */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Filter className="size-4 text-muted-foreground" />
-          <span className="text-xs font-semibold text-muted-foreground uppercase">Filtrar Setor:</span>
           <select
+            aria-label="Filtrar por setor"
             className="admin-select text-xs h-8"
             value={selectedSector}
             onChange={(e) => setSelectedSector(e.target.value)}
@@ -209,6 +222,33 @@ export default function ScalePlanPreview({
               </option>
             ))}
           </select>
+          <select
+            aria-label="Filtrar por turno"
+            className="admin-select text-xs h-8"
+            value={selectedShiftId}
+            onChange={(e) => setSelectedShiftId(e.target.value)}
+          >
+            <option value="all">Todos os Turnos</option>
+            {c.answers.shifts.map((sh) => (
+              <option key={sh.id} value={sh.id}>{sh.name} ({sh.start}–{sh.end})</option>
+            ))}
+          </select>
+          <div className="flex items-center gap-1">
+            {([
+              ['all', 'Todos os dias'],
+              ['sundays', 'Domingos'],
+              ['holidays', 'Feriados'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`bolso-pill text-xs ${dayView === key ? 'selected' : ''}`}
+                onClick={() => setDayView(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {c.answers.peak_hours_start && c.answers.peak_hours_end && (
