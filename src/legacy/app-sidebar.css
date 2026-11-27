@@ -1,6 +1,6 @@
-.sidebar { transition: width .3s ease, flex-basis .3s ease, padding .3s ease; overflow: hidden; }
+.sidebar { display: flex; flex-direction: column; transition: width .3s ease, flex-basis .3s ease, padding .3s ease; overflow-x: hidden; overflow-y: auto; }
 
-.sidebar .sidebar-brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 1px 6px 28px 10px; }
+.sidebar .sidebar-brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 1px 6px 24px 10px; }
 .sidebar .sidebar-logo-wrap { position: relative; width: 110px; flex: 0 1 auto; transition: width .3s ease; }
 .sidebar .sidebar-logo-full, .sidebar .sidebar-logo-icon { display: block; transition: opacity .25s ease, transform .3s ease; }
 .sidebar .sidebar-logo-full { width: 100%; height: auto; object-fit: contain; opacity: 1; transform: scale(1); }
@@ -13,6 +13,13 @@
 .sidebar .nav-item { width: 100%; justify-content: flex-start; height: 36px; }
 .sidebar .utility-nav { display: flex; flex-direction: column; gap: 3px; }
 
+.sidebar-news-wrap { margin-top: auto; padding-top: 16px; }
+.sidebar-news-card { width: 100%; display: flex; flex-direction: column; gap: 5px; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--accent); color: var(--foreground); text-align: left; transition: border-color .18s ease, background .18s ease; }
+.sidebar-news-card:hover { border-color: var(--primary); }
+.sidebar-news-head { display: flex; align-items: center; gap: 6px; color: var(--primary); font-size: 11px; }
+.sidebar-news-title { font-size: 11px; line-height: 1.4; color: var(--foreground); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sidebar-news-cta { font-size: 10px; font-weight: 700; color: var(--primary); }
+
 .sidebar.is-collapsed { width: 72px; flex-basis: 72px; padding: 20px 10px; }
 .sidebar.is-collapsed .sidebar-brand { flex-direction: column; gap: 12px; margin: 1px 0 24px; }
 .sidebar.is-collapsed .sidebar-logo-wrap { width: 36px; }
@@ -20,6 +27,7 @@
 .sidebar.is-collapsed .sidebar-logo-icon { opacity: 1; transform: translateY(-50%) scale(1); }
 .sidebar.is-collapsed .nav-item { justify-content: center; padding: 10px 0; }
 .sidebar.is-collapsed .nav-item span { display: none; }
+.sidebar.is-collapsed .sidebar-news-card { align-items: center; justify-content: center; padding: 10px 0; }
 
 @media (max-width: 800px) {
   .sidebar .sidebar-toggle { display: none; }
@@ -30,4 +38,5 @@
   .sidebar.is-collapsed .sidebar-logo-icon { opacity: 0; transform: translateY(-50%) scale(.9); }
   .sidebar.is-collapsed .nav-item { justify-content: flex-start; padding: 8px 10px; }
   .sidebar.is-collapsed .nav-item span { display: block; }
+  .sidebar.is-collapsed .sidebar-news-card { align-items: flex-start; padding: 11px 12px; }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCheck, Info, Pause, Play, RotateCcw, Send } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -184,6 +184,7 @@ export function WhatsAppPhoneSimulator({
   const [playing, setPlaying] = useState(true);
   const [extraMessages, setExtraMessages] = useState<DemoMessage[]>([]);
   const [draft, setDraft] = useState('');
+  const messagesRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!playing || visibleCount >= cfg.script.length) return;
@@ -194,6 +195,12 @@ export function WhatsAppPhoneSimulator({
   }, [playing, visibleCount, cfg.script.length]);
 
   const displayedMessages = [...cfg.script.slice(0, visibleCount), ...extraMessages];
+
+  useEffect(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, [displayedMessages.length]);
 
   function currentTime() {
     const now = new Date();
@@ -304,7 +311,7 @@ export function WhatsAppPhoneSimulator({
         </div>
 
         {/* Message stream */}
-        <div className="flex max-h-[240px] flex-col gap-2 overflow-y-auto p-3 text-[11.5px] leading-relaxed" aria-live="polite">
+        <div ref={messagesRef} className="flex max-h-[240px] flex-col gap-2 overflow-y-auto p-3 text-[11.5px] leading-relaxed" aria-live="polite">
           {displayedMessages.map((m) => (
             <div
               key={m.id}

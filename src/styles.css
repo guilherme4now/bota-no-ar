@@ -501,10 +501,15 @@
 .workspace-protege-preview h2 { font-size: 18px; margin-bottom: 14px; }
 .workspace-protege-preview > p { color: var(--muted-foreground); font-size: 11px; }
 .legacy-app .public-section .section-label { color: var(--primary); }
+.legacy-app .public-section .pricing-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 1180px; gap: 16px; }
+.legacy-app .public-section .pricing-card { padding: 26px 20px; }
 .legacy-app .public-section .pricing-card.featured { border-color: var(--primary); background: var(--accent); }
 .legacy-app .public-section .pricing-badge { background: var(--primary); color: var(--primary-foreground); }
 .legacy-app .coverage-section { background: var(--accent); border-radius: 0; }
 .entry-dialog.intro-dialog h2 { font-size: 23px; }
+@media(max-width:1100px) {
+  .legacy-app .public-section .pricing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 760px; }
+}
 @media(max-width:800px) {
   .legacy-app .topbar { padding-left: 48px; }
   .legacy-app .workspace-search-trigger { flex: 1; width: auto; max-width: 320px; }
@@ -515,7 +520,7 @@
   .legacy-app .workspace-chat .demo-chat { height: 150px; }
   .workspace-suggestions { justify-content: flex-start; }
   .workspace-contexts .workspace-context { padding-inline: 9px; }
-  .legacy-app .pricing-grid { grid-template-columns: 1fr; max-width: 420px; }
+  .legacy-app .public-section .pricing-grid { grid-template-columns: 1fr; max-width: 420px; }
   .legacy-app .legal-grid { grid-template-columns: 1fr; gap: 32px; }
   .legacy-app .stats-strip { flex-direction: column; gap: 20px; padding: 35px 20px; }
   .legacy-app .public-actions { flex-wrap: wrap; }

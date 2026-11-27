@@ -72,15 +72,10 @@ type OverviewData = Awaited<ReturnType<typeof getAtentaiAccountOverview>>;
 const NAV_ITEMS: Array<{ id: TabKey; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Visão Geral', icon: LayoutDashboard },
   { id: 'profile', label: 'Meu Perfil', icon: UserRound },
-  { id: 'subscription', label: 'Minha Assinatura', icon: Crown },
-  { id: 'billing', label: 'Financeiro & Tokens', icon: CreditCard },
-  { id: 'invoices', label: 'Faturas & Fiscal', icon: Receipt },
-  { id: 'usage', label: 'Meu Consumo', icon: Activity },
-  { id: 'security', label: 'Segurança', icon: Shield },
-  { id: 'preferences', label: 'Notificações', icon: Bell },
-  { id: 'benefits', label: 'Benefícios', icon: Gift },
-  { id: 'timeline', label: 'Linha do Tempo', icon: Clock },
-  { id: 'privacy', label: 'Privacidade (LGPD)', icon: Lock },
+  { id: 'subscription', label: 'Assinatura', icon: Crown },
+  { id: 'billing', label: 'Pagamentos & Tokens', icon: CreditCard },
+  { id: 'security', label: 'Segurança & LGPD', icon: Shield },
+  { id: 'preferences', label: 'Preferências', icon: Bell },
   { id: 'support', label: 'Suporte', icon: LifeBuoy },
 ];
 
@@ -884,8 +879,8 @@ export default function MinhaContaModule({
             </div>
           )}
 
-          {/* 11. PRIVACIDADE LGPD */}
-          {tab === 'privacy' && (
+          {/* 11. PRIVACIDADE LGPD (exibida também dentro de Segurança & LGPD) */}
+          {(tab === 'privacy' || tab === 'security') && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-6">
                 <div>
