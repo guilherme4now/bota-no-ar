@@ -6,6 +6,8 @@ import { ModuleNavigation } from './ModuleNavigation';
 import { BolsoHome } from './BolsoHome';
 import { BolsoShopping } from './BolsoShopping';
 import { BolsoEntryDialog } from './BolsoEntryDialog';
+import { BolsoSmartImport } from './BolsoSmartImport';
+import { WhatsAppPhoneSimulator } from '@/components/WhatsAppPhoneSimulator';
 import { useBolsoRoutine } from './useBolsoRoutine';
 import { validSection } from '@/lib/module-destinations';
 import { lazy, Suspense } from 'react';
@@ -71,6 +73,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
   const [filterStart, setFilterStart] = useState('');
   const [filterEnd, setFilterEnd] = useState('');
   const [showAddEntry, setShowAddEntry] = useState(false);
+  const [showSmartImport, setShowSmartImport] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [savingName, setSavingName] = useState(false);
@@ -156,6 +159,9 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Button type="button" variant="outline" size="sm" onClick={() => setShowSmartImport(true)}>
+            Importar / CSV
+          </Button>
           <button type="button" className="auth-submit" style={{ width: 'auto', padding: '8px 16px', fontSize: 13 }} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
             + Novo lançamento
           </button>
@@ -182,7 +188,11 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
         </div>
       )}
       {routine.error && <p className="auth-error" role="status">{routine.error}</p>}
-      {tab === 'home' && <BolsoHome state={routine.state} update={routine.update} ready={routine.ready} entries={entries || []} onNavigate={setTab} onExpense={(shortcut) => { setEntryDescription(shortcut.description); setShowAddEntry(true); }} onChat={(question) => { setChatQuestion(question); setTab('chat'); }} />}
+      {tab === 'home' && <>
+        <BolsoHome state={routine.state} update={routine.update} ready={routine.ready} entries={entries || []} onNavigate={setTab} onExpense={(shortcut) => { setEntryDescription(shortcut.description); setShowAddEntry(true); }} onChat={(question) => { setChatQuestion(question); setTab('chat'); }} />
+        <WhatsAppPhoneSimulator product="bolso" className="mt-6" />
+      </>}
+      <BolsoSmartImport open={showSmartImport} onOpenChange={setShowSmartImport} existingEntries={entries || []} onImported={loadData} />
       {tab === 'shopping' && <BolsoShopping state={routine.state} update={routine.update} ready={routine.ready} />}
       {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo conversa…</p>}><AgentModule activeOrg={activeOrg} walletOnly initialInput={chatQuestion} /></Suspense>}
       {loading && <p className="loading-text">Carregando...</p>}

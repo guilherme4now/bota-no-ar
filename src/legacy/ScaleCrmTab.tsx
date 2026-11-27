@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { apiFetch } from './lib/api';
 import { CRM_STAGES } from './lib/scaleCrm';
 import ScaleCrmEditor, { type CrmContact } from './ScaleCrmEditor';
+import { ScaleSmartImport } from './ScaleSmartImport';
 import PlatformWhatsAppTab from './PlatformWhatsAppTab';
 export interface ScaleCrmTabProps { companyId: string; unitId: string }
 export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
@@ -14,6 +15,7 @@ export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
   const [stage, setStage] = useState('all');
   const [sectorFilter, setSectorFilter] = useState('all');
   const [editor, setEditor] = useState<{ contact: CrmContact | null } | null>(null);
+  const [showImport, setShowImport] = useState(false);
   const [conversation, setConversation] = useState<CrmContact | null>(null);
   const queryKey = ['scale-crm', companyId, unitId];
   const { data = [], isPending, error, refetch } = useQuery<CrmContact[]>({ queryKey, staleTime: 30000, queryFn: async () => {
@@ -54,7 +56,7 @@ export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
 
   if (conversation) return <div className="scale-crm"><div className="flex flex-wrap items-center gap-3 mb-4"><Button variant="outline" onClick={() => setConversation(null)}>Voltar ao CRM</Button><h3>{conversation.display_name}</h3></div><PlatformWhatsAppTab companyId={companyId} moduleKey="scale" contactPhone={conversation.phone} /></div>;
   return <section className="scale-crm text-foreground">
-    <header className="flex flex-wrap items-center justify-between gap-3 mb-5"><div><span className="module-kicker">Relacionamento com a equipe</span><h3>CRM do Escala 5x2</h3></div><Button onClick={() => setEditor({ contact: null })}><Plus />Funcionário</Button></header>
+    <header className="flex flex-wrap items-center justify-between gap-3 mb-5"><div><span className="module-kicker">Relacionamento com a equipe</span><h3>CRM do Escala 5x2</h3></div><div className="flex items-center gap-2"><Button variant="outline" onClick={() => setShowImport(true)}>Importar CSV</Button><Button onClick={() => setEditor({ contact: null })}><Plus />Funcionário</Button></div></header>
     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">{Object.entries(CRM_STAGES).map(([key, label]) => <Button variant="outline" className={cn('h-auto items-start flex-col p-3', stage === key && 'ring-1 ring-ring')} key={key} onClick={() => setStage(stage === key ? 'all' : key)}><span>{label}</span><strong className="text-xl">{data.filter((c) => (c.scale_crm_records?.[0]?.stage || (c.active ? 'active' : 'inactive')) === key).length}</strong></Button>)}</div>
     <div className="flex flex-wrap gap-3 mb-4">
       <label className="flex flex-1 items-center gap-2 border border-border rounded-md px-3 py-2 bg-background"><Search size={16} /><input className="w-full min-w-0 bg-background text-foreground" aria-label="Buscar funcionário" placeholder="Buscar nome, setor, cargo ou WhatsApp" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
@@ -71,5 +73,6 @@ export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
     <div className="scale-crm-table"><table className="w-full text-sm"><thead><tr><th>Funcionário</th><th>Setor</th><th>Escala</th><th>WhatsApp</th><th>Etapa</th><th>Acompanhamento</th><th>Ações</th></tr></thead><tbody>{rows.map((c) => { const r = c.scale_crm_records?.[0]; return <tr key={c.id}><td><strong>{c.display_name}</strong><small className="block text-muted-foreground">{c.job_title || 'Sem cargo'}</small></td><td><span className="font-medium text-foreground">{getEmployeeSector(c)}</span></td><td><span className="inline-block bg-muted px-2 py-0.5 rounded text-xs">{getEmployeeRegime(c)}</span></td><td>{c.phone ? `+${c.phone}` : 'Não cadastrado'}</td><td>{CRM_STAGES[(r?.stage || (c.active ? 'active' : 'inactive')) as keyof typeof CRM_STAGES]}</td><td>{r?.follow_up_at ? r.follow_up_at.split('-').reverse().join('/') : '—'}</td><td><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label={`Editar ${c.display_name}`} title="Editar ficha" onClick={() => setEditor({ contact: c })}><Pencil /></Button><Button variant="ghost" size="icon" aria-label={`Conversas de ${c.display_name}`} title="Conversas no WhatsApp" disabled={!c.phone} onClick={() => setConversation(c)}><MessageCircle /></Button></div></td></tr>; })}</tbody></table></div>
     {!isPending && !error && rows.length === 0 && <p className="empty-state">{data.length ? 'Nenhum funcionário corresponde à busca.' : 'Nenhum funcionário cadastrado nesta unidade.'}</p>}
     {editor && <ScaleCrmEditor contact={editor.contact} saving={save.isPending} onClose={() => setEditor(null)} onSave={async (values) => { await save.mutateAsync(values); }} />}
+    <ScaleSmartImport open={showImport} onOpenChange={setShowImport} companyId={companyId} unitId={unitId} existingContacts={data} onImported={() => void queryClient.invalidateQueries({ queryKey })} />
   </section>;
 }
