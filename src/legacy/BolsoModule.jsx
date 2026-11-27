@@ -206,7 +206,52 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
       {routine.error && <p className="auth-error" role="status">{routine.error}</p>}
       {tab === 'home' && (
         <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-5">
+            {/* Central conversational bar — Consultor Financeiro & Investimentos */}
+            <form
+              className="rounded-2xl border border-border bg-card p-4 space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setTab('chat');
+              }}
+            >
+              <div>
+                <span className="module-kicker">Consultor Financeiro & Investimentos · Conversa direta</span>
+                <h3 className="text-base font-semibold text-foreground">Bora conversar? Peça conselho ao Atentai no Bolso</h3>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={chatQuestion}
+                  onChange={(e) => setChatQuestion(e.target.value)}
+                  placeholder="Ex.: Onde estou perdendo dinheiro no volume? Ou como investir minha sobra do mês?"
+                  aria-label="Conversar com o consultor financeiro Atentai no Bolso"
+                  className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                />
+                <button type="submit" className="auth-submit" style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
+                  Conversar agora
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Onde estou perdendo dinheiro no volume este mês?',
+                  'Qual a melhor forma de investir minha sobra com segurança?',
+                  'Me ajude a montar minha reserva de emergência',
+                ].map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    className="bolso-pill text-xs"
+                    onClick={() => {
+                      setChatQuestion(q);
+                      setTab('chat');
+                    }}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </form>
             <BolsoHome state={routine.state} update={routine.update} ready={routine.ready} entries={entries || []} onNavigate={setTab} onExpense={(shortcut) => { setEntryDescription(shortcut.description); setShowAddEntry(true); }} onChat={(question) => { setChatQuestion(question); setTab('chat'); }} />
           </div>
           <WhatsAppPhoneSimulator product="bolso" className="xl:sticky xl:top-6" />

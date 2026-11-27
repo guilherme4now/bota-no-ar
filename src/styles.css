@@ -440,11 +440,11 @@
 
 /* Compact workspace: conversation first, secondary details on demand. */
 .legacy-app .app-shell { font-size: 13px; overflow: visible; overflow-x: clip; }
-.topbar-news-pill { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--accent); color: var(--primary); font-size: 12px; font-weight: 600; white-space: nowrap; flex-shrink: 0; transition: border-color .18s ease, background .18s ease; }
-.topbar-news-pill:hover { border-color: var(--primary); }
-.topbar-news-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); flex-shrink: 0; }
+.topbar-news-pill { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--primary); background: var(--accent); color: var(--primary); font-size: 12px; font-weight: 700; white-space: nowrap; flex-shrink: 0; transition: border-color .18s ease, background .18s ease; }
+.topbar-news-pill:hover { background: var(--primary); color: var(--primary-foreground); }
+.topbar-news-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .topbar-news-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: 10px; font-weight: 700; }
-@media (max-width: 600px) { .topbar-news-label { display: none; } .topbar-news-pill { padding: 0 9px; } }
+@media (max-width: 480px) { .topbar-news-pill { padding: 0 9px; font-size: 11px; } }
 .legacy-app .sidebar .nav-item span { font-size: 12px; }
 .legacy-app .sidebar .nav-item { min-height: 36px; border-radius: 6px; }
 .legacy-app .sidebar .nav-item.active { color: var(--primary); background: var(--accent); }

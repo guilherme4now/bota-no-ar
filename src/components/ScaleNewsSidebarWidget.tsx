@@ -223,7 +223,10 @@ export function ScaleNewsSidebarWidget({
                     {CATEGORY_LABEL[item.category] || 'Escala 5x2'} · {item.impact_tag}
                   </span>
                   <span className="text-[11px] text-muted-foreground">
-                    {new Date(item.published_at).toLocaleDateString('pt-BR')}
+                    {(() => {
+                      const d = new Date(item.published_at);
+                      return Number.isNaN(d.getTime()) || d.getFullYear() < 2020 ? 'Atualizado' : d.toLocaleDateString('pt-BR');
+                    })()}
                   </span>
                 </div>
                 <h4 className="text-sm font-semibold text-foreground">{item.title}</h4>

@@ -23,7 +23,7 @@ const FALLBACK_NEWS: ScaleNewsItem[] = [
     impact_tag: 'Jornada 5x2',
     source_url: null,
     effective_date: null,
-    published_at: new Date().toISOString(),
+    published_at: '2026-04-15T12:00:00Z',
   },
   {
     id: 'fallback-2',
@@ -34,7 +34,7 @@ const FALLBACK_NEWS: ScaleNewsItem[] = [
     impact_tag: 'Domingos & Feriados',
     source_url: null,
     effective_date: null,
-    published_at: new Date(Date.now() - 86_400_000 * 3).toISOString(),
+    published_at: '2026-04-10T12:00:00Z',
   },
   {
     id: 'fallback-3',
@@ -45,7 +45,7 @@ const FALLBACK_NEWS: ScaleNewsItem[] = [
     impact_tag: 'Auditoria CLT',
     source_url: null,
     effective_date: null,
-    published_at: new Date(Date.now() - 86_400_000 * 7).toISOString(),
+    published_at: '2026-04-05T12:00:00Z',
   },
 ];
 
