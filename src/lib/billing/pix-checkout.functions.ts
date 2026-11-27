@@ -5,8 +5,8 @@ import { ATENTAI_PLANS_CATALOG, ATENTAI_TOKEN_PACKS_CATALOG } from './stripe-che
 
 function sanitizeOrigin(origin?: string): string {
   const allowed = [
-    process.env.APP_URL,
-    process.env.VITE_APP_URL,
+    process.env["APP_URL"],
+    process.env["VITE_APP_URL"],
     'https://atentai.com.br',
     'https://bota-no-ar.lovable.app',
     'http://localhost:3000',
@@ -24,7 +24,7 @@ function sanitizeOrigin(origin?: string): string {
 }
 
 async function getAbacatePayKey(): Promise<string | null> {
-  if (process.env.ABACATEPAY_API_KEY) return process.env.ABACATEPAY_API_KEY;
+  if (process.env["ABACATEPAY_API_KEY"]) return process.env["ABACATEPAY_API_KEY"];
   try {
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
     const { data } = await supabaseAdmin

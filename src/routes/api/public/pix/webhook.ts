@@ -10,11 +10,11 @@ function validSecret(provided: string | null, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-export const Route = createFileRoute('/api/public/pix/webhook' as never)({
+export const Route = createFileRoute('/api/public/pix/webhook')({
   server: {
     handlers: {
       POST: async ({ request }: { request: Request }) => {
-        const expectedSecret = process.env.ABACATEPAY_WEBHOOK_SECRET || '';
+        const expectedSecret = process.env["ABACATEPAY_WEBHOOK_SECRET"] || '';
         if (!expectedSecret) {
           return new Response(JSON.stringify({ error: 'ABACATEPAY_WEBHOOK_SECRET not configured' }), {
             status: 503,
