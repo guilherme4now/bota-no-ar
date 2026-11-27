@@ -267,10 +267,25 @@ export const handler = (async (req: Request) => {
     }
 
     const nowBr = new Date().toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" });
+    const { data: userProfile } = await client
+      .from("bolso_profiles")
+      .select("display_name")
+      .eq("user_id", userId)
+      .maybeSingle()
+      .then((r: any) => r, () => ({ data: null }));
+    const rawName = String(
+      userProfile?.display_name ||
+      authData.user.user_metadata?.full_name ||
+      authData.user.user_metadata?.name ||
+      ""
+    ).trim();
+    const firstName = rawName ? rawName.split(/\s+/)[0] : "";
+    const userNameLine = firstName ? `NOME DO USUÁRIO: ${firstName} (chame-o pelo primeiro nome de forma natural).\n` : "";
+
     const moduleInstructions = moduleContext === "bolso" ? BOLSO_PROMPT : ESCALA_PROMPT;
     const financeContext = moduleContext === "bolso" ? await buildMonthlyFinanceContext(client) : "";
     const scaleInfo = moduleContext === "escala" ? await buildScaleContext(client, userId) : { text: "", companyId: null, isManager: false };
-    const systemPrompt = `Especialidade auxiliar: ${agent.display_name}.\nDATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${financeContext}${scaleInfo.text}\nLicense: ${agent.license_notice}`;
+    const systemPrompt = `${userNameLine}Especialidade auxiliar: ${agent.display_name}.\nDATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${financeContext}${scaleInfo.text}\nLicense: ${agent.license_notice}`;
     const messages = [
       { role: "system", content: systemPrompt },
       ...conversationHistory.slice(-10).map((h: any) => ({

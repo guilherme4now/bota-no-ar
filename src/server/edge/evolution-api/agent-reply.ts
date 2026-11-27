@@ -318,11 +318,17 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
   try {
     const { data: membership } = userId ? await admin.from('company_members').select('role').eq('company_id', instance.company_id).eq('user_id', userId).maybeSingle() : { data: null };
     const manager = ['owner', 'admin', 'manager'].includes(membership?.role);
+    const { data: userProfile } = userId
+      ? await admin.from('bolso_profiles').select('display_name').eq('user_id', userId).maybeSingle().then((r: any) => r, () => ({ data: null }))
+      : { data: null };
+    const rawName = String(userProfile?.display_name || '').trim();
+    const firstName = rawName ? rawName.split(/\s+/)[0] : '';
+    const userNameLine = firstName ? `NOME DO USUÁRIO: ${firstName} (chame-o pelo primeiro nome de forma natural).\n` : '';
     const nowBr = new Date().toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" });
     const dataContext = moduleKey === "scale"
       ? await buildScaleContext(admin, instance.company_id, employee?.id || null, manager)
       : await buildFinanceContext(admin, userId);
-    const systemPrompt = `DATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${dataContext}\nLicense: ${agent.license_notice ?? ""}`;
+    const systemPrompt = `${userNameLine}DATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${dataContext}\nLicense: ${agent.license_notice ?? ""}`;
     // Every Scale participant consumes the organization's owner's balance, even with
     // an app login. Never charge an employee's personal wallet for team activity.
     const { data: owner, error: ownerError } = moduleKey === 'scale'
