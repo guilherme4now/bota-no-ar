@@ -30,7 +30,7 @@ export function exportScaleAssignmentsCsv(
   const header = 'Data;Colaborador;Inicio;Fim;Intervalo_min;Turno';
   const rows = assignments.map((a) => {
     const name = (employeeNames.get(a.employee_id) || a.employee_id).replace(/;/g, ' ');
-    const shiftLabel = (a.shift_name || a.shift_id || 'Turno').replace(/;/g, ' ');
+    const shiftLabel = (a.shift_id || 'Turno').replace(/;/g, ' ');
     return `${a.date};${name};${a.starts_at};${a.ends_at};${a.break_minutes ?? 0};${shiftLabel}`;
   });
   const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });

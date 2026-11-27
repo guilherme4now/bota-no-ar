@@ -30,7 +30,7 @@ export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
   function getEmployeeSector(c: CrmContact): string {
     const notes = c.scale_crm_records?.[0]?.notes || '';
     const match = notes.match(/\[Setor:\s*([^\]]+)\]/i);
-    return match ? match[1]?.trim() : 'Geral';
+    return match?.[1]?.trim() || 'Geral';
   }
 
   function getEmployeeRegime(c: CrmContact): string {

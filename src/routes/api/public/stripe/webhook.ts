@@ -1,6 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { supabaseAdmin } from '@/integrations/supabase/client.server';
 
 function verifyStripeSignature(payload: string, sigHeader: string | null, secret: string): boolean {
   if (!sigHeader || !secret) return false;
@@ -10,8 +9,8 @@ function verifyStripeSignature(payload: string, sigHeader: string | null, secret
       return idx > 0 ? [p.slice(0, idx).trim(), p.slice(idx + 1).trim()] : ['', ''];
     }),
   );
-  const timestamp = parts.t;
-  const signature = parts.v1;
+  const timestamp = parts['t'];
+  const signature = parts['v1'];
   if (!timestamp || !signature) return false;
 
   const tsNum = Number(timestamp);
@@ -27,11 +26,11 @@ function verifyStripeSignature(payload: string, sigHeader: string | null, secret
   }
 }
 
-export const Route = createFileRoute('/api/public/stripe/webhook' as never)({
+export const Route = createFileRoute('/api/public/stripe/webhook')({
   server: {
     handlers: {
       POST: async ({ request }: { request: Request }) => {
-        const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || '';
+        const webhookSecret = process.env['STRIPE_WEBHOOK_SECRET'] || '';
         const rawBody = await request.text();
         const sig = request.headers.get('stripe-signature');
 
@@ -56,6 +55,7 @@ export const Route = createFileRoute('/api/public/stripe/webhook' as never)({
           return new Response(JSON.stringify({ error: 'Invalid JSON' }), { status: 400 });
         }
 
+        const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
         // Idempotency check
         const { error: claimErr } = await supabaseAdmin
           .from('stripe_webhook_events' as never)

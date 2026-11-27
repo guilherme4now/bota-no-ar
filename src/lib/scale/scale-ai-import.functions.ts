@@ -110,7 +110,7 @@ export const extractCctWithAI = createServerFn({ method: 'POST' })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => extractCctSchema.parse(input))
   .handler(async ({ data }) => {
-    const lovableKey = process.env.LOVABLE_API_KEY?.trim();
+    const lovableKey = process.env['LOVABLE_API_KEY']?.trim();
     if (!lovableKey) {
       return {
         ok: true as const,
@@ -215,7 +215,7 @@ export const extractEmployeesFromPdfWithAI = createServerFn({ method: 'POST' })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => extractEmployeesSchema.parse(input))
   .handler(async ({ data }) => {
-    const lovableKey = process.env.LOVABLE_API_KEY?.trim();
+    const lovableKey = process.env['LOVABLE_API_KEY']?.trim();
     if (!lovableKey) {
       return {
         ok: false as const,

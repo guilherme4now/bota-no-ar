@@ -56,7 +56,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       const name = empMap.get(a.employee_id) || 'Colaborador';
       const start = a.starts_at.slice(11, 16);
       const end = a.ends_at.slice(11, 16);
-      list.push(`• ${name}: ${a.shift_name} (${start}–${end})`);
+      const shiftName = activeCtx.answers.shifts.find(shift => shift.id === a.shift_id)?.name || a.shift_id;
+      list.push(`• ${name}: ${shiftName} (${start}–${end})`);
       byDate.set(a.date, list);
     }
     const sortedDates = Array.from(byDate.keys()).sort();
@@ -244,6 +245,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   }
 
   const { context: c, plans } = query.data;
+  const activeCtx = previewContext || c;
   const effectiveMode = c.answers.planning_mode || planningMode;
   const effectiveMonth = c.answers.planning_month || selectedMonth;
   const currentMonthLabel = monthOptions.find((m) => m.value === selectedMonth)?.label || selectedMonth;

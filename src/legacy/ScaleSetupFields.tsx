@@ -336,10 +336,11 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
      const nextShifts = { ...a.employee_shifts };
      for (const id of ids) {
        if (nextShifts[id] && nextShifts[id].length > 0) continue;
-       if (a.shifts.length === 0) continue;
+       const firstShift = a.shifts[0];
+       if (!firstShift) continue;
        const sector = configs[id]?.sector || a.sectors[0] || 'Geral';
        const sectorMatches = a.shifts.filter((s) => s.sector === sector).map((s) => s.id);
-       nextShifts[id] = sectorMatches.length > 0 ? sectorMatches : [a.shifts[0].id];
+       nextShifts[id] = sectorMatches.length > 0 ? sectorMatches : [firstShift.id];
      }
      return nextShifts;
    };

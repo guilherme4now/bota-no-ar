@@ -62,13 +62,14 @@ export function ScaleSmartImport({
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    if (lines.length === 0) {
+    const firstLine = lines[0];
+    if (!firstLine) {
       setRows([]);
       return;
     }
 
-    const delimiter = detectDelimiter(lines[0]);
-    const hasHeader = /nome|cargo|setor|departamento|turno|jornada|telefone|whatsapp/i.test(lines[0]);
+    const delimiter = detectDelimiter(firstLine);
+    const hasHeader = /nome|cargo|setor|departamento|turno|jornada|telefone|whatsapp/i.test(firstLine);
     const dataLines = hasHeader ? lines.slice(1) : lines;
 
     const parsed: ParsedEmployee[] = dataLines.map((line, idx) => {

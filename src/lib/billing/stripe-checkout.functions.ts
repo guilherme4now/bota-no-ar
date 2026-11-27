@@ -19,8 +19,8 @@ export const ATENTAI_TOKEN_PACKS_CATALOG = {
 
 function sanitizeOrigin(origin?: string): string {
   const allowed = [
-    process.env.APP_URL,
-    process.env.VITE_APP_URL,
+    process.env['APP_URL'],
+    process.env['VITE_APP_URL'],
     'https://atentai.com.br',
     'https://bota-no-ar.lovable.app',
     'http://localhost:3000',
@@ -41,7 +41,7 @@ function sanitizeOrigin(origin?: string): string {
 }
 
 async function getStripeSecretKey(): Promise<string | null> {
-  if (process.env.STRIPE_SECRET_KEY) return process.env.STRIPE_SECRET_KEY;
+  if (process.env['STRIPE_SECRET_KEY']) return process.env['STRIPE_SECRET_KEY'];
   try {
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
     const { data } = await supabaseAdmin
@@ -75,7 +75,7 @@ export const createAtentaiTokenCheckout = createServerFn({ method: 'POST' })
     }
 
     const pack = ATENTAI_TOKEN_PACKS_CATALOG[data.packId];
-    let finalPriceCents = pack.priceCents;
+    let finalPriceCents: number = pack.priceCents;
 
     // Authoritative server-side coupon lookup
     if (data.couponCode) {

@@ -38,7 +38,7 @@ function parseDateIso(raw: string): string {
   const s = raw.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
   const br = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
-  if (br) {
+  if (br?.[1] && br[2] && br[3]) {
     const day = br[1].padStart(2, '0');
     const month = br[2].padStart(2, '0');
     const year = br[3].length === 2 ? `20${br[3]}` : br[3];
@@ -103,13 +103,14 @@ export function BolsoSmartImport({
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    if (lines.length === 0) {
+    const firstLine = lines[0];
+    if (!firstLine) {
       setRows([]);
       return;
     }
 
-    const delimiter = detectDelimiter(lines[0]);
-    const firstCols = lines[0].toLowerCase();
+    const delimiter = detectDelimiter(firstLine);
+    const firstCols = firstLine.toLowerCase();
     const hasHeader = /data|descri|valor|tipo|categ|date|amount/.test(firstCols);
     const dataLines = hasHeader ? lines.slice(1) : lines;
 

@@ -102,7 +102,7 @@ function relationshipDuration(createdAt: string): string {
 export interface MinhaContaModuleProps {
   userId: string;
   email: string;
-  activeOrg?: unknown;
+  activeOrg?: { company_id: string; role?: string } | null | undefined;
   onNavigate: (view: string, section?: string) => void;
   onSaved: (name: string) => void;
   onSignOut?: () => void;
@@ -545,7 +545,7 @@ export default function MinhaContaModule({
                     ['state', 'Estado', 'text'],
                     ['postal_code', 'CEP', 'text'],
                     ['country', 'País', 'text'],
-                  ].map(([key, label, type]) => (
+                  ].map(([key = '', label, type]) => (
                     <label key={key} className="flex flex-col gap-1.5 text-xs">
                       <span className="font-medium text-foreground">{label}</span>
                       <input

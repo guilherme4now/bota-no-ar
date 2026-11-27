@@ -296,7 +296,7 @@ export const getAdminRevenueSummary = createServerFn({ method: 'GET' })
       .filter((l) => l.kind === 'recharge')
       .reduce((sum, l) => sum + Math.max(0, Number(l.tokens ?? 0)), 0);
 
-    const stripeConfigured = Boolean(process.env.STRIPE_SECRET_KEY);
+    const stripeConfigured = Boolean(process.env['STRIPE_SECRET_KEY']);
 
     return {
       mrrCents,

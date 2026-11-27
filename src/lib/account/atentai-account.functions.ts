@@ -96,7 +96,7 @@ export const getAtentaiAccountOverview = createServerFn({ method: 'GET' })
 
     const authUser = authRes.data?.user;
     const meta = (authUser?.user_metadata ?? {}) as Record<string, unknown>;
-    const metaDetails = (meta.atentai_account_details ?? {}) as Partial<AtentaiAccountDetails>;
+    const metaDetails = (meta['atentai_account_details'] ?? {}) as Partial<AtentaiAccountDetails>;
     const dbDetails = (detailsRes?.data ?? null) as Partial<AtentaiAccountDetails> | null;
 
     const preferences: AtentaiAccountPreferences = {
@@ -107,8 +107,8 @@ export const getAtentaiAccountOverview = createServerFn({ method: 'GET' })
 
     const details: AtentaiAccountDetails = {
       avatar_url: dbDetails?.avatar_url ?? metaDetails.avatar_url ?? '',
-      full_name: dbDetails?.full_name ?? metaDetails.full_name ?? (typeof meta.full_name === 'string' ? meta.full_name : ''),
-      display_name: dbDetails?.display_name ?? metaDetails.display_name ?? (typeof meta.name === 'string' ? meta.name : ''),
+      full_name: dbDetails?.full_name ?? metaDetails.full_name ?? (typeof meta['full_name'] === 'string' ? meta['full_name'] : ''),
+      display_name: dbDetails?.display_name ?? metaDetails.display_name ?? (typeof meta['name'] === 'string' ? meta['name'] : ''),
       phone: dbDetails?.phone ?? metaDetails.phone ?? '',
       tax_id: dbDetails?.tax_id ?? metaDetails.tax_id ?? '',
       birth_date: dbDetails?.birth_date ?? metaDetails.birth_date ?? '',
@@ -344,7 +344,7 @@ export const exportAtentaiPersonalDataLgpd = createServerFn({ method: 'POST' })
         email: authRes.data?.user?.email ?? null,
         created_at: authRes.data?.user?.created_at ?? null,
         last_sign_in_at: authRes.data?.user?.last_sign_in_at ?? null,
-        details: authRes.data?.user?.user_metadata?.atentai_account_details ?? null,
+        details: authRes.data?.user?.user_metadata?.['atentai_account_details'] ?? null,
       },
       subscriptions: subRes.data ?? [],
       ledger: ledgerRes.data ?? [],

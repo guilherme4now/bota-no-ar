@@ -54,3 +54,4 @@ use the editor.
 - Agent inference shares an atomic prepaid input/output reservation in both channels; settle against reported usage, keep ambiguous calls reserved for reconciliation, and never let legacy monthly quotas block a credited balance. Scale WhatsApp charges the verified company owner rather than employees' personal balances.
 
 - Personal profile edits reuse the owner-scoped Bolso profile endpoint; account email remains auth-owned and contact phone never connects WhatsApp. Show organization connection details only to managers, separately from personal contact data.
+- Legacy JSX modules imported by TypeScript expose matching adjacent declaration files so strict typing remains enabled without moving browser-only code into SSR.
