@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, startOfWeek, parseISO } from 'date-fns';
-import { CalendarDays, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
+import { CalendarDays, Download, Printer, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { analyzePlan, weekDates, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
 import { generateMonthlyPlan, getAvailableMonthOptions, type MonthlyPlanResult } from '@/lib/scale-monthly';
+import { exportScaleAssignmentsCsv } from '@/lib/scale-holidays';
 import { apiFetch } from './lib/api';
 import ScaleCoverageEditor from './ScaleCoverageEditor';
 import ScalePlanPreview from './ScalePlanPreview';
@@ -374,16 +375,35 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             }}
           />
 
-          {stored?.status !== 'published' && (
-            <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-border">
-              <Button variant="outline" disabled={busy} onClick={() => setConfirmation('save')}>
-                <Save className="size-4 mr-2" /> Salvar Proposta
-              </Button>
-              <Button disabled={busy || preview.issues.length > 0} onClick={() => setConfirmation('publish')}>
-                <Send className="size-4 mr-2" /> Publicar Escala
-              </Button>
-            </div>
-          )}
+          <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-border">
+            {stored?.status !== 'published' && (
+              <>
+                <Button variant="outline" disabled={busy} onClick={() => setConfirmation('save')}>
+                  <Save className="size-4 mr-2" /> Salvar Proposta
+                </Button>
+                <Button disabled={busy || preview.issues.length > 0} onClick={() => setConfirmation('publish')}>
+                  <Send className="size-4 mr-2" /> Publicar Escala
+                </Button>
+              </>
+            )}
+            <Button
+              variant="outline"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => {
+                const map = new Map((activeCtx.employees || []).map((e) => [e.id, e.display_name]));
+                exportScaleAssignmentsCsv(preview.assignments, map);
+              }}
+            >
+              <Download className="size-4 mr-2" /> Exportar Excel (CSV)
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => window.print()}
+            >
+              <Printer className="size-4 mr-2" /> Imprimir / PDF
+            </Button>
+          </div>
 
           {confirmation && (
             <div className="border border-border bg-muted/30 rounded-lg p-4 mt-5 space-y-3">
