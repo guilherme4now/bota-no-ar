@@ -149,6 +149,33 @@ export const Route = createFileRoute('/api/public/stripe/webhook')({
           }
         }
 
+        if (event.type === 'customer.subscription.deleted' || event.type === 'invoice.payment_failed') {
+          const obj = event.data?.object;
+          const metaUserId = String(obj?.metadata?.user_id || obj?.subscription_details?.metadata?.user_id || '');
+          const nextStatus = event.type === 'customer.subscription.deleted' ? 'canceled' : 'past_due';
+          if (metaUserId) {
+            await supabaseAdmin
+              .from('user_subscriptions' as never)
+              .update({ status: nextStatus, updated_at: new Date().toISOString() } as never)
+              .eq('user_id', metaUserId)
+              .then((r) => r, () => null);
+          }
+        }
+
+        if (event.type === 'invoice.paid') {
+          const obj = event.data?.object;
+          const metaUserId = String(obj?.metadata?.user_id || obj?.subscription_details?.metadata?.user_id || '');
+          if (metaUserId) {
+            const nowIso = new Date().toISOString();
+            const nextMonthIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
+            await supabaseAdmin
+              .from('user_subscriptions' as never)
+              .update({ status: 'active', current_period_end: nextMonthIso, updated_at: nowIso } as never)
+              .eq('user_id', metaUserId)
+              .then((r) => r, () => null);
+          }
+        }
+
         return new Response(JSON.stringify({ received: true }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },

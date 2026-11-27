@@ -3,7 +3,8 @@ import { useServerFn } from '@tanstack/react-start';
 import { apiFetch } from './lib/api';
 import { Button } from '@/components/ui/button';
 import { useTokenBalance } from './TokenBalanceModule';
-import { ATENTAI_PLANS_CATALOG, createAtentaiPlanCheckout } from '@/lib/billing/stripe-checkout.functions';
+import { ATENTAI_PLANS_CATALOG, createAtentaiBillingPortal, createAtentaiPlanCheckout } from '@/lib/billing/stripe-checkout.functions';
+import { createAtentaiPixCheckout } from '@/lib/billing/pix-checkout.functions';
 
 function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -39,6 +40,26 @@ export default function SubscriptionModule({ onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showPlans, setShowPlans] = useState(false);
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [portalNotice, setPortalNotice] = useState('');
+  const openPortal = useServerFn(createAtentaiBillingPortal);
+
+  async function handleOpenBillingPortal() {
+    setPortalBusy(true);
+    setPortalNotice('');
+    try {
+      const res = await openPortal({ data: { origin: window.location.origin } });
+      if (res.ok && res.url) {
+        window.location.assign(res.url);
+        return;
+      }
+      setPortalNotice(res.message || 'Não foi possível abrir o portal da assinatura.');
+    } catch {
+      setPortalNotice('Não foi possível conectar ao portal agora.');
+    } finally {
+      setPortalBusy(false);
+    }
+  }
 
   useEffect(() => {
     async function load() {
@@ -166,24 +187,16 @@ export default function SubscriptionModule({ onNavigate }) {
             </div>
             <SubIcon name="arrow" size={18} />
           </button>
-          {isTestMode ? (
-            <div className="sub-action-card sub-action-disabled">
-              <span className="sub-action-icon"><SubIcon name="alert" size={20} /></span>
-              <div>
-                <strong>Cancelar assinatura</strong>
-                <span>Não há assinatura ativa para cancelar</span>
-              </div>
+          <button className="sub-action-card" disabled={portalBusy} onClick={() => void handleOpenBillingPortal()}>
+            <span className="sub-action-icon"><SubIcon name="alert" size={20} /></span>
+            <div>
+              <strong>{portalBusy ? 'Abrindo portal…' : 'Gerenciar ou cancelar assinatura'}</strong>
+              <span>Cartão, faturas e cancelamento em 1 clique na Stripe</span>
             </div>
-          ) : (
-            <div className="sub-action-card sub-action-disabled">
-              <span className="sub-action-icon"><SubIcon name="alert" size={20} /></span>
-              <div>
-                <strong>Cancelar assinatura</strong>
-                <span>Em breve</span>
-              </div>
-            </div>
-          )}
+            <SubIcon name="arrow" size={18} />
+          </button>
         </div>
+        {portalNotice && <div className="auth-message" style={{ marginTop: 12 }} role="status">{portalNotice}</div>}
       </section>
 
       {showPlans && <PlansModal plans={plans} currentPlanId={subscription?.plan_id} onClose={() => setShowPlans(false)} />}
@@ -193,6 +206,7 @@ export default function SubscriptionModule({ onNavigate }) {
 
 function PlansModal({ plans, currentPlanId, onClose }) {
   const startPlanCheckout = useServerFn(createAtentaiPlanCheckout);
+  const startPixCheckout = useServerFn(createAtentaiPixCheckout);
   const [busyPlan, setBusyPlan] = useState(null);
   const [notice, setNotice] = useState('');
 
@@ -204,11 +218,13 @@ function PlansModal({ plans, currentPlanId, onClose }) {
     { key: 'combo_total', name: ATENTAI_PLANS_CATALOG.combo_total.name, price_cents: ATENTAI_PLANS_CATALOG.combo_total.priceCents, desc: 'Todos os 3 módulos (economia de R$ 38/mês)' },
   ];
 
-  async function handleSelectPlan(planKey) {
-    setBusyPlan(planKey);
+  async function handleSelectPlan(planKey, method = 'stripe') {
+    setBusyPlan(`${method}:${planKey}`);
     setNotice('');
     try {
-      const res = await startPlanCheckout({ data: { planId: planKey, origin: window.location.origin } });
+      const res = method === 'pix'
+        ? await startPixCheckout({ data: { kind: 'subscription', itemId: planKey, origin: window.location.origin } })
+        : await startPlanCheckout({ data: { planId: planKey, origin: window.location.origin } });
       if (res.ok && res.url) {
         window.location.assign(res.url);
         return;
@@ -223,28 +239,38 @@ function PlansModal({ plans, currentPlanId, onClose }) {
 
   return (
     <div className="auth-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="auth-card" style={{ width: 'min(100%, 560px)' }}>
+      <section className="auth-card" style={{ width: 'min(100%, 580px)' }}>
         <button className="auth-close" onClick={onClose} aria-label="Fechar">×</button>
         <div className="auth-heading">
           <h2 style={{ fontSize: 20 }}>Planos e Upgrade</h2>
-          <p>Escolha seu plano ou faça upgrade a qualquer momento. Os módulos são liberados automaticamente após o pagamento.</p>
+          <p>Escolha seu plano ou faça upgrade no Cartão (Stripe) ou no PIX. Os módulos são liberados automaticamente.</p>
         </div>
         {notice && <div className="auth-message" style={{ marginBottom: 14 }} role="status">{notice}</div>}
         <div className="admin-list">
           {catalogList.map((p) => (
             <div key={p.key} className="admin-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ flex: 1, minWidth: 200 }}>
+              <div style={{ flex: 1, minWidth: 180 }}>
                 <span className="row-title">{p.name}</span>
                 <span className="row-sub">{formatBRL(p.price_cents)}/mês · {p.desc}</span>
               </div>
-              <Button
-                size="sm"
-                variant={p.key === 'combo_total' || p.key === 'scale' ? 'default' : 'outline'}
-                disabled={busyPlan !== null}
-                onClick={() => void handleSelectPlan(p.key)}
-              >
-                {busyPlan === p.key ? 'Abrindo…' : 'Assinar / Upgrade'}
-              </Button>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  size="sm"
+                  variant={p.key === 'combo_total' || p.key === 'scale' ? 'default' : 'outline'}
+                  disabled={busyPlan !== null}
+                  onClick={() => void handleSelectPlan(p.key, 'pix')}
+                >
+                  {busyPlan === `pix:${p.key}` ? 'PIX…' : 'PIX'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busyPlan !== null}
+                  onClick={() => void handleSelectPlan(p.key, 'stripe')}
+                >
+                  {busyPlan === `stripe:${p.key}` ? 'Abrindo…' : 'Cartão'}
+                </Button>
+              </div>
             </div>
           ))}
         </div>

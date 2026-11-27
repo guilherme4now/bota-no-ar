@@ -182,3 +182,62 @@ export const createAtentaiPlanCheckout = createServerFn({ method: 'POST' })
 
     return { ok: true as const, url: body.url };
   });
+
+const portalSchema = z.object({
+  origin: z.string().optional(),
+});
+
+export const createAtentaiBillingPortal = createServerFn({ method: 'POST' })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => portalSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    const stripeKey = await getStripeSecretKey();
+    if (!stripeKey) {
+      return {
+        ok: false as const,
+        message: 'Stripe pronta para ativação. Adicione STRIPE_SECRET_KEY para liberar o portal de gerenciamento e cancelamento.',
+      };
+    }
+
+    const email = String(context.claims?.email || '');
+    if (!email) {
+      return { ok: false as const, message: 'Não foi possível localizar o e-mail da sua conta na Stripe.' };
+    }
+
+    // Look up Stripe customer by authenticated user email
+    const searchRes = await fetch(
+      `https://api.stripe.com/v1/customers?email=${encodeURIComponent(email)}&limit=1`,
+      { headers: { Authorization: `Bearer ${stripeKey}` } },
+    );
+    const searchBody = (await searchRes.json().catch(() => ({}))) as { data?: Array<{ id: string }> };
+    const customerId = searchBody.data?.[0]?.id;
+    if (!customerId) {
+      return {
+        ok: false as const,
+        message: 'Nenhuma assinatura ativa na Stripe encontrada para este e-mail ainda.',
+      };
+    }
+
+    const returnOrigin = sanitizeOrigin(data.origin);
+    const params = new URLSearchParams();
+    params.set('customer', customerId);
+    params.set('return_url', `${returnOrigin}/#/subscription`);
+
+    const portalRes = await fetch('https://api.stripe.com/v1/billing_portal/sessions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${stripeKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: params.toString(),
+    });
+    const portalBody = (await portalRes.json().catch(() => ({}))) as { url?: string; error?: { message?: string } };
+    if (!portalRes.ok || !portalBody.url) {
+      return {
+        ok: false as const,
+        message: portalBody.error?.message || 'Não foi possível abrir o portal da Stripe agora.',
+      };
+    }
+
+    return { ok: true as const, url: portalBody.url };
+  });

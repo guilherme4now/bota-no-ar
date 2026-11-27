@@ -5,6 +5,7 @@ import { apiFetch } from './lib/api';
 import Icon from './Icon';
 import { Button } from '@/components/ui/button';
 import { createAtentaiTokenCheckout } from '@/lib/billing/stripe-checkout.functions';
+import { createAtentaiPixCheckout } from '@/lib/billing/pix-checkout.functions';
 
 function formatTokens(n) {
   return Number(n ?? 0).toLocaleString('pt-BR');
@@ -75,18 +76,28 @@ export default function TokenBalanceModule({ onNavigate }) {
   const [buyingPackId, setBuyingPackId] = useState(null);
   const [checkoutNotice, setCheckoutNotice] = useState('');
   const startCheckout = useServerFn(createAtentaiTokenCheckout);
+  const startPixCheckout = useServerFn(createAtentaiPixCheckout);
 
-  async function handleBuyPackage(pkgId) {
-    setBuyingPackId(pkgId);
+  async function handleBuyPackage(pkgId, method = 'stripe') {
+    setBuyingPackId(`${method}:${pkgId}`);
     setCheckoutNotice('');
     try {
-      const res = await startCheckout({
-        data: {
-          packId: pkgId,
-          couponCode: coupon?.code || couponCode.trim() || undefined,
-          origin: window.location.origin,
-        },
-      });
+      const res = method === 'pix'
+        ? await startPixCheckout({
+            data: {
+              kind: 'token_pack',
+              itemId: pkgId,
+              couponCode: coupon?.code || couponCode.trim() || undefined,
+              origin: window.location.origin,
+            },
+          })
+        : await startCheckout({
+            data: {
+              packId: pkgId,
+              couponCode: coupon?.code || couponCode.trim() || undefined,
+              origin: window.location.origin,
+            },
+          });
       if (res.ok && res.url) {
         window.location.assign(res.url);
         return;
@@ -213,13 +224,23 @@ export default function TokenBalanceModule({ onNavigate }) {
                   <span className="token-package-price">{formatBRL(pkg.priceCents)}</span>
                 )}
                 <p>{pkg.desc}</p>
-                <Button
-                  variant={pkg.popular ? 'default' : 'outline'}
-                  disabled={buyingPackId !== null}
-                  onClick={() => void handleBuyPackage(pkg.id)}
-                >
-                  {buyingPackId === pkg.id ? 'Abrindo checkout…' : 'Comprar com Stripe'}
-                </Button>
+                <div className="flex flex-col gap-2 w-full">
+                  <Button
+                    variant={pkg.popular ? 'default' : 'outline'}
+                    disabled={buyingPackId !== null}
+                    onClick={() => void handleBuyPackage(pkg.id, 'pix')}
+                  >
+                    {buyingPackId === `pix:${pkg.id}` ? 'Gerando PIX…' : 'Pagar no PIX'}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={buyingPackId !== null}
+                    onClick={() => void handleBuyPackage(pkg.id, 'stripe')}
+                  >
+                    {buyingPackId === `stripe:${pkg.id}` ? 'Abrindo cartão…' : 'Cartão (Stripe)'}
+                  </Button>
+                </div>
               </div>
             );
           })}
