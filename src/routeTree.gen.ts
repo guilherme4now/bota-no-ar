@@ -14,6 +14,7 @@ import { Route as PrivacidadeRouteImport } from './routes/privacidade'
 import { Route as ProtegeRouteImport } from './routes/protege'
 import { Route as TermosRouteImport } from './routes/termos'
 import { Route as ApiPublicFnSplatRouteImport } from './routes/api/public/fn/$'
+import { Route as ApiPublicStripeWebhookRouteImport } from './routes/api/public/stripe/webhook'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,6 +41,11 @@ const ApiPublicFnSplatRoute = ApiPublicFnSplatRouteImport.update({
   path: '/api/public/fn/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicStripeWebhookRoute = ApiPublicStripeWebhookRouteImport.update({
+  id: '/api/public/stripe/webhook',
+  path: '/api/public/stripe/webhook',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -47,6 +53,7 @@ export interface FileRoutesByFullPath {
   '/protege': typeof ProtegeRoute
   '/termos': typeof TermosRoute
   '/api/public/fn/$': typeof ApiPublicFnSplatRoute
+  '/api/public/stripe/webhook': typeof ApiPublicStripeWebhookRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -54,6 +61,7 @@ export interface FileRoutesByTo {
   '/protege': typeof ProtegeRoute
   '/termos': typeof TermosRoute
   '/api/public/fn/$': typeof ApiPublicFnSplatRoute
+  '/api/public/stripe/webhook': typeof ApiPublicStripeWebhookRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -62,12 +70,25 @@ export interface FileRoutesById {
   '/protege': typeof ProtegeRoute
   '/termos': typeof TermosRoute
   '/api/public/fn/$': typeof ApiPublicFnSplatRoute
+  '/api/public/stripe/webhook': typeof ApiPublicStripeWebhookRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/privacidade' | '/protege' | '/termos' | '/api/public/fn/$'
+  fullPaths:
+    | '/'
+    | '/privacidade'
+    | '/protege'
+    | '/termos'
+    | '/api/public/fn/$'
+    | '/api/public/stripe/webhook'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/privacidade' | '/protege' | '/termos' | '/api/public/fn/$'
+  to:
+    | '/'
+    | '/privacidade'
+    | '/protege'
+    | '/termos'
+    | '/api/public/fn/$'
+    | '/api/public/stripe/webhook'
   id:
     | '__root__'
     | '/'
@@ -75,6 +96,7 @@ export interface FileRouteTypes {
     | '/protege'
     | '/termos'
     | '/api/public/fn/$'
+    | '/api/public/stripe/webhook'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -83,6 +105,7 @@ export interface RootRouteChildren {
   ProtegeRoute: typeof ProtegeRoute
   TermosRoute: typeof TermosRoute
   ApiPublicFnSplatRoute: typeof ApiPublicFnSplatRoute
+  ApiPublicStripeWebhookRoute: typeof ApiPublicStripeWebhookRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -122,6 +145,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicFnSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/stripe/webhook': {
+      id: '/api/public/stripe/webhook'
+      path: '/api/public/stripe/webhook'
+      fullPath: '/api/public/stripe/webhook'
+      preLoaderRoute: typeof ApiPublicStripeWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -131,6 +161,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProtegeRoute: ProtegeRoute,
   TermosRoute: TermosRoute,
   ApiPublicFnSplatRoute: ApiPublicFnSplatRoute,
+  ApiPublicStripeWebhookRoute: ApiPublicStripeWebhookRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
