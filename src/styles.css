@@ -515,6 +515,10 @@
   .legacy-app .workspace-chat .demo-chat { height: 150px; }
   .workspace-suggestions { justify-content: flex-start; }
   .workspace-contexts .workspace-context { padding-inline: 9px; }
+  .legacy-app .pricing-grid { grid-template-columns: 1fr; max-width: 420px; }
+  .legacy-app .legal-grid { grid-template-columns: 1fr; gap: 32px; }
+  .legacy-app .stats-strip { flex-direction: column; gap: 20px; padding: 35px 20px; }
+  .legacy-app .public-actions { flex-wrap: wrap; }
 }
 @media(prefers-reduced-motion:reduce) { .legacy-app .workspace-chat .demo-chat { scroll-behavior: auto; } }
 
