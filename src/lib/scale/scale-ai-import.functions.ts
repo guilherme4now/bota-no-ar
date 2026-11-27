@@ -32,10 +32,23 @@ export interface ExtractedCctDocument {
   legalNotice: string;
 }
 
-const extractCctSchema = z.object({
-  documentName: z.string().trim().min(1).max(160),
-  textContent: z.string().trim().min(30).max(120_000),
-});
+export interface ExtractedEmployeeRecord {
+  display_name: string;
+  job_title: string;
+  sector: string;
+  shift: string;
+  phone: string;
+  notes?: string;
+}
+
+const extractCctSchema = z
+  .object({
+    documentName: z.string().trim().min(1).max(160),
+    textContent: z.string().max(120_000).optional().default(''),
+    fileBase64: z.string().max(7_000_000).optional(),
+    mimeType: z.string().max(100).optional(),
+  })
+  .refine((d) => d.textContent.trim().length >= 30 || Boolean(d.fileBase64), 'Envie um PDF ou texto da convenção.');
 
 function heuristicExtractCct(documentName: string, text: string): ExtractedCctDocument {
   const findLine = (regex: RegExp, fallback = 'Não identificado no texto — validar manualmente') => {
@@ -99,13 +112,17 @@ export const extractCctWithAI = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const lovableKey = process.env.LOVABLE_API_KEY?.trim();
     if (!lovableKey) {
-      return { ok: true as const, aiPowered: false, result: heuristicExtractCct(data.documentName, data.textContent) };
+      return {
+        ok: true as const,
+        aiPowered: false,
+        result: heuristicExtractCct(data.documentName, data.textContent || ''),
+      };
     }
 
     try {
-      const prompt = `Você é um auditor trabalhista brasileiro. Analise EXCLUSIVAMENTE o texto abaixo da Convenção Coletiva / documento trabalhista e extraia os dados reais em JSON válido.
+      const prompt = `Você é um auditor trabalhista brasileiro. Analise EXCLUSIVAMENTE o documento abaixo (Convenção Coletiva / documento trabalhista) e extraia os dados reais em JSON válido.
 REGRAS INEGOCIÁVEIS:
-- NUNCA invente exigências legais ou valores que não estejam no texto. Se não constar, escreva "Não informado no documento".
+- NUNCA invente exigências legais ou valores que não estejam no documento. Se não constar, escreva "Não informado no documento".
 - Para cada regra extraída, cite a cláusula exata de origem no campo "clause".
 - Marque "needsLegalReview": true quando houver ambiguidade ou necessidade de validação jurídica/contábil.
 
@@ -119,10 +136,17 @@ Retorne SOMENTE JSON no formato:
   "rules": [
     { "id": "1", "topic": "jornada|intervalo|domingos|feriados|adicionais|folga_compensatoria|piso_salarial|reajuste|outra", "title": "...", "summary": "...", "clause": "Cláusula X", "needsLegalReview": true }
   ]
-}
+}`;
 
-DOCUMENTO (${data.documentName}):
-${data.textContent.slice(0, 35000)}`;
+      const userContent: unknown = data.fileBase64
+        ? [
+            { type: 'text', text: `${prompt}\n\nDOCUMENTO ANEXADO: ${data.documentName}` },
+            {
+              type: 'image_url',
+              image_url: { url: `data:${data.mimeType || 'application/pdf'};base64,${data.fileBase64}` },
+            },
+          ]
+        : `${prompt}\n\nDOCUMENTO (${data.documentName}):\n${data.textContent.slice(0, 35000)}`;
 
       const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
         method: 'POST',
@@ -134,13 +158,17 @@ ${data.textContent.slice(0, 35000)}`;
           model: 'google/gemini-2.5-flash',
           temperature: 0.1,
           response_format: { type: 'json_object' },
-          messages: [{ role: 'user', content: prompt }],
+          messages: [{ role: 'user', content: userContent }],
         }),
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(30000),
       });
 
       if (!resp.ok) {
-        return { ok: true as const, aiPowered: false, result: heuristicExtractCct(data.documentName, data.textContent) };
+        return {
+          ok: true as const,
+          aiPowered: false,
+          result: heuristicExtractCct(data.documentName, data.textContent || ''),
+        };
       }
 
       const json = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
@@ -169,6 +197,77 @@ ${data.textContent.slice(0, 35000)}`;
 
       return { ok: true as const, aiPowered: true, result };
     } catch {
-      return { ok: true as const, aiPowered: false, result: heuristicExtractCct(data.documentName, data.textContent) };
+      return {
+        ok: true as const,
+        aiPowered: false,
+        result: heuristicExtractCct(data.documentName, data.textContent || ''),
+      };
+    }
+  });
+
+const extractEmployeesSchema = z.object({
+  documentName: z.string().trim().min(1).max(160),
+  fileBase64: z.string().min(20).max(7_000_000),
+  mimeType: z.string().max(100).default('application/pdf'),
+});
+
+export const extractEmployeesFromPdfWithAI = createServerFn({ method: 'POST' })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => extractEmployeesSchema.parse(input))
+  .handler(async ({ data }) => {
+    const lovableKey = process.env.LOVABLE_API_KEY?.trim();
+    if (!lovableKey) {
+      return {
+        ok: false as const,
+        message: 'Leitura automática de PDF requer LOVABLE_API_KEY configurada no servidor. Para CSV/TXT use o importador direto.',
+        employees: [] as ExtractedEmployeeRecord[],
+      };
+    }
+
+    try {
+      const prompt = `Extraia a lista de funcionários, cargos, setores/departamentos, turnos/jornadas e telefones (se houver) deste documento (escala antiga, espelho de ponto ou lista de equipe).
+NUNCA invente funcionários. Retorne SOMENTE JSON no formato:
+{
+  "employees": [
+    { "display_name": "Nome Completo", "job_title": "Cargo", "sector": "Setor", "shift": "5x2_8h48", "phone": "" }
+  ]
+}`;
+
+      const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${lovableKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'google/gemini-2.5-flash',
+          temperature: 0.1,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: `${prompt}\n\nARQUIVO: ${data.documentName}` },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:${data.mimeType};base64,${data.fileBase64}` },
+                },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+
+      if (!resp.ok) {
+        return { ok: false as const, message: 'Não foi possível ler o PDF com IA agora.', employees: [] };
+      }
+      const json = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const parsed = JSON.parse(json.choices?.[0]?.message?.content || '{}') as {
+        employees?: ExtractedEmployeeRecord[];
+      };
+      return { ok: true as const, employees: parsed.employees ?? [] };
+    } catch {
+      return { ok: false as const, message: 'Erro ao interpretar o PDF.', employees: [] };
     }
   });

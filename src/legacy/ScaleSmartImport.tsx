@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { AlertTriangle, Check, FileSpreadsheet, Upload, X } from 'lucide-react';
+import { useServerFn } from '@tanstack/react-start';
+import { AlertTriangle, Check, FileSpreadsheet, LoaderCircle, Upload, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { apiFetch } from './lib/api';
 import type { CrmContact } from './ScaleCrmEditor';
+import { extractEmployeesFromPdfWithAI } from '@/lib/scale/scale-ai-import.functions';
 
 type ParsedEmployee = {
   rowIndex: number;
@@ -47,8 +49,10 @@ export function ScaleSmartImport({
   existingContacts: CrmContact[];
   onImported: () => void;
 }) {
+  const extractPdf = useServerFn(extractEmployeesFromPdfWithAI);
   const [rows, setRows] = useState<ParsedEmployee[]>([]);
   const [rawText, setRawText] = useState('');
+  const [readingPdf, setReadingPdf] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
 
@@ -103,6 +107,55 @@ export function ScaleSmartImport({
 
   async function handleFileChange(file: File | undefined) {
     if (!file) return;
+    setFeedback('');
+    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+      if (file.size > 5 * 1024 * 1024) {
+        setFeedback('O PDF deve ter no máximo 5 MB.');
+        return;
+      }
+      setReadingPdf(true);
+      try {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        const res = await extractPdf({
+          data: { documentName: file.name, fileBase64: btoa(binary), mimeType: 'application/pdf' },
+        });
+        if (!res.ok) {
+          setFeedback(res.message);
+          return;
+        }
+        const mapped: ParsedEmployee[] = res.employees.map((e, idx) => {
+          const phone = normalizePhone(e.phone || '');
+          const isDuplicate = existingContacts.some(
+            (c) =>
+              c.display_name.trim().toLowerCase() === (e.display_name || '').trim().toLowerCase() ||
+              (phone && c.phone && c.phone.replace(/\D/g, '') === phone),
+          );
+          return {
+            rowIndex: idx + 1,
+            selected: !isDuplicate && (e.display_name || '').trim().length >= 2,
+            display_name: (e.display_name || '').slice(0, 120),
+            job_title: (e.job_title || 'Colaborador').slice(0, 80),
+            sector: (e.sector || 'Geral').slice(0, 60),
+            shift: (e.shift || '5x2_8h48').slice(0, 60),
+            phone,
+            isDuplicate,
+            issues: (e.display_name || '').trim().length < 2 ? ['Nome inválido'] : [],
+          };
+        });
+        setRows(mapped);
+        if (mapped.length === 0) setFeedback('Nenhum colaborador identificado no PDF.');
+      } catch {
+        setFeedback('Não foi possível interpretar o PDF.');
+      } finally {
+        setReadingPdf(false);
+      }
+      return;
+    }
     const text = await file.text();
     setRawText(text);
     parseText(text);
@@ -171,11 +224,11 @@ export function ScaleSmartImport({
 
         <div className="space-y-4">
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs font-medium hover:bg-muted">
-            <Upload className="h-4 w-4" />
-            <span>Selecionar CSV / TXT</span>
+            {readingPdf ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+            <span>{readingPdf ? 'Lendo PDF com IA…' : 'Selecionar PDF / CSV / TXT'}</span>
             <input
               type="file"
-              accept=".csv,.txt,.tsv"
+              accept=".pdf,.csv,.txt,.tsv"
               className="hidden"
               onChange={(e) => void handleFileChange(e.target.files?.[0])}
             />

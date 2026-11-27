@@ -21,6 +21,7 @@ export function ScaleCctImporter({
   const runExtract = useServerFn(extractCctWithAI);
   const [docName, setDocName] = useState('');
   const [rawText, setRawText] = useState('');
+  const [pdfPayload, setPdfPayload] = useState<{ base64: string; mimeType: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [extracted, setExtracted] = useState<ExtractedCctDocument | null>(null);
@@ -28,20 +29,36 @@ export function ScaleCctImporter({
 
   async function handleFile(file: File | undefined) {
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setError('O arquivo deve ter no máximo 5 MB.');
+      return;
+    }
     setDocName(file.name);
     setError('');
     setSavedNotice('');
+    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      setPdfPayload({ base64: btoa(binary), mimeType: 'application/pdf' });
+      setRawText('');
+      return;
+    }
+    setPdfPayload(null);
     try {
       const text = await file.text();
       setRawText(text);
     } catch {
-      setError('Não foi possível ler o arquivo. Se for PDF escaneado, cole o texto da convenção abaixo.');
+      setError('Não foi possível ler o arquivo.');
     }
   }
 
   async function handleAnalyze() {
-    if (rawText.trim().length < 30) {
-      setError('Cole o texto da convenção coletiva ou envie um arquivo com pelo menos 30 caracteres.');
+    if (!pdfPayload && rawText.trim().length < 30) {
+      setError('Envie um PDF ou cole o texto da convenção coletiva (mínimo 30 caracteres).');
       return;
     }
     setLoading(true);
@@ -52,6 +69,7 @@ export function ScaleCctImporter({
         data: {
           documentName: docName || 'Convencao-Coletiva.txt',
           textContent: rawText.trim(),
+          ...(pdfPayload ? { fileBase64: pdfPayload.base64, mimeType: pdfPayload.mimeType } : {}),
         },
       });
       setExtracted(res.result);
@@ -109,10 +127,10 @@ export function ScaleCctImporter({
           <div className="flex flex-wrap items-center gap-2">
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs font-medium hover:bg-muted">
               <Upload className="h-4 w-4" />
-              <span>Selecionar documento (.txt, .csv)</span>
+              <span>Selecionar documento (.pdf, .txt, .csv)</span>
               <input
                 type="file"
-                accept=".txt,.csv,.md"
+                accept=".pdf,.txt,.csv,.md"
                 className="hidden"
                 onChange={(e) => void handleFile(e.target.files?.[0])}
               />
@@ -129,7 +147,7 @@ export function ScaleCctImporter({
           />
 
           <div className="flex justify-end">
-            <Button type="button" size="sm" disabled={loading || rawText.trim().length < 30} onClick={() => void handleAnalyze()}>
+            <Button type="button" size="sm" disabled={loading || (!pdfPayload && rawText.trim().length < 30)} onClick={() => void handleAnalyze()}>
               {loading ? <><LoaderCircle className="h-4 w-4 animate-spin" /> Analisando cláusulas…</> : 'Extrair regras com IA'}
             </Button>
           </div>

@@ -496,6 +496,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       {specialDates && (
         <ScaleSpecialDatesEditor
           answers={c.answers}
+          employees={c.employees}
           saving={busy}
           onClose={() => setSpecialDates(false)}
           onSave={async (dates) => {
