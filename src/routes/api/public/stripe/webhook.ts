@@ -102,6 +102,51 @@ export const Route = createFileRoute('/api/public/stripe/webhook')({
               } as never);
             }
           }
+
+          if (userId && meta.kind === 'subscription') {
+            const planKey = String(meta.plan_key || '');
+            const { data: memberships } = await supabaseAdmin
+              .from('company_members' as never)
+              .select('company_id')
+              .eq('user_id', userId)
+              .in('role', ['owner', 'admin'])
+              .limit(1)
+              .then((r) => r, () => ({ data: [] }));
+
+            const companyId = Array.isArray(memberships) && memberships[0] ? (memberships[0] as any).company_id : null;
+            if (companyId) {
+              const enableWallet = ['wallet', 'combo', 'combo_total'].includes(planKey);
+              const enableScale = ['scale', 'combo', 'combo_total'].includes(planKey);
+              if (enableWallet) {
+                await supabaseAdmin
+                  .from('company_modules' as never)
+                  .upsert({ company_id: companyId, module_key: 'wallet', enabled: true } as never, { onConflict: 'company_id,module_key' })
+                  .then((r) => r, () => null);
+              }
+              if (enableScale) {
+                await supabaseAdmin
+                  .from('company_modules' as never)
+                  .upsert({ company_id: companyId, module_key: 'scale', enabled: true } as never, { onConflict: 'company_id,module_key' })
+                  .then((r) => r, () => null);
+              }
+            }
+
+            const nowIso = new Date().toISOString();
+            const nextMonthIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
+            await supabaseAdmin
+              .from('user_subscriptions' as never)
+              .upsert(
+                {
+                  user_id: userId,
+                  status: 'active',
+                  current_period_start: nowIso,
+                  current_period_end: nextMonthIso,
+                  updated_at: nowIso,
+                } as never,
+                { onConflict: 'user_id' },
+              )
+              .then((r) => r, () => null);
+          }
         }
 
         return new Response(JSON.stringify({ received: true }), {

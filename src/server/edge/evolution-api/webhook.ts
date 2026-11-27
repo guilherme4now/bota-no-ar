@@ -96,7 +96,11 @@ async function saveMessages(admin: AdminClient, instance: InstanceRow, data: unk
   const rows = [];
   const inboundTexts: { phone: string; text: string }[] = [];
   for (const item of asList(data)) {
-    const remoteJid = typeof item?.key?.remoteJid === "string" ? item.key.remoteJid : "";
+    const rawRemoteJid = typeof item?.key?.remoteJid === "string" ? item.key.remoteJid : "";
+    const remoteJid =
+      rawRemoteJid.endsWith("@lid") && typeof item?.key?.remoteJidAlt === "string" && item.key.remoteJidAlt
+        ? item.key.remoteJidAlt
+        : rawRemoteJid;
     const messageId = typeof item?.key?.id === "string" ? item.key.id : "";
     if (!messageId || !remoteJid) continue;
     if (remoteJid.endsWith("@g.us") || remoteJid === "status@broadcast") continue;

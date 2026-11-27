@@ -228,14 +228,14 @@ function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAcce
         const profileRes = await apiFetch('/bolso/profile', { method: 'POST', body: JSON.stringify({ display_name: displayName.trim() || 'Eu', onboarding_completed: true, onboarding_step: 'done' }) });
         if (!profileRes.ok) throw new Error('Não conseguimos salvar seu nome. Tente novamente.');
         clearOnboardingDraft();
-        onCreated('home');
+        onCreated('bolso');
       } else {
         if (!companyName.trim() || !unitName.trim()) throw new Error('Preencha os campos.');
         const companyId = await createOrg(companyName.trim(), unitName.trim());
         await setModule(companyId, 'scale', true);
-        await setModule(companyId, 'wallet', plan === 'combo');
+        await setModule(companyId, 'wallet', plan === 'combo' || plan === 'combo_total');
         clearOnboardingDraft();
-        onCreated('home');
+        onCreated(plan === 'scale' ? 'scale' : 'home');
       }
     } catch (err) { setError(err.message || 'Não foi possível configurar sua conta. Tente novamente.'); }
     finally { setLoading(false); }

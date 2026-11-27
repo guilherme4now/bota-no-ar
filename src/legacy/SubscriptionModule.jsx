@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
+import { useServerFn } from '@tanstack/react-start';
 import { apiFetch } from './lib/api';
 import { Button } from '@/components/ui/button';
 import { useTokenBalance } from './TokenBalanceModule';
+import { ATENTAI_PLANS_CATALOG, createAtentaiPlanCheckout } from '@/lib/billing/stripe-checkout.functions';
 
 function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -190,32 +192,61 @@ export default function SubscriptionModule({ onNavigate }) {
 }
 
 function PlansModal({ plans, currentPlanId, onClose }) {
+  const startPlanCheckout = useServerFn(createAtentaiPlanCheckout);
+  const [busyPlan, setBusyPlan] = useState(null);
+  const [notice, setNotice] = useState('');
+
+  const catalogList = [
+    { key: 'wallet', name: ATENTAI_PLANS_CATALOG.wallet.name, price_cents: ATENTAI_PLANS_CATALOG.wallet.priceCents, desc: 'Finanças pessoais + WhatsApp + IA' },
+    { key: 'scale', name: ATENTAI_PLANS_CATALOG.scale.name, price_cents: ATENTAI_PLANS_CATALOG.scale.priceCents, desc: 'Escala 5x2 CLT + CRM + WhatsApp da equipe' },
+    { key: 'protege', name: ATENTAI_PLANS_CATALOG.protege.name, price_cents: ATENTAI_PLANS_CATALOG.protege.priceCents, desc: 'Antigolpe + Cofre patrimonial privado' },
+    { key: 'combo', name: ATENTAI_PLANS_CATALOG.combo.name, price_cents: ATENTAI_PLANS_CATALOG.combo.priceCents, desc: 'Bolso + Escala 5x2 (economia de R$ 19/mês)' },
+    { key: 'combo_total', name: ATENTAI_PLANS_CATALOG.combo_total.name, price_cents: ATENTAI_PLANS_CATALOG.combo_total.priceCents, desc: 'Todos os 3 módulos (economia de R$ 38/mês)' },
+  ];
+
+  async function handleSelectPlan(planKey) {
+    setBusyPlan(planKey);
+    setNotice('');
+    try {
+      const res = await startPlanCheckout({ data: { planId: planKey, origin: window.location.origin } });
+      if (res.ok && res.url) {
+        window.location.assign(res.url);
+        return;
+      }
+      setNotice(res.message || 'Não foi possível iniciar o upgrade agora.');
+    } catch {
+      setNotice('Não foi possível conectar ao checkout.');
+    } finally {
+      setBusyPlan(null);
+    }
+  }
+
   return (
     <div className="auth-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="auth-card" style={{ width: 'min(100%, 520px)' }}>
+      <section className="auth-card" style={{ width: 'min(100%, 560px)' }}>
         <button className="auth-close" onClick={onClose} aria-label="Fechar">×</button>
         <div className="auth-heading">
-          <h2 style={{ fontSize: 20 }}>Planos disponíveis</h2>
-          <p>Os pagamentos serão habilitados após o período de testes. Por enquanto, o modo de homologação continua liberado sem cobrança.</p>
+          <h2 style={{ fontSize: 20 }}>Planos e Upgrade</h2>
+          <p>Escolha seu plano ou faça upgrade a qualquer momento. Os módulos são liberados automaticamente após o pagamento.</p>
         </div>
+        {notice && <div className="auth-message" style={{ marginBottom: 14 }} role="status">{notice}</div>}
         <div className="admin-list">
-          {plans?.map((p) => (
-            <div key={p.id} className="admin-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
-              <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <span className="row-title">{p.name}</span>
-                  <span className="row-sub">{formatBRL(p.price_cents)}/mês · {p.monthly_message_quota} mensagens · {p.monthly_token_quota.toLocaleString('pt-BR')} tokens</span>
-                </div>
-                {currentPlanId === p.id && <span className="demo-status approved">Plano atual</span>}
+          {catalogList.map((p) => (
+            <div key={p.key} className="admin-row" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ flex: 1, minWidth: 200 }}>
+                <span className="row-title">{p.name}</span>
+                <span className="row-sub">{formatBRL(p.price_cents)}/mês · {p.desc}</span>
               </div>
-              {p.features?.length > 0 && (
-                <ul style={{ margin: 0, padding: '0 0 0 16px', listStyle: 'disc', color: '#b8cad8', fontSize: 11, lineHeight: 1.6 }}>
-                  {p.features.map((f, i) => <li key={i}>{f}</li>)}
-                </ul>
-              )}
+              <Button
+                size="sm"
+                variant={p.key === 'combo_total' || p.key === 'scale' ? 'default' : 'outline'}
+                disabled={busyPlan !== null}
+                onClick={() => void handleSelectPlan(p.key)}
+              >
+                {busyPlan === p.key ? 'Abrindo…' : 'Assinar / Upgrade'}
+              </Button>
             </div>
           ))}
-          {(!plans || plans.length === 0) && <p className="empty-state">Nenhum plano disponível.</p>}
         </div>
       </section>
     </div>

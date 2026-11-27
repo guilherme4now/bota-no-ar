@@ -37,6 +37,18 @@ function withCountryCode(digits: string): string {
   return digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
 }
 
+function sameBrazilianPhone(aRaw: string, bRaw: string): boolean {
+  const a = withCountryCode(digitsOnly(aRaw));
+  const b = withCountryCode(digitsOnly(bRaw));
+  if (!a || !b) return false;
+  if (a === b) return true;
+  // Handle Brazilian 9th-digit discrepancy (55 + DDD + 8 digits vs 55 + DDD + 9 + 8 digits)
+  if (a.startsWith("55") && b.startsWith("55") && a.slice(0, 4) === b.slice(0, 4) && a.slice(-8) === b.slice(-8)) {
+    return (a.length === 12 && b.length === 13) || (a.length === 13 && b.length === 12);
+  }
+  return false;
+}
+
 function formatBRL(cents: number): string {
   return (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
@@ -52,7 +64,7 @@ export async function findUserIdByPhone(admin: AdminClient, phone: string): Prom
     .select("user_id, phone")
     .like("phone", `%${phone.slice(-8)}%`);
   if (error) throw error;
-  const match = (data ?? []).find((row: { phone: string | null }) => withCountryCode(digitsOnly(row.phone ?? "")) === phone);
+  const match = (data ?? []).find((row: { phone: string | null }) => sameBrazilianPhone(row.phone ?? "", phone));
   return match?.user_id ?? null;
 }
 
@@ -132,16 +144,77 @@ async function loadRecentHistory(admin: AdminClient, instanceId: string, phone: 
 }
 
 async function askModel(
+  admin: AdminClient,
   systemPrompt: string,
   history: Array<{ role: "user" | "assistant"; content: string }>,
   userText: string,
   outputBudget: number
 ): Promise<ModelAnswer> {
-  // Lovable AI Gateway (no provider key needed).
+  const messages = [...history, { role: "user" as const, content: userText.slice(0, 4000) }];
+
+  // Check if Admin Hub has an active default AI provider (OpenAI, Gemini, Claude, Groq, OpenRouter)
+  const { data: activeProvider } = await admin
+    .from("platform_ai_providers")
+    .select("provider_key, api_key, default_model, base_url, markup_multiplier")
+    .eq("is_enabled", true)
+    .eq("is_default", true)
+    .maybeSingle()
+    .then((r: any) => r, () => ({ data: null }));
+
+  if (activeProvider?.api_key && activeProvider?.base_url) {
+    const baseUrl = String(activeProvider.base_url).replace(/\/$/, "");
+    const mult = Math.max(1, Number(activeProvider.markup_multiplier ?? 1));
+    if (activeProvider.provider_key === "anthropic") {
+      const res = await fetch(`${baseUrl}/messages`, {
+        method: "POST",
+        headers: {
+          "x-api-key": activeProvider.api_key,
+          "anthropic-version": "2023-06-01",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: activeProvider.default_model,
+          max_tokens: outputBudget,
+          system: systemPrompt,
+          messages,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error?.message || `Anthropic HTTP ${res.status}`);
+      const reply = (body.content || []).map((c: any) => c.text || "").join("");
+      if (!reply.trim()) throw new Error("Empty model reply");
+      return {
+        reply,
+        inputTokens: Math.round((body.usage?.input_tokens ?? 0) * mult),
+        outputTokens: Math.round((body.usage?.output_tokens ?? 0) * mult),
+      };
+    }
+
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${activeProvider.api_key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: activeProvider.default_model,
+        max_tokens: outputBudget,
+        messages: [{ role: "system", content: systemPrompt }, ...messages],
+      }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message || `Provider HTTP ${res.status}`);
+    const reply = body.choices?.[0]?.message?.content || "";
+    if (!reply.trim()) throw new Error("Empty model reply");
+    return {
+      reply,
+      inputTokens: Math.round((body.usage?.prompt_tokens ?? 0) * mult),
+      outputTokens: Math.round((body.usage?.completion_tokens ?? 0) * mult),
+    };
+  }
+
+  // Fallback: Lovable AI Gateway
   const data: any = await generateResponse({
     model: "openai/gpt-6-astra",
     instructions: systemPrompt,
-    input: [...history, { role: "user", content: userText.slice(0, 4000) }],
+    input: messages,
     max_output_tokens: outputBudget,
   } as any);
   const reply = (data?.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
@@ -185,10 +258,18 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
   let employee = null;
   if (moduleKey === 'scale') {
     const normalized = normalizeEmployeePhone(phone);
-    const { data, error } = await admin.from('scale_employees').select('id,user_id').eq('company_id', instance.company_id).eq('phone', normalized).eq('active', true).limit(2);
+    const tail = digitsOnly(normalized || phone).slice(-8);
+    const { data, error } = await admin
+      .from('scale_employees')
+      .select('id,user_id,phone')
+      .eq('company_id', instance.company_id)
+      .eq('active', true)
+      .like('phone', `%${tail}%`)
+      .limit(10);
     if (error) throw error;
+    const matches = (data ?? []).filter((row: { phone: string | null }) => sameBrazilianPhone(row.phone ?? '', phone));
     // Multiple unit matches must never be guessed; manager can resolve the duplicate.
-    if (data?.length === 1) employee = data[0];
+    if (matches.length === 1) employee = matches[0];
     if (!userId && employee?.user_id) userId = employee.user_id;
   }
   if (!userId && !employee) {
@@ -255,7 +336,7 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
       client: admin, userId: usageUser, agentSlug: agent.slug,
       inputText: systemPrompt + JSON.stringify([...history, { role: 'user', content: text.slice(0, 4000) }]),
       maxOutputTokens: 800,
-      generate: (outputBudget) => askModel(systemPrompt, history, text, outputBudget),
+      generate: (outputBudget) => askModel(admin, systemPrompt, history, text, outputBudget),
     });
     const finalReply = moduleKey === 'scale'
       ? normalizeAgentText(await processScaleAgentActions(admin, instance.company_id, manager, answer.reply))
