@@ -605,3 +605,48 @@
   .legacy-app .personal-profile-trigger { padding: 2px; }
   .personal-profile { margin-top: 20px; }
 }
+
+/* Corporate A4 Landscape Print / PDF Export for Escala 5x2 */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+  .sidebar,
+  .topbar,
+  .module-navigation,
+  .bolso-pills,
+  .intro-entry,
+  .protection-mobile-nav,
+  aside[aria-label*="Simulador"],
+  button,
+  select {
+    display: none !important;
+  }
+  .app-shell,
+  .main-content,
+  .module-shell {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    background: #fff !important;
+    color: #111 !important;
+  }
+  .scale-crm-table {
+    overflow: visible !important;
+    border: 1px solid #ccc !important;
+  }
+  .scale-crm-table table {
+    font-size: 10px !important;
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+  .scale-crm-table th,
+  .scale-crm-table td {
+    padding: 6px 8px !important;
+    border: 1px solid #d4d4d8 !important;
+    color: #111 !important;
+  }
+}

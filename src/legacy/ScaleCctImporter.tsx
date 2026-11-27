@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from '@/components/ui/button';
 import {
   extractCctWithAI,
+  saveApprovedCctRules,
   type ExtractedCctDocument,
   type ExtractedCctRule,
 } from '@/lib/scale/scale-ai-import.functions';
@@ -19,6 +20,8 @@ export function ScaleCctImporter({
   companyId: string;
 }) {
   const runExtract = useServerFn(extractCctWithAI);
+  const saveCctFn = useServerFn(saveApprovedCctRules);
+  const [savingApproval, setSavingApproval] = useState(false);
   const [docName, setDocName] = useState('');
   const [rawText, setRawText] = useState('');
   const [pdfPayload, setPdfPayload] = useState<{ base64: string; mimeType: string } | null>(null);
@@ -88,13 +91,16 @@ export function ScaleCctImporter({
     });
   }
 
-  function handleApproveRules() {
+  async function handleApproveRules() {
     if (!extracted) return;
     const approved: ExtractedCctRule[] = extracted.rules.filter((r) => r.approved);
     if (approved.length === 0) {
       setError('Marque pelo menos uma regra revisada para aprovar.');
       return;
     }
+    setSavingApproval(true);
+    setError('');
+    setSavedNotice('');
     try {
       const key = `atentai:cct:${companyId}`;
       localStorage.setItem(
@@ -105,9 +111,27 @@ export function ScaleCctImporter({
           approvedAt: new Date().toISOString(),
         }),
       );
-      setSavedNotice(`${approved.length} regra(s) da convenção aprovada(s) e registrada(s) com referência de cláusula.`);
+      const res = await saveCctFn({
+        data: {
+          companyId,
+          documentName: extracted.documentName,
+          unionName: extracted.unionName,
+          category: extracted.category,
+          territory: extracted.territory,
+          validity: extracted.validity,
+          salaryFloor: extracted.salaryFloor,
+          rules: approved,
+        },
+      });
+      if (!res.ok) {
+        setError(res.message);
+      } else {
+        setSavedNotice(res.message);
+      }
     } catch {
-      setError('Não foi possível salvar as regras aprovadas neste navegador.');
+      setError('Não foi possível salvar as regras aprovadas agora.');
+    } finally {
+      setSavingApproval(false);
     }
   }
 
@@ -200,8 +224,8 @@ export function ScaleCctImporter({
                 <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
                   <X className="h-4 w-4" /> Fechar
                 </Button>
-                <Button type="button" size="sm" onClick={handleApproveRules}>
-                  <Check className="h-4 w-4" /> Aprovar regras selecionadas
+                <Button type="button" size="sm" disabled={savingApproval} onClick={() => void handleApproveRules()}>
+                  <Check className="h-4 w-4" /> {savingApproval ? 'Salvando…' : 'Aprovar regras selecionadas'}
                 </Button>
               </div>
             </div>

@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+.git-credentials
 
 # Logs
 logs

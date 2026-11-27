@@ -271,3 +271,76 @@ NUNCA invente funcionários. Retorne SOMENTE JSON no formato:
       return { ok: false as const, message: 'Erro ao interpretar o PDF.', employees: [] };
     }
   });
+
+const saveCctSchema = z.object({
+  companyId: z.string().uuid(),
+  documentName: z.string().trim().min(1).max(160),
+  unionName: z.string().trim().min(1).max(160),
+  category: z.string().max(160).optional().default(''),
+  territory: z.string().max(160).optional().default(''),
+  validity: z.string().max(160).optional().default(''),
+  salaryFloor: z.string().max(160).optional().default(''),
+  rules: z.array(
+    z.object({
+      id: z.string(),
+      topic: z.string(),
+      title: z.string(),
+      summary: z.string(),
+      clause: z.string(),
+      needsLegalReview: z.boolean(),
+      approved: z.boolean(),
+    }),
+  ),
+});
+
+export const saveApprovedCctRules = createServerFn({ method: 'POST' })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => saveCctSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    const userId = context.userId;
+
+    // Verify user belongs to this company as manager/admin/owner
+    const { data: membership } = await supabaseAdmin
+      .from('company_memberships' as never)
+      .select('role')
+      .eq('company_id', data.companyId)
+      .eq('user_id', userId)
+      .maybeSingle()
+      .then((r) => r, () => ({ data: null }));
+
+    const role = (membership as { role?: string } | null)?.role;
+    if (!role || !['owner', 'admin', 'manager'].includes(role)) {
+      return { ok: false as const, persistedToDb: false, message: 'Apenas gestores autorizados podem aprovar regras da CCT.' };
+    }
+
+    const { error } = await supabaseAdmin
+      .from('scale_cct_rules' as never)
+      .insert({
+        company_id: data.companyId,
+        document_name: data.documentName,
+        union_name: data.unionName,
+        category: data.category,
+        territory: data.territory,
+        validity: data.validity,
+        salary_floor: data.salaryFloor,
+        rules: data.rules,
+        approved_by: userId,
+        approved_at: new Date().toISOString(),
+      } as never)
+      .then((r) => r, () => ({ error: new Error('table_missing') }));
+
+    if (error) {
+      return {
+        ok: true as const,
+        persistedToDb: false,
+        message: 'Regras aprovadas localmente. Execute a migration 0002_scale_cct_rules.sql no Supabase para sincronizar entre todos os gestores.',
+      };
+    }
+
+    return {
+      ok: true as const,
+      persistedToDb: true,
+      message: `${data.rules.length} regra(s) da Convenção Coletiva salva(s) no banco para sua empresa.`,
+    };
+  });
