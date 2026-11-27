@@ -5,7 +5,11 @@ import { CRM_STAGES, normalizeEmployeePhone } from './lib/scaleCrm';
 export const SCALE_REGIMES = {
   '5x2_8h48': 'Escala 5x2 (8h48/dia · 44h semanais)',
   '5x2_8h': 'Escala 5x2 (8h/dia · 40h semanais)',
-  'scale_6h': 'Escala de 6 horas diárias',
+  '5x2_36h': 'Escala 5x2 (7h12/dia · 36h semanais)',
+  'scale_6h': 'Escala de 6 horas diárias (30h/sem)',
+  'part_time_26h': 'Tempo Parcial CLT Art. 58-A (26h/sem)',
+  'part_time_30h': 'Tempo Parcial CLT Art. 58-A (30h/sem)',
+  'scale_4x3_36h': 'Escala 4x3 (9h/dia · 36h semanais)',
   'scale_12x36': 'Escala 12x36 (12h de trabalho · 36h de folga)',
   'custom': 'Personalizada',
 } as const;

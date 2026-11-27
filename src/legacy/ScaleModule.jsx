@@ -121,7 +121,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
           <span className="module-kicker">Gestão de equipe</span>
           <h2>Atentai Escala 5x2</h2>
         </div>
-        {units && units.length > 0 && <select value={selectedUnit} onChange={(e) => setSelectedUnit(e.target.value)} className="admin-select" style={{ height: 36 }}><option value="">Selecione a unidade...</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>}
+        {units && units.length > 0 && <select value={selectedUnit} onChange={(e) => setSelectedUnit(e.target.value)} className="admin-select" style={{ minHeight: 38 }}><option value="">Selecione a unidade...</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>}
       </div>
       {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma unidade cadastrada. Peça ao administrador para criar uma unidade.</p>}

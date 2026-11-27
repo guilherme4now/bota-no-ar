@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { WEEK_DAYS, shiftMinutes, type SetupAnswers } from '@/lib/scale-setup';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
+import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { SCALE_REGIMES } from './ScaleCrmEditor';
 
 export interface SetupEmployee { id:string; display_name:string; job_title:string; active:boolean; phone:string|null; sector?: string; regime?: string }
@@ -370,7 +371,7 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
              {isSelected && <Button type="button" variant="outline" size="sm" onClick={()=>onPreference(e.id)}>Preferência de folga</Button>}
            </div>
            {isSelected && (
-             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 pt-2 border-t border-border/50 pl-6">
+             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 pt-2 border-t border-border/50 sm:pl-6">
                <label className="text-xs">
                  Setor do Colaborador:
                  <select
@@ -394,10 +395,17 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
                    className="admin-select w-full mt-1 text-xs"
                    value={empConfig.regime}
                    onChange={(ev) => {
-                     const regime = ev.target.value as any;
-                     const daily_hours = regime === 'scale_6h' ? 6 : regime === '5x2_8h' ? 8 : regime === 'scale_12x36' ? 12 : 8.8;
-                     const weekly_hours = regime === 'scale_6h' ? 30 : regime === '5x2_8h' ? 40 : 44;
-                     set('employees_config', { ...a.employees_config, [e.id]: { ...empConfig, regime, daily_hours, weekly_hours } });
+                     const regime = ev.target.value as SetupAnswers['employees_config'][string]['regime'];
+                     const preset = DEFAULT_REGIMES[regime] ?? DEFAULT_REGIMES['5x2_8h48']!;
+                     set('employees_config', {
+                       ...a.employees_config,
+                       [e.id]: {
+                         ...empConfig,
+                         regime,
+                         daily_hours: preset.dailyHours,
+                         weekly_hours: preset.weeklyHours,
+                       },
+                     });
                    }}
                  >
                    {Object.entries(SCALE_REGIMES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}

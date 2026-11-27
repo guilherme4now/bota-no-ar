@@ -158,7 +158,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
             <button type="button" className="bolso-name-edit" onClick={startEditName}>Editar nome</button>
           )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <Button type="button" variant="outline" size="sm" onClick={() => setShowSmartImport(true)}>
             Importar / CSV
           </Button>

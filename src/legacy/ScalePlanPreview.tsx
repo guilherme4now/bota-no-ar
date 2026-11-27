@@ -78,10 +78,10 @@ export default function ScalePlanPreview({
     }
   }
 
-  // Auditoria de Conformidade CLT / Regras
+  // Auditoria de Conformidade CLT / Regras (sempre sobre todas as datas do período)
   const unionAudit = auditUnionCompliance(
     summary.assignments,
-    dates,
+    rawDates,
     allEmployees,
     employeeRegimes,
     c.rules
@@ -211,7 +211,7 @@ export default function ScalePlanPreview({
           <Filter className="size-4 text-muted-foreground" />
           <select
             aria-label="Filtrar por setor"
-            className="admin-select text-xs h-8"
+            className="admin-select text-xs"
             value={selectedSector}
             onChange={(e) => setSelectedSector(e.target.value)}
           >
@@ -224,7 +224,7 @@ export default function ScalePlanPreview({
           </select>
           <select
             aria-label="Filtrar por turno"
-            className="admin-select text-xs h-8"
+            className="admin-select text-xs"
             value={selectedShiftId}
             onChange={(e) => setSelectedShiftId(e.target.value)}
           >

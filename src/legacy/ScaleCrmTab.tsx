@@ -37,10 +37,15 @@ export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
     const notes = c.scale_crm_records?.[0]?.notes || '';
     const match = notes.match(/\[Escala:\s*([^\]]+)\]/i);
     const code = match ? match[1]?.trim() : '5x2_8h48';
-    if (code === '5x2_8h48') return '5x2 (8h48)';
-    if (code === '5x2_8h') return '5x2 (8h)';
+    if (code === '5x2_8h48') return '5x2 (44h)';
+    if (code === '5x2_8h') return '5x2 (40h)';
+    if (code === '5x2_36h') return '5x2 (36h)';
     if (code === 'scale_6h') return '6h diárias';
+    if (code === 'part_time_26h') return 'Parcial 26h';
+    if (code === 'part_time_30h') return 'Parcial 30h';
+    if (code === 'scale_4x3_36h') return '4x3 (36h)';
     if (code === 'scale_12x36') return '12x36';
+    if (code === 'custom') return 'Personalizada';
     return '5x2 Padrão';
   }
 
