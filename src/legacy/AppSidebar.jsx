@@ -3,10 +3,9 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import Icon from './Icon';
 import logoLight from '@/assets/atentai-logo-light.webp.asset.json';
-import { ScaleNewsSidebarWidget } from '@/components/ScaleNewsSidebarWidget';
 import './app-sidebar.css';
 
-export default function AppSidebar({ navItems, view, isOpen, onNavigate, onSignOut, canPublishNews = false }) {
+export default function AppSidebar({ navItems, view, isOpen, onNavigate, onSignOut }) {
   const [collapsed, setCollapsed] = useState(false);
 
   const primaryOrder = ['home', 'bolso', 'scale', 'protege', 'whatsapp-inbox'];
@@ -66,8 +65,6 @@ export default function AppSidebar({ navItems, view, isOpen, onNavigate, onSignO
           <span>Sair</span>
         </Button>
       </nav>
-
-      <ScaleNewsSidebarWidget collapsed={collapsed} canPublish={canPublishNews} />
     </aside>
   );
 }

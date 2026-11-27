@@ -439,7 +439,12 @@
 @media(max-width:700px) { .entry-dialog { padding: 24px 20px; } .entry-dialog h2 { font-size: 23px; } .intro-stepper { gap: 10px; } .intro-stepper li { font-size: 11px; } .legacy-app .public-hero h1 { font-size: 38px; } }
 
 /* Compact workspace: conversation first, secondary details on demand. */
-.legacy-app .app-shell { font-size: 13px; }
+.legacy-app .app-shell { font-size: 13px; overflow: visible; overflow-x: clip; }
+.topbar-news-pill { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--accent); color: var(--primary); font-size: 12px; font-weight: 600; white-space: nowrap; flex-shrink: 0; transition: border-color .18s ease, background .18s ease; }
+.topbar-news-pill:hover { border-color: var(--primary); }
+.topbar-news-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); flex-shrink: 0; }
+.topbar-news-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: 10px; font-weight: 700; }
+@media (max-width: 600px) { .topbar-news-label { display: none; } .topbar-news-pill { padding: 0 9px; } }
 .legacy-app .sidebar .nav-item span { font-size: 12px; }
 .legacy-app .sidebar .nav-item { min-height: 36px; border-radius: 6px; }
 .legacy-app .sidebar .nav-item.active { color: var(--primary); background: var(--accent); }

@@ -19,9 +19,11 @@ const CATEGORY_LABEL: Record<ScaleNewsItem['category'], string> = {
 export function ScaleNewsSidebarWidget({
   collapsed = false,
   canPublish = false,
+  variant = 'topbar',
 }: {
   collapsed?: boolean;
   canPublish?: boolean;
+  variant?: 'topbar' | 'sidebar';
 }) {
   const fetchNews = useServerFn(getScaleNewsUpdates);
   const publishNews = useServerFn(upsertScaleNewsUpdate);
@@ -80,25 +82,39 @@ export function ScaleNewsSidebarWidget({
 
   return (
     <>
-      <div className="sidebar-news-wrap">
+      {variant === 'topbar' ? (
         <button
           type="button"
-          className="sidebar-news-card"
-          title="Notícias e mudanças na Escala 5x2"
+          className="topbar-news-pill"
+          title={latest ? `Radar Escala 5x2: ${latest.title}` : 'Notícias e mudanças na Escala 5x2'}
           onClick={() => setOpen(true)}
         >
-          <span className="sidebar-news-head">
-            <Newspaper size={14} />
-            {!collapsed && <strong>Radar Escala 5x2</strong>}
-          </span>
-          {!collapsed && (
-            <span className="sidebar-news-title">
-              {latest ? latest.title : 'Mudanças na legislação 5x2 e CLT'}
-            </span>
-          )}
-          {!collapsed && <span className="sidebar-news-cta">Ver atualizações →</span>}
+          <span className="topbar-news-dot" aria-hidden="true" />
+          <Newspaper size={14} />
+          <span className="topbar-news-label">Radar 5x2</span>
+          {items.length > 0 && <span className="topbar-news-count">{items.length}</span>}
         </button>
-      </div>
+      ) : (
+        <div className="sidebar-news-wrap">
+          <button
+            type="button"
+            className="sidebar-news-card"
+            title="Notícias e mudanças na Escala 5x2"
+            onClick={() => setOpen(true)}
+          >
+            <span className="sidebar-news-head">
+              <Newspaper size={14} />
+              {!collapsed && <strong>Radar Escala 5x2</strong>}
+            </span>
+            {!collapsed && (
+              <span className="sidebar-news-title">
+                {latest ? latest.title : 'Mudanças na legislação 5x2 e CLT'}
+              </span>
+            )}
+            {!collapsed && <span className="sidebar-news-cta">Ver atualizações →</span>}
+          </button>
+        </div>
+      )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">

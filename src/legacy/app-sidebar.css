@@ -1,4 +1,4 @@
-.sidebar { display: flex; flex-direction: column; transition: width .3s ease, flex-basis .3s ease, padding .3s ease; overflow-x: hidden; overflow-y: auto; }
+.sidebar { position: sticky; top: 0; height: 100dvh; align-self: flex-start; display: flex; flex-direction: column; transition: width .3s ease, flex-basis .3s ease, padding .3s ease; overflow-x: hidden; overflow-y: auto; }
 
 .sidebar .sidebar-brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 1px 6px 24px 10px; }
 .sidebar .sidebar-logo-wrap { position: relative; width: 110px; flex: 0 1 auto; transition: width .3s ease; }
@@ -30,6 +30,7 @@
 .sidebar.is-collapsed .sidebar-news-card { align-items: center; justify-content: center; padding: 10px 0; }
 
 @media (max-width: 800px) {
+  .sidebar { position: fixed; top: 0; bottom: 0; height: 100dvh; }
   .sidebar .sidebar-toggle { display: none; }
   .sidebar.is-collapsed { width: 220px; flex-basis: 220px; padding: 20px 14px; }
   .sidebar.is-collapsed .sidebar-brand { flex-direction: row; margin: 1px 6px 28px 10px; }
