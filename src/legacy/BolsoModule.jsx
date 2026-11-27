@@ -188,10 +188,14 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
         </div>
       )}
       {routine.error && <p className="auth-error" role="status">{routine.error}</p>}
-      {tab === 'home' && <>
-        <BolsoHome state={routine.state} update={routine.update} ready={routine.ready} entries={entries || []} onNavigate={setTab} onExpense={(shortcut) => { setEntryDescription(shortcut.description); setShowAddEntry(true); }} onChat={(question) => { setChatQuestion(question); setTab('chat'); }} />
-        <WhatsAppPhoneSimulator product="bolso" className="mt-6" />
-      </>}
+      {tab === 'home' && (
+        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="min-w-0">
+            <BolsoHome state={routine.state} update={routine.update} ready={routine.ready} entries={entries || []} onNavigate={setTab} onExpense={(shortcut) => { setEntryDescription(shortcut.description); setShowAddEntry(true); }} onChat={(question) => { setChatQuestion(question); setTab('chat'); }} />
+          </div>
+          <WhatsAppPhoneSimulator product="bolso" className="xl:sticky xl:top-6" />
+        </div>
+      )}
       <BolsoSmartImport open={showSmartImport} onOpenChange={setShowSmartImport} existingEntries={entries || []} onImported={loadData} />
       {tab === 'shopping' && <BolsoShopping state={routine.state} update={routine.update} ready={routine.ready} />}
       {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo conversa…</p>}><AgentModule activeOrg={activeOrg} walletOnly initialInput={chatQuestion} /></Suspense>}

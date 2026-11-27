@@ -159,10 +159,14 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         {tab === 'planning' && <ScalePlanningTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} />}
         {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 
-        {tab === 'overview' && <>
-          <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} />
-          <WhatsAppPhoneSimulator product="escala" className="mt-6" />
-        </>}
+        {tab === 'overview' && (
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+            <div className="min-w-0">
+              <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} />
+            </div>
+            <WhatsAppPhoneSimulator product="escala" className="xl:sticky xl:top-6" />
+          </div>
+        )}
         {tab === 'agenda' && <AgendaTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}
         {tab === 'shifts' && <ShiftsTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} />}
         {tab === 'rules' && <RulesTab selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
