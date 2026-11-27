@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, startOfWeek, parseISO } from 'date-fns';
-import { CalendarDays, Download, Printer, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
+import { CalendarDays, Check, Copy, Download, Printer, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { analyzePlan, weekDates, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
 import { generateMonthlyPlan, getAvailableMonthOptions, type MonthlyPlanResult } from '@/lib/scale-monthly';
@@ -45,6 +45,39 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [confirmation, setConfirmation] = useState<'save' | 'publish' | null>(null);
   const [variation, setVariation] = useState(0);
   const [previewContext, setPreviewContext] = useState<PlanningContext | null>(null);
+  const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
+
+  async function copyWhatsAppSummary(activeCtx: PlanningContext) {
+    if (!preview || preview.assignments.length === 0) return;
+    const empMap = new Map((activeCtx.employees || []).map((e) => [e.id, e.display_name]));
+    const byDate = new Map<string, string[]>();
+    for (const a of preview.assignments) {
+      const list = byDate.get(a.date) || [];
+      const name = empMap.get(a.employee_id) || 'Colaborador';
+      const start = a.starts_at.slice(11, 16);
+      const end = a.ends_at.slice(11, 16);
+      list.push(`• ${name}: ${a.shift_name} (${start}–${end})`);
+      byDate.set(a.date, list);
+    }
+    const sortedDates = Array.from(byDate.keys()).sort();
+    const lines = [
+      `*Escala 5x2 — ${planningMode === 'month' ? currentMonthLabel : `Semana ${monday}`}*`,
+      '',
+      ...sortedDates.flatMap((d) => [
+        `*${d.split('-').reverse().join('/')}*`,
+        ...(byDate.get(d) || []),
+        '',
+      ]),
+      '_Gerado no Atentai Escala 5x2_',
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedWhatsApp(true);
+      window.setTimeout(() => setCopiedWhatsApp(false), 3000);
+    } catch {
+      setError('Não foi possível copiar para a área de transferência.');
+    }
+  }
 
   const query = useQuery<{ context: PlanningContext; plans: StoredPlan[] }>({
     queryKey,
@@ -403,6 +436,14 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
               }}
             >
               <Download className="size-4 mr-2" /> Exportar Excel (CSV)
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => void copyWhatsAppSummary(activeCtx)}
+            >
+              {copiedWhatsApp ? <Check className="size-4 mr-2 text-emerald-600" /> : <Copy className="size-4 mr-2" />}
+              {copiedWhatsApp ? 'Copiado para WhatsApp' : 'Copiar para WhatsApp'}
             </Button>
             <Button
               variant="outline"

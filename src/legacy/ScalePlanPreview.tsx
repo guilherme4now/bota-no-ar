@@ -35,6 +35,7 @@ export default function ScalePlanPreview({
   const [selectedShiftId, setSelectedShiftId] = useState('all');
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
   const [showUnionAudit, setShowUnionAudit] = useState(false);
+  const [mobileDate, setMobileDate] = useState<string>(() => rawDates[0] || '');
 
   const specialDateSet = new Set((c.answers.special_dates || []).map((d) => d.date));
   const dates = rawDates.filter((d) => {
@@ -259,8 +260,82 @@ export default function ScalePlanPreview({
         )}
       </div>
 
-      {/* Tabela de Escala Interativa (Semanal ou Mensal com rolagem) */}
-      <div className="scale-crm-table overflow-x-auto border border-border rounded-lg">
+      {/* Visão Mobile em Cards por Dia (< 640px) */}
+      <div className="sm:hidden space-y-3">
+        <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Selecionar dia da escala">
+          {dates.map((d) => {
+            const activeDay = dates.includes(mobileDate) ? mobileDate : (dates[0] || '');
+            const dayIndex = (new Date(d + 'T12:00:00').getDay() + 6) % 7;
+            const isSelected = activeDay === d;
+            return (
+              <button
+                key={d}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => setMobileDate(d)}
+                className={cn(
+                  'shrink-0 rounded-lg border px-2.5 py-1.5 text-center text-xs transition',
+                  isSelected
+                    ? 'border-primary bg-primary text-primary-foreground font-semibold'
+                    : 'border-border bg-card text-foreground',
+                )}
+              >
+                <span className="block uppercase text-[10px]">{WEEK_DAYS[dayIndex]?.slice(0, 3)}</span>
+                <span>{d.slice(8)}/{d.slice(5, 7)}</span>
+              </button>
+            );
+          })}
+        </div>
+        {(() => {
+          const activeDay = dates.includes(mobileDate) ? mobileDate : (dates[0] || '');
+          if (!activeDay) return <p className="text-xs text-muted-foreground">Nenhuma data para o filtro selecionado.</p>;
+          return (
+            <div className="space-y-2">
+              {employees.map((e) => {
+                const a = summary.assignments.find((x) => x.employee_id === e.id && x.date === activeDay);
+                const vacation = vacationOnDate(c.vacations || [], e.id, activeDay);
+                return (
+                  <div key={e.id} className="rounded-lg border border-border bg-card p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <strong className="block text-sm font-medium text-foreground">{e.display_name}</strong>
+                        <span className="text-[11px] text-muted-foreground">{getEmpSector(e.id)}</span>
+                      </div>
+                      <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold', vacation ? 'bg-amber-500/15 text-amber-600' : a ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground')}>
+                        {vacation ? 'Férias' : a ? 'Escalado' : 'Folga'}
+                      </span>
+                    </div>
+                    <select
+                      disabled={locked || vacation}
+                      aria-label={`${e.display_name} em ${activeDay}`}
+                      className="admin-select w-full text-xs"
+                      value={a?.shift_id || ''}
+                      onChange={(v) => {
+                        const shift = c.answers.shifts.find((s) => s.id === v.target.value);
+                        const rows = summary.assignments.filter((x) => !(x.employee_id === e.id && x.date === activeDay));
+                        onChange(shift ? [...rows, makeAssignment(e.id, shift, activeDay, c.timezone)] : rows);
+                      }}
+                    >
+                      <option value="">{vacation ? 'Férias' : 'Folga'}</option>
+                      {c.answers.shifts
+                        .filter((s) => c.answers.employee_shifts[e.id]?.includes(s.id))
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.start}–{s.end})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
+      </div>
+
+      {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem) */}
+      <div className="hidden sm:block scale-crm-table overflow-x-auto border border-border rounded-lg">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-muted/40">

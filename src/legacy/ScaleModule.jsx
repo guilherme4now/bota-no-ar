@@ -208,7 +208,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
                   ))}
                 </div>
               </form>
-              <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} />
+              <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} onOpenSetup={() => setSetupOpen(true)} />
             </div>
             <WhatsAppPhoneSimulator product="escala" className="xl:sticky xl:top-6" />
           </div>
@@ -232,7 +232,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   );
 }
 
-function ScaleOverviewTab({ selectedUnit, onNavigate }) {
+function ScaleOverviewTab({ selectedUnit, onNavigate, onOpenSetup }) {
   const [data, setData] = useState({ employees: [], shifts: [], requests: [], conflicts: [] });
   const [loading, setLoading] = useState(true);
 
@@ -268,6 +268,35 @@ function ScaleOverviewTab({ selectedUnit, onNavigate }) {
 
   return (
     <div className="scale-overview">
+      <div className="rounded-xl border border-border bg-card p-4 mb-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="module-kicker">Ativação rápida · 5 minutos</span>
+            <h3 className="text-sm font-semibold text-foreground">Checklist para sua 1ª escala 5x2 pronta</h3>
+          </div>
+          <span className="text-xs font-medium text-muted-foreground">
+            {[activeEmployees > 0, upcomingShifts > 0].filter(Boolean).length + 1}/4 passos
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button type="button" onClick={() => onOpenSetup?.()} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
+            <span><strong>1.</strong> Configurar turnos 5x2</span>
+            <span className="text-primary font-semibold">Abrir →</span>
+          </button>
+          <button type="button" onClick={() => onNavigate('crm')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
+            <span><strong>2.</strong> Equipe ({activeEmployees} ativo{activeEmployees === 1 ? '' : 's'})</span>
+            <span className={activeEmployees > 0 ? 'text-emerald-600 font-semibold' : 'text-primary font-semibold'}>{activeEmployees > 0 ? 'OK ✓' : 'Cadastrar →'}</span>
+          </button>
+          <button type="button" onClick={() => onNavigate('planning')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
+            <span><strong>3.</strong> Gerar 1ª escala CLT</span>
+            <span className={upcomingShifts > 0 ? 'text-emerald-600 font-semibold' : 'text-primary font-semibold'}>{upcomingShifts > 0 ? 'Ativa ✓' : 'Gerar →'}</span>
+          </button>
+          <button type="button" onClick={() => onNavigate('whatsapp')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
+            <span><strong>4.</strong> Conectar WhatsApp</span>
+            <span className="text-primary font-semibold">Conectar →</span>
+          </button>
+        </div>
+      </div>
       <div className="scale-overview-hero"><div><span className="module-kicker">CRM operacional</span><h3>Sua equipe em um só lugar</h3><p>Veja o que precisa de atenção, acompanhe a operação e tome decisões antes que virem problemas.</p></div><button className="auth-submit" style={{ width: 'auto', padding: '10px 16px' }} onClick={() => onNavigate('agenda')}>Abrir agenda</button></div>
       <div className="scale-kpi-grid">
         <button className="scale-kpi-card" onClick={() => onNavigate('employees')}><span>Equipe ativa</span><strong>{activeEmployees}</strong><small>pessoas na unidade</small></button>
