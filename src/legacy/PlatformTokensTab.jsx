@@ -80,19 +80,19 @@ function PoolSection() {
       <div className="sub-usage-grid" style={{ marginBottom: 24 }}>
         <div className="sub-usage-card">
           <div className="sub-usage-header"><span className="sub-usage-label">Total de tokens</span></div>
-          <span style={{ fontSize: 28, fontWeight: 700, color: '#f0f8ff' }}>{formatTokens(pool?.total_tokens)}</span>
+          <span style={{ fontSize: 28, fontWeight: 700, color: 'var(--foreground)' }}>{formatTokens(pool?.total_tokens)}</span>
         </div>
         <div className="sub-usage-card">
           <div className="sub-usage-header"><span className="sub-usage-label">Reservados</span></div>
-          <span style={{ fontSize: 28, fontWeight: 700, color: '#ffae3d' }}>{formatTokens(pool?.reserved_tokens)}</span>
+          <span style={{ fontSize: 28, fontWeight: 700, color: 'var(--warning-foreground)' }}>{formatTokens(pool?.reserved_tokens)}</span>
         </div>
         <div className="sub-usage-card">
           <div className="sub-usage-header"><span className="sub-usage-label">Disponíveis</span></div>
-          <span style={{ fontSize: 28, fontWeight: 700, color: '#1de4d1' }}>{formatTokens(available)}</span>
+          <span style={{ fontSize: 28, fontWeight: 700, color: 'var(--primary)' }}>{formatTokens(available)}</span>
         </div>
         <div className="sub-usage-card">
           <div className="sub-usage-header"><span className="sub-usage-label">Consumidos (usuários)</span></div>
-          <span style={{ fontSize: 28, fontWeight: 700, color: '#a8c0d4' }}>{formatTokens(pool?.consumed_tokens)}</span>
+          <span style={{ fontSize: 28, fontWeight: 700, color: 'var(--muted-foreground)' }}>{formatTokens(pool?.consumed_tokens)}</span>
         </div>
       </div>
 
@@ -104,7 +104,7 @@ function PoolSection() {
           <option value="reserve">Reservar</option>
           <option value="adjustment">Ajuste (+/-)</option>
         </select>
-        <input value={form.tokens} onChange={(e) => setForm({ ...form, tokens: e.target.value.replace(/\D/g, '') })} placeholder="Quantidade de tokens" inputMode="numeric" />
+        <input value={form.tokens} onChange={(e) => setForm({ ...form, tokens: form.kind === 'adjustment' ? e.target.value.replace(/(?!^-)[^0-9]/g, '') : e.target.value.replace(/\D/g, '') })} placeholder={form.kind === 'adjustment' ? 'Ex.: 50000 ou -10000' : 'Quantidade de tokens'} inputMode="text" />
         <input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Observação (opcional)" />
         <button className="auth-submit" style={{ width: 'auto', padding: '0 16px' }} type="submit" disabled={saving}><Icon name="plus" size={16} /> Aplicar</button>
       </form>
@@ -157,11 +157,11 @@ function ConsumptionSection() {
       <div className="sub-usage-grid" style={{ marginBottom: 24 }}>
         <div className="sub-usage-card">
           <div className="sub-usage-header"><span className="sub-usage-label">Total consumido (todos usuários)</span></div>
-          <span style={{ fontSize: 28, fontWeight: 700, color: '#1de4d1' }}>{formatTokens(totalConsumed)}</span>
+          <span style={{ fontSize: 28, fontWeight: 700, color: 'var(--primary)' }}>{formatTokens(totalConsumed)}</span>
         </div>
         <div className="sub-usage-card">
           <div className="sub-usage-header"><span className="sub-usage-label">Total em saldos</span></div>
-          <span style={{ fontSize: 28, fontWeight: 700, color: '#f0f8ff' }}>{formatTokens(totalBalance)}</span>
+          <span style={{ fontSize: 28, fontWeight: 700, color: 'var(--foreground)' }}>{formatTokens(totalBalance)}</span>
         </div>
       </div>
       <div className="admin-form-row" style={{ marginBottom: 16 }}>

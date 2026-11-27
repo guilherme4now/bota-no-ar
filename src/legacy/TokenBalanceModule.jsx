@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useServerFn } from '@tanstack/react-start';
 import { apiFetch } from './lib/api';
 import Icon from './Icon';
 import { Button } from '@/components/ui/button';
+import { createAtentaiTokenCheckout } from '@/lib/billing/stripe-checkout.functions';
 
 function formatTokens(n) {
   return Number(n ?? 0).toLocaleString('pt-BR');
@@ -26,21 +29,23 @@ const TOKEN_PACKAGES = [
 const LOW_BALANCE_THRESHOLD = 10000;
 
 export function useTokenBalance() {
-  const [balance, setBalance] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
+  const qc = useQueryClient();
+  const { data: balance = null, isPending: loading } = useQuery({
+    queryKey: ['me-tokens'],
+    staleTime: 30_000,
+    retry: 1,
+    queryFn: async () => {
       const res = await apiFetch('/me/tokens');
-      if (res.ok) setBalance((await res.json()).data);
-    } catch { /* ignore */ }
-    finally { setLoading(false); }
-  }, []);
+      if (!res.ok) return null;
+      return (await res.json()).data ?? null;
+    },
+  });
 
-  useEffect(() => { load(); }, [load]);
+  const reload = useCallback(async () => {
+    await qc.invalidateQueries({ queryKey: ['me-tokens'] });
+  }, [qc]);
 
-  return { balance, loading, reload: load, isLow: balance && balance.balance_tokens <= LOW_BALANCE_THRESHOLD && !balance.is_suspended };
+  return { balance, loading, reload, isLow: balance && balance.balance_tokens <= LOW_BALANCE_THRESHOLD && !balance.is_suspended };
 }
 
 export function LowBalanceAlert({ balance, onNavigate }) {
@@ -67,6 +72,32 @@ export default function TokenBalanceModule({ onNavigate }) {
   const [coupon, setCoupon] = useState(null);
   const [couponError, setCouponError] = useState('');
   const [couponLoading, setCouponLoading] = useState(false);
+  const [buyingPackId, setBuyingPackId] = useState(null);
+  const [checkoutNotice, setCheckoutNotice] = useState('');
+  const startCheckout = useServerFn(createAtentaiTokenCheckout);
+
+  async function handleBuyPackage(pkgId) {
+    setBuyingPackId(pkgId);
+    setCheckoutNotice('');
+    try {
+      const res = await startCheckout({
+        data: {
+          packId: pkgId,
+          couponCode: coupon?.code || couponCode.trim() || undefined,
+          origin: window.location.origin,
+        },
+      });
+      if (res.ok && res.url) {
+        window.location.assign(res.url);
+        return;
+      }
+      setCheckoutNotice(res.message || 'Não foi possível iniciar o pagamento.');
+    } catch {
+      setCheckoutNotice('Não foi possível conectar ao checkout agora.');
+    } finally {
+      setBuyingPackId(null);
+    }
+  }
 
   const loadLedger = useCallback(async () => {
     setLedgerLoading(true);
@@ -148,7 +179,8 @@ export default function TokenBalanceModule({ onNavigate }) {
 
       <section className="sub-usage-section" id="token-packages">
         <h3 className="section-h3">Comprar pacotes de tokens</h3>
-        <p className="section-sub" role="status">Pagamentos online ainda não estão disponíveis. Os valores abaixo são os pacotes cadastrados; por enquanto, as recargas são liberadas pelo administrador. Nenhuma cobrança automática.</p>
+        <p className="section-sub" role="status">Escolha um pacote de tokens de IA para recarregar sua conta via Stripe Checkout (ou solicite recarga manual ao administrador).</p>
+        {checkoutNotice && <div className="auth-message" style={{ marginBottom: 16 }} role="status">{checkoutNotice}</div>}
 
         <div className="coupon-input-row" style={{ marginBottom: 20 }}>
           <input
@@ -181,7 +213,13 @@ export default function TokenBalanceModule({ onNavigate }) {
                   <span className="token-package-price">{formatBRL(pkg.priceCents)}</span>
                 )}
                 <p>{pkg.desc}</p>
-                <Button variant="outline" disabled>Pagamento indisponível</Button>
+                <Button
+                  variant={pkg.popular ? 'default' : 'outline'}
+                  disabled={buyingPackId !== null}
+                  onClick={() => void handleBuyPackage(pkg.id)}
+                >
+                  {buyingPackId === pkg.id ? 'Abrindo checkout…' : 'Comprar com Stripe'}
+                </Button>
               </div>
             );
           })}

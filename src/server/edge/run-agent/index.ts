@@ -252,9 +252,18 @@ export const handler = (async (req: Request) => {
       return json({ error: "Saldo de tokens insuficiente. Solicite uma recarga ao administrador." }, 402);
     }
 
-    // 4. Call OpenAI with the agent's instructions
-    if (!process.env.LOVABLE_API_KEY) {
-      return json({ error: "Modelo de IA nao configurado. Contate o administrador." }, 503);
+    // 4. Resolve active AI provider from Admin Hub (OpenAI, Gemini, Claude, Groq, OpenRouter) or fallback to Lovable Gateway
+    const { data: activeProvider } = await serviceClient()
+      .from("platform_ai_providers")
+      .select("provider_key, api_key, default_model, base_url, markup_multiplier")
+      .eq("is_enabled", true)
+      .eq("is_default", true)
+      .maybeSingle()
+      .then((r: any) => r, () => ({ data: null }));
+
+    const hasAdminProvider = Boolean(activeProvider?.api_key && activeProvider?.base_url);
+    if (!hasAdminProvider && !process.env.LOVABLE_API_KEY) {
+      return json({ error: "Modelo de IA nao configurado. Conecte uma IA no painel Admin." }, 503);
     }
 
     const nowBr = new Date().toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" });
@@ -286,6 +295,53 @@ export const handler = (async (req: Request) => {
         client: serviceClient(), userId, agentSlug,
         inputText: systemPrompt + JSON.stringify(input), maxOutputTokens: 1000,
         generate: async (outputBudget) => {
+          if (hasAdminProvider && activeProvider) {
+            const baseUrl = String(activeProvider.base_url).replace(/\/$/, "");
+            const mult = Math.max(1, Number(activeProvider.markup_multiplier ?? 1));
+            if (activeProvider.provider_key === "anthropic") {
+              const res = await fetch(`${baseUrl}/messages`, {
+                method: "POST",
+                headers: {
+                  "x-api-key": activeProvider.api_key,
+                  "anthropic-version": "2023-06-01",
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  model: activeProvider.default_model,
+                  max_tokens: outputBudget,
+                  system: systemPrompt,
+                  messages: input,
+                }),
+              });
+              const body = await res.json();
+              if (!res.ok) throw new Error(body?.error?.message || `Anthropic HTTP ${res.status}`);
+              const text = (body.content || []).map((c: any) => c.text || "").join("");
+              const inTok = Math.round((body.usage?.input_tokens ?? 0) * mult);
+              const outTok = Math.round((body.usage?.output_tokens ?? 0) * mult);
+              return { data: { output_text: text, usage: { input_tokens: inTok, output_tokens: outTok } }, inputTokens: inTok, outputTokens: outTok };
+            }
+
+            // OpenAI-compatible (OpenAI, Gemini, Groq, OpenRouter)
+            const res = await fetch(`${baseUrl}/chat/completions`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${activeProvider.api_key}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                model: activeProvider.default_model,
+                max_tokens: outputBudget,
+                messages: [{ role: "system", content: systemPrompt }, ...input],
+              }),
+            });
+            const body = await res.json();
+            if (!res.ok) throw new Error(body?.error?.message || `Provider HTTP ${res.status}`);
+            const text = body.choices?.[0]?.message?.content || "";
+            const inTok = Math.round((body.usage?.prompt_tokens ?? 0) * mult);
+            const outTok = Math.round((body.usage?.completion_tokens ?? 0) * mult);
+            return { data: { output_text: text, usage: { input_tokens: inTok, output_tokens: outTok } }, inputTokens: inTok, outputTokens: outTok };
+          }
+
           const data = await generateResponse({
             model: "openai/gpt-6-astra", instructions: systemPrompt,
             input, max_output_tokens: outputBudget,

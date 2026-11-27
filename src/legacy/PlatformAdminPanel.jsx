@@ -4,13 +4,15 @@ import Icon from './Icon';
 import PlatformUsersTab from './PlatformUsersTab';
 import PlatformTokensTab from './PlatformTokensTab';
 import PlatformWhatsAppTab from './PlatformWhatsAppTab';
+import PlatformAiProvidersTab from './PlatformAiProvidersTab';
+import PlatformRevenueTab from './PlatformRevenueTab';
 
-const tabLabels = { whatsapp: 'WhatsApp', users: 'Usuários', tokens: 'Tokens', organizations: 'Organizações', errors: 'Erros', audit: 'Auditoria' };
+const tabLabels = { revenue: 'Receita (MRR)', ai: 'IAs & Modelos', whatsapp: 'WhatsApp', users: 'Usuários', tokens: 'Tokens', organizations: 'Organizações', errors: 'Erros', audit: 'Auditoria' };
 
 export default function PlatformAdminPanel({ onSwitchView }) {
-  const [tab, setTab] = useState('whatsapp');
+  const [tab, setTab] = useState('revenue');
 
-  return <div className="admin-panel"><div className="admin-header"><div><span className="admin-breadcrumb">Plataforma</span><h2>Administração do SaaS</h2></div><button className="secondary-cta" style={{ borderRadius: 10, padding: '8px 14px', fontSize: 11 }} onClick={onSwitchView}>Voltar ao painel</button></div><nav className="admin-tabs">{Object.keys(tabLabels).map((t) => <button key={t} className={`admin-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>{tabLabels[t]}</button>)}</nav>{tab === 'whatsapp' && <PlatformWhatsAppTab />}{tab === 'users' && <PlatformUsersTab />}{tab === 'tokens' && <PlatformTokensTab />}{tab === 'organizations' && <OrganizationsTab />}{tab === 'errors' && <ErrorsTab />}{tab === 'audit' && <AuditTab />}</div>;
+  return <div className="admin-panel"><div className="admin-header"><div><span className="admin-breadcrumb">Plataforma</span><h2>Administração do SaaS</h2></div><button className="secondary-cta" style={{ borderRadius: 10, padding: '8px 14px', fontSize: 11 }} onClick={onSwitchView}>Voltar ao painel</button></div><nav className="admin-tabs">{Object.keys(tabLabels).map((t) => <button key={t} className={`admin-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>{tabLabels[t]}</button>)}</nav>{tab === 'revenue' && <PlatformRevenueTab />}{tab === 'ai' && <PlatformAiProvidersTab />}{tab === 'whatsapp' && <PlatformWhatsAppTab />}{tab === 'users' && <PlatformUsersTab />}{tab === 'tokens' && <PlatformTokensTab />}{tab === 'organizations' && <OrganizationsTab />}{tab === 'errors' && <ErrorsTab />}{tab === 'audit' && <AuditTab />}</div>;
 }
 
 function useAdminList(path, errorMessage) {

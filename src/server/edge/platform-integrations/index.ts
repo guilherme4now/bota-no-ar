@@ -51,11 +51,14 @@ async function integrationStatus(): Promise<IntegrationStatus[]> {
   const evolutionStatus = evolutionUrl && evolutionKey
     ? await probe(`${evolutionUrl.replace(/\/$/, "")}/instance/fetchInstances`, { apikey: evolutionKey })
     : null;
+  const stripeStatus = stripeKey
+    ? await probe("https://api.stripe.com/v1/account", { Authorization: `Bearer ${stripeKey}` })
+    : null;
 
   return [
     { key: "openai", label: "OpenAI", configured: Boolean(openaiKey), http_status: openaiStatus },
     { key: "evolution", label: "Evolution API (WhatsApp)", configured: Boolean(evolutionUrl && evolutionKey), http_status: evolutionStatus },
-    { key: "stripe", label: "Stripe", configured: Boolean(stripeKey), http_status: null },
+    { key: "stripe", label: "Stripe", configured: Boolean(stripeKey), http_status: stripeStatus },
   ];
 }
 

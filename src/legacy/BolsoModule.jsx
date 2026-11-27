@@ -82,29 +82,45 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
   const loadData = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [profRes, sumRes, entRes, catRes, persRes, notifRes, consRes, accountRes] = await Promise.all([
+      const [profRes, sumRes, entRes, catRes] = await Promise.all([
         apiFetch('/bolso/profile'),
         apiFetch('/bolso/summary'),
         apiFetch('/wallet/entries'),
         apiFetch('/wallet/categories'),
-        apiFetch('/bolso/personality'),
-        apiFetch('/bolso/notifications'),
-        apiFetch('/bolso/consents'),
-        apiFetch('/wallet/accounts'),
       ]);
       if (profRes.ok) setProfile(await profRes.json());
       if (sumRes.ok) setSummary(await sumRes.json());
       if (entRes.ok) setEntries((await entRes.json()).data);
       if (catRes.ok) setCategories((await catRes.json()).data);
-      if (persRes.ok) setPersonality((await persRes.json()).data);
-      if (notifRes.ok) setNotifs((await notifRes.json()).data);
-      if (consRes.ok) setConsents((await consRes.json()).data);
-      if (accountRes.ok) setAccounts((await accountRes.json()).data);
     } catch { setError('Erro ao carregar dados.'); }
     finally { setLoading(false); }
   }, []);
 
   useEffect(() => { loadData(); }, [loadData]);
+
+  // Lazy-load secondary endpoints only when the user actually visits those tabs
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (tab === 'dashboard' && accounts.length === 0) {
+        const res = await apiFetch('/wallet/accounts').catch(() => null);
+        if (active && res?.ok) setAccounts((await res.json()).data || []);
+      }
+      if ((tab === 'preferences' || tab === 'dashboard') && !notifs) {
+        const res = await apiFetch('/bolso/notifications').catch(() => null);
+        if (active && res?.ok) setNotifs((await res.json()).data);
+      }
+      if (tab === 'preferences' && !personality) {
+        const res = await apiFetch('/bolso/personality').catch(() => null);
+        if (active && res?.ok) setPersonality((await res.json()).data);
+      }
+      if (tab === 'privacy' && !consents) {
+        const res = await apiFetch('/bolso/consents').catch(() => null);
+        if (active && res?.ok) setConsents((await res.json()).data);
+      }
+    })();
+    return () => { active = false; };
+  }, [tab, accounts.length, notifs, personality, consents]);
 
   function startEditName() {
     setNameDraft(profile?.data?.display_name || '');
