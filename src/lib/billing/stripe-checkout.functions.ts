@@ -162,6 +162,8 @@ export const createAtentaiPlanCheckout = createServerFn({ method: 'POST' })
     params.set('metadata[kind]', 'subscription');
     params.set('metadata[user_id]', context.userId);
     params.set('metadata[plan_key]', data.planId);
+    params.set('subscription_data[metadata][user_id]', context.userId);
+    params.set('subscription_data[metadata][plan_key]', data.planId);
 
     const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
       method: 'POST',

@@ -134,11 +134,28 @@ export const getAdminAiProviders = createServerFn({ method: 'GET' })
     return { persisted: true, providers };
   });
 
+const ALLOWED_AI_HOSTS = new Set([
+  'api.openai.com',
+  'generativelanguage.googleapis.com',
+  'api.anthropic.com',
+  'api.groq.com',
+  'openrouter.ai',
+]);
+
+function isSafeAiBaseUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' && ALLOWED_AI_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 const saveProviderSchema = z.object({
   provider_key: z.enum(['openai', 'gemini', 'anthropic', 'groq', 'openrouter']),
   api_key: z.string().trim().max(300).optional(),
   default_model: z.string().trim().min(2).max(120),
-  base_url: z.string().trim().url().max(240),
+  base_url: z.string().trim().url().max(240).refine(isSafeAiBaseUrl, 'URL do provedor de IA não autorizada (somente HTTPS oficial).'),
   is_enabled: z.boolean(),
   is_default: z.boolean(),
   markup_multiplier: z.number().min(1).max(10).default(1.5),
