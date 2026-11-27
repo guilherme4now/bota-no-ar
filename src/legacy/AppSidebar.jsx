@@ -52,7 +52,7 @@ export default function AppSidebar({ navItems, view, isOpen, onNavigate, onSignO
         </Button>
       </div>
 
-      <nav className="main-nav" aria-label="Navegação principal">
+      <nav className="main-nav" aria-label="Navegação principal" data-tour="sidebar-nav">
         {primary.map(renderItem)}
       </nav>
 
