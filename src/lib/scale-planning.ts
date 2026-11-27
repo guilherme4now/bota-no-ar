@@ -32,6 +32,8 @@ const overlap=(a:{starts_at:string;ends_at:string},b:{starts_at:string;ends_at:s
 export function assignmentAllowed(a:PlanAssignment,c:PlanningContext):boolean {
  const day=(parseISO(a.date).getDay()+6)%7;
  if(closedDate(c.answers,a.date))return false;
+ const specialOverride=c.answers.special_dates?.find(r=>r.date===a.date)?.employee_overrides?.find(o=>o.employee_id===a.employee_id);
+ if(specialOverride?.mode==='off')return false;
  if(vacationOverlaps(c.vacations||[],a.employee_id,a.starts_at,a.ends_at,c.timezone))return false;
  if(fixedRestDays(c.answers,a.employee_id).includes(day))return false;
  if((c.rules.restDay==='sabado_domingo'&&(day===5||day===6))||(c.rules.restDay==='domingo'&&day===6)||(c.rules.restDay==='segunda'&&day===0))return false;

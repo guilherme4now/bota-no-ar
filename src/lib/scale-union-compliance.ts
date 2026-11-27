@@ -7,7 +7,16 @@ import { netMinutes, type PlanAssignment, type PlanningRules } from './scale-pla
 
 export interface EmployeeContractRegime {
   sector?: string;
-  regime: '5x2_8h48' | '5x2_8h' | 'scale_6h' | 'scale_12x36' | 'custom';
+  regime:
+    | '5x2_8h48'
+    | '5x2_8h'
+    | '5x2_36h'
+    | 'scale_6h'
+    | 'part_time_26h'
+    | 'part_time_30h'
+    | 'scale_4x3_36h'
+    | 'scale_12x36'
+    | 'custom';
   dailyHours: number;
   weeklyHours: number;
 }
@@ -48,11 +57,37 @@ export interface UnionAuditReport {
 
 export const DEFAULT_REGIMES: Record<string, EmployeeContractRegime> = {
   '5x2_8h48': { regime: '5x2_8h48', dailyHours: 8.8, weeklyHours: 44 }, // 8h48min = 528 min
-  '5x2_8h': { regime: '5x2_8h', dailyHours: 8.0, weeklyHours: 40 },   // 8h = 480 min
+  '5x2_8h': { regime: '5x2_8h', dailyHours: 8.0, weeklyHours: 40 },   // 8h = 480 min (40h)
+  '5x2_36h': { regime: '5x2_36h', dailyHours: 7.2, weeklyHours: 36 }, // 7h12min (36h)
   'scale_6h': { regime: 'scale_6h', dailyHours: 6.0, weeklyHours: 30 }, // 6h = 360 min
+  'part_time_26h': { regime: 'part_time_26h', dailyHours: 5.2, weeklyHours: 26 }, // Art. 58-A CLT
+  'part_time_30h': { regime: 'part_time_30h', dailyHours: 6.0, weeklyHours: 30 }, // Art. 58-A CLT (sem HE)
+  'scale_4x3_36h': { regime: 'scale_4x3_36h', dailyHours: 9.0, weeklyHours: 36 }, // 4x3 (36h)
   'scale_12x36': { regime: 'scale_12x36', dailyHours: 12.0, weeklyHours: 42 },
   'custom': { regime: 'custom', dailyHours: 8.0, weeklyHours: 44 },
 };
+
+/**
+ * Calcula minutos trabalhados em janela noturna urbana (22h às 05h) e aplica a hora noturna reduzida CLT Art. 73 §1º (52m30s = fator 60/52.5).
+ */
+export function calculateNightReducedMinutes(startsAtIso: string, endsAtIso: string): { rawNightMinutes: number; reducedNightMinutes: number } {
+  const startMs = Date.parse(startsAtIso);
+  const endMs = Date.parse(endsAtIso);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    return { rawNightMinutes: 0, reducedNightMinutes: 0 };
+  }
+  let rawNightMinutes = 0;
+  // Step in 15-minute buckets for fast, exact enough CLT night window calculation
+  const stepMs = 15 * 60_000;
+  for (let t = startMs; t < endMs; t += stepMs) {
+    const h = new Date(t).getHours();
+    if (h >= 22 || h < 5) {
+      rawNightMinutes += Math.min(15, (endMs - t) / 60_000);
+    }
+  }
+  const reducedNightMinutes = Math.round(rawNightMinutes * (60 / 52.5));
+  return { rawNightMinutes: Math.round(rawNightMinutes), reducedNightMinutes };
+}
 
 /**
  * Calcula horas normais e horas extras (50% e 100%) para os colaboradores com base nas escalas e perfis.
@@ -218,6 +253,31 @@ export function auditUnionCompliance(
       : 'Nenhum colaborador ultrapassou o teto de 2 horas extras diárias.',
     affectedEmployees: overtimeLimitViolators,
   });
+
+  // 3.5. Hora Noturna Reduzida (CLT Art. 73 §1º — 22h às 05h, 52m30s)
+  const nightWorkers: string[] = [];
+  let totalReducedNightMin = 0;
+  for (const a of assignments) {
+    const night = calculateNightReducedMinutes(a.starts_at, a.ends_at);
+    if (night.rawNightMinutes > 0) {
+      totalReducedNightMin += night.reducedNightMinutes;
+      const emp = employees.find((e) => e.id === a.employee_id);
+      if (emp && !nightWorkers.includes(emp.display_name)) {
+        nightWorkers.push(emp.display_name);
+      }
+    }
+  }
+  if (nightWorkers.length > 0) {
+    checks.push({
+      id: 'night_reduced_hour',
+      category: 'jornada',
+      title: 'Hora Noturna Reduzida (22h–05h · 52m30s)',
+      status: 'warning',
+      lawArticle: 'CLT Art. 73 §1º',
+      description: `${nightWorkers.length} colaborador(es) em horário noturno (${(totalReducedNightMin / 60).toFixed(1)}h fictas reduzidas). Aplicar adicional noturno (mín. 20% urbano) e conferir CCT.`,
+      affectedEmployees: nightWorkers,
+    });
+  }
 
   // 4. Sequência Máxima de Dias de Trabalho no Modelo 5x2 (Máximo 5 dias seguidos)
   const streakViolators: string[] = [];

@@ -92,6 +92,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const [showPublish, setShowPublish] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [scaleChatPrompt, setScaleChatPrompt] = useState('');
 
   const companyId = activeOrg?.company_id;
   const isManager = activeOrg?.role === 'owner' || activeOrg?.role === 'admin' || activeOrg?.role === 'manager';
@@ -155,13 +156,58 @@ export default function ScaleModule({ activeOrg, initialSection }) {
           </div>
         )}
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
-        {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule activeOrg={activeOrg} scaleOnly compact initialContext="escala" /></Suspense>}
+        {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule activeOrg={activeOrg} scaleOnly compact initialContext="escala" initialInput={scaleChatPrompt} /></Suspense>}
         {tab === 'planning' && <ScalePlanningTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} />}
         {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 
         {tab === 'overview' && (
           <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-5">
+              {/* Central conversational bar for non-technical users */}
+              <form
+                className="rounded-2xl border border-border bg-card p-4 space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setTab('chat');
+                }}
+              >
+                <div>
+                  <span className="module-kicker">Assistente 5x2 · Conversa direta</span>
+                  <h3 className="text-base font-semibold text-foreground">Prefere só conversar? Peça ao Atentai Escala</h3>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={scaleChatPrompt}
+                    onChange={(e) => setScaleChatPrompt(e.target.value)}
+                    placeholder="Ex.: Monte a escala 5x2 de 40h, analise horas extras CLT ou veja quem folga no domingo..."
+                    aria-label="Conversar com o Atentai Escala"
+                    className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                  />
+                  <button type="submit" className="auth-submit" style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
+                    Conversar e analisar
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Analise minha escala 5x2 e aponte horas extras CLT',
+                    'Sugira distribuição de folgas aos domingos',
+                    'Explique como configurar jornada de 40h ou 44h',
+                  ].map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      className="bolso-pill text-xs"
+                      onClick={() => {
+                        setScaleChatPrompt(q);
+                        setTab('chat');
+                      }}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </form>
               <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} />
             </div>
             <WhatsAppPhoneSimulator product="escala" className="xl:sticky xl:top-6" />

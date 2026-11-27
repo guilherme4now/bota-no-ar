@@ -46,7 +46,7 @@ export const setupAnswersSchema = z.object({
  peak_extra_staff: z.number().int().min(0).max(50).default(2),
  employees_config: z.record(z.string().uuid(), z.object({
   sector: z.string().default('Geral'),
-  regime: z.enum(['5x2_8h48', '5x2_8h', 'scale_6h', 'scale_12x36', 'custom']).default('5x2_8h48'),
+  regime: z.enum(['5x2_8h48', '5x2_8h', '5x2_36h', 'scale_6h', 'part_time_26h', 'part_time_30h', 'scale_4x3_36h', 'scale_12x36', 'custom']).default('5x2_8h48'),
   daily_hours: z.number().default(8.8),
   weekly_hours: z.number().default(44),
  })).default({}),
