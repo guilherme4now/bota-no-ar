@@ -45,7 +45,7 @@ export interface OnboardingModuleConfig {
 
 export const DEFAULT_ALINE_AGENT: AgentIdentityConfig = {
   name: 'Tina',
-  role: 'CEO e Agente de Implantação da Atentai',
+  role: 'Agente de Implantação e Suporte da Atentai',
   initials: 'TI',
 };
 

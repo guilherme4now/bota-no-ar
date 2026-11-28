@@ -243,7 +243,10 @@ function PlansModal({ plans, currentPlanId, onClose }) {
         <button className="auth-close" onClick={onClose} aria-label="Fechar">×</button>
         <div className="auth-heading">
           <h2 style={{ fontSize: 20 }}>Planos e Upgrade</h2>
-          <p>Escolha seu plano ou faça upgrade no Cartão (Stripe) ou no PIX. Os módulos são liberados automaticamente.</p>
+          <p>Escolha seu plano no PIX (sem cartão) ou via Stripe. Os módulos são liberados automaticamente.</p>
+        </div>
+        <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-900">
+          <strong>Pagamento 100% protegido:</strong> o Atentai <strong>nunca salva</strong> os dados do seu cartão de crédito. Pague no PIX sem cartão ou no checkout blindado Stripe (PCI-DSS + 3D Secure).
         </div>
         {notice && <div className="auth-message" style={{ marginBottom: 14 }} role="status">{notice}</div>}
         <div className="admin-list">

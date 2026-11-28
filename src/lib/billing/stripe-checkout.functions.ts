@@ -96,7 +96,9 @@ export const createAtentaiTokenCheckout = createServerFn({ method: 'POST' })
 
     const returnOrigin = sanitizeOrigin(data.origin);
     const params = new URLSearchParams();
+    // Zero card storage on Atentai: hosted Stripe Checkout with automatic 3D Secure (no setup_future_usage).
     params.set('mode', 'payment');
+    params.set('payment_method_options[card][request_three_d_secure]', 'automatic');
     params.set('success_url', `${returnOrigin}/#/tokens?checkout=success`);
     params.set('cancel_url', `${returnOrigin}/#/tokens?checkout=cancel`);
     params.set('client_reference_id', context.userId);
