@@ -12,6 +12,7 @@ export interface EmployeeContractRegime {
     | '5x2_8h24'
     | '5x2_8h'
     | '5x2_36h'
+    | 'alternating_6x1_4x3'
     | 'scale_6h'
     | 'part_time_26h'
     | 'part_time_30h'
@@ -61,6 +62,7 @@ export const DEFAULT_REGIMES: Record<string, EmployeeContractRegime> = {
   '5x2_8h24': { regime: '5x2_8h24', dailyHours: 8.4, weeklyHours: 42 }, // 8h24min = 504 min (16/12/2026 a 15/12/2027)
   '5x2_8h': { regime: '5x2_8h', dailyHours: 8.0, weeklyHours: 40 },   // 8h = 480 min (etapa final 40h)
   '5x2_36h': { regime: '5x2_36h', dailyHours: 7.2, weeklyHours: 36 }, // 7h12min (36h)
+  'alternating_6x1_4x3': { regime: 'alternating_6x1_4x3', dailyHours: 8.0, weeklyHours: 40 }, // 1 semana 6x1 + 1 semana 4x3 (média 5x2)
   'scale_6h': { regime: 'scale_6h', dailyHours: 6.0, weeklyHours: 30 }, // 6h = 360 min
   'part_time_26h': { regime: 'part_time_26h', dailyHours: 5.2, weeklyHours: 26 }, // Art. 58-A CLT
   'part_time_30h': { regime: 'part_time_30h', dailyHours: 6.0, weeklyHours: 30 }, // Art. 58-A CLT (sem HE)
