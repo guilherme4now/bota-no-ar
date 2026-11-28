@@ -133,7 +133,7 @@ export function BolsoSmartImport({
         kind = 'income';
       }
 
-      const entry_date = parseDateIso(dateRaw) || new Date().toISOString().slice(0, 10);
+      const entry_date = parseDateIso(dateRaw) || new Date().toLocaleDateString('en-CA');
       const amount_cents = parseBrazilianAmountCents(amountStr);
       const description = descRaw.slice(0, 120);
       const issues: string[] = [];

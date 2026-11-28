@@ -16,6 +16,11 @@ function formatDate(dateStr) {
 }
 
 function formatDateShort(dateStr) {
+  if (!dateStr) return '—';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [, m, d] = dateStr.split('-');
+    return `${d}/${m}`;
+  }
   return new Date(dateStr).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 }
 
@@ -892,7 +897,7 @@ function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
   const [restDay, setRestDay] = useState('sabado_domingo');
   const [minCoverage, setMinCoverage] = useState(1);
   const [source, setSource] = useState('contrato');
-  const [effectiveFrom, setEffectiveFrom] = useState(new Date().toISOString().slice(0, 10));
+  const [effectiveFrom, setEffectiveFrom] = useState(() => new Date().toLocaleDateString('en-CA'));
   const [effectiveTo, setEffectiveTo] = useState('');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
