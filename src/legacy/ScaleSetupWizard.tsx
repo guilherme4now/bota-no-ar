@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { completionIssues, SETUP_QUESTIONS, setupAnswersSchema, WEEK_DAYS, type SetupAnswers, type SetupConfig } from '@/lib/scale-setup';
+import { getSegmentPreset } from '@/lib/scale-segments';
+import { readLatestScaleOnboardingSeed } from '@/lib/onboarding/onboarding-modules';
 import { apiFetch } from './lib/api';
 import ScaleSetupFields, { type SetupEmployee } from './ScaleSetupFields';
 import ScalePreferenceEditor from './ScalePreferenceEditor';
@@ -23,8 +25,44 @@ export default function ScaleSetupWizard(props:ScaleSetupWizardProps){
  return <section className="scale-crm text-foreground max-w-3xl mx-auto py-6 px-3 sm:px-6">{query.isPending||team.isPending?<p role="status">Preparando sua configuração…</p>:query.error||team.error?<div role="alert"><p>Não foi possível carregar a configuração.</p><Button onClick={()=>{void query.refetch();void team.refetch();}}>Tentar novamente</Button></div>:<SetupSession {...props} initial={query.data??null} employees={team.data??[]}/>}</section>;
 }
 interface SetupSessionProps extends ScaleSetupWizardProps{initial:SetupConfig|null;employees:SetupEmployee[]}
+function buildInitialAnswers(initial: SetupConfig | null): SetupAnswers {
+  if (initial?.answers) return setupAnswersSchema.parse(initial.answers);
+  const seed = readLatestScaleOnboardingSeed();
+  if (!seed) return setupAnswersSchema.parse({});
+  const preset = getSegmentPreset(seed.segmentId);
+  const shifts = preset.suggestedShifts.map((s) => ({
+    id: crypto.randomUUID(),
+    name: s.name,
+    sector: s.sector,
+    start: s.start,
+    end: s.end,
+    pause: s.pause,
+  }));
+  const coverage = shifts.flatMap((s) =>
+    preset.defaultOperatingDays.map((day) => ({ day, shift_id: s.id, minimum: 1, ideal: 1 })),
+  );
+  return setupAnswersSchema.parse({
+    segment: seed.segmentId,
+    opening_time: preset.defaultOpening,
+    closing_time: preset.defaultClosing,
+    operating_days: preset.defaultOperatingDays,
+    holidays: preset.defaultHolidays,
+    lunch_break_enabled: preset.closesForLunch,
+    lunch_break_start: preset.defaultLunchStart || '12:00',
+    lunch_break_end: preset.defaultLunchEnd || '13:00',
+    peak_hours_start: preset.peakHours.start,
+    peak_hours_end: preset.peakHours.end,
+    sectors: preset.sectors,
+    jobs: preset.jobs,
+    shifts,
+    coverage,
+    daily_minutes: seed.dailyMinutes,
+    weekly_minutes: seed.weeklyMinutes,
+  });
+}
+
 function SetupSession({companyId,unitId,companyName,onClose,onComplete,initial,employees}:SetupSessionProps){
- const qc=useQueryClient();const [answers,setAnswers]=useState(()=>setupAnswersSchema.parse(initial?.answers||{}));const [step,setStep]=useState(Math.min(initial?.step||0,3));const [version,setVersion]=useState(initial?.version||0);
+ const qc=useQueryClient();const [answers,setAnswers]=useState(()=>buildInitialAnswers(initial));const [step,setStep]=useState(Math.min(initial?.step||0,3));const [version,setVersion]=useState(initial?.version||0);
  const [dirty,setDirty]=useState(false);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [review,setReview]=useState(false);const [preference,setPreference]=useState<string|null>(null);const [crm,setCrm]=useState(false);
  async function save(a:SetupAnswers=answers,next=step,confirmed=false,preferenceConfirmed=false){
   setSaving(true);setError('');

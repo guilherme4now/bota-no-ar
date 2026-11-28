@@ -606,6 +606,17 @@ export function AlineOnboardingWizard({
                   size="sm"
                   onClick={() => {
                     handlePauseForLater();
+                    onNavigate(viewForModule, 'chat');
+                  }}
+                >
+                  <MessageCircle className="h-3.5 w-3.5" /> Tirar dúvida no chat
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    handlePauseForLater();
                     onNavigate('support');
                   }}
                 >

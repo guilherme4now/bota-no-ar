@@ -6,6 +6,7 @@ import { WEEK_DAYS } from '@/lib/scale-setup';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
+import { evaluateWeeklyHoursForDate } from '@/lib/scale/scale-transition-rules';
 
 export interface ScalePlanPreviewProps {
   summary: PlanResult;
@@ -91,6 +92,10 @@ export default function ScalePlanPreview({
   // Cálculo de horas extras
   const overtimeReport = calculateOvertime(summary.assignments, allEmployees, employeeRegimes, c.rules);
 
+  // Avaliação parametrizada da transição 44h -> 42h (16/12/2026) -> 40h (16/12/2027)
+  const plannedWeeklyHours = Math.round(((c.answers.weekly_minutes || 2640) / 60) * 10) / 10;
+  const transitionEval = evaluateWeeklyHoursForDate(plannedWeeklyHours, rawDates[0] || monday);
+
   return (
     <div className="space-y-6">
       {/* Cards de Métricas Principais */}
@@ -142,6 +147,27 @@ export default function ScalePlanPreview({
             {showUnionAudit ? 'Ocultar regras' : 'Ver regras de conformidade'}
           </button>
         </div>
+      </div>
+
+      {/* Alerta parametrizado da Transição 5x2 (44h -> 42h -> 40h) conforme data da escala */}
+      <div
+        role="status"
+        className={cn(
+          'rounded-lg border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2',
+          transitionEval.severity === 'legal_review'
+            ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+            : 'border-border bg-muted/30 text-foreground',
+        )}
+      >
+        <div>
+          <strong className="font-semibold">
+            {transitionEval.classification} · Ref. {transitionEval.referenceRule.reference_weekly_hours}h/sem ({transitionEval.referenceRule.stage_label})
+          </strong>
+          <p className="mt-0.5 opacity-90">{transitionEval.message}</p>
+        </div>
+        <span className="rounded-full border border-current/20 px-2.5 py-0.5 text-[10px] font-semibold">
+          Escala: {plannedWeeklyHours}h/sem · Início {(rawDates[0] || monday).split('-').reverse().join('/')}
+        </span>
       </div>
 
       {/* Painel Expansível de Auditoria de Conformidade */}

@@ -126,7 +126,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
       {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma unidade cadastrada. Peça ao administrador para criar uma unidade.</p>}
       {selectedUnit && <>
-        <ScaleSetupEntry key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupOpen(false); refreshData(); setTab('planning'); }} />
+        {(tab === 'planning' || setupOpen) && <ScaleSetupEntry key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupOpen(false); refreshData(); setTab('planning'); }} />}
         <ModuleNavigation items={tabs} value={groupForTab(tab)} onSelect={setTab} label="Escala" />
         {groupForTab(tab) === 'planning' && (
           <div className="bolso-pills" style={{ marginBottom: 14 }}>
@@ -297,7 +297,6 @@ function ScaleOverviewTab({ selectedUnit, onNavigate, onOpenSetup }) {
           </button>
         </div>
       </div>
-      <div className="scale-overview-hero"><div><span className="module-kicker">CRM operacional</span><h3>Sua equipe em um só lugar</h3><p>Veja o que precisa de atenção, acompanhe a operação e tome decisões antes que virem problemas.</p></div><button className="auth-submit" style={{ width: 'auto', padding: '10px 16px' }} onClick={() => onNavigate('agenda')}>Abrir agenda</button></div>
       <div className="scale-kpi-grid">
         <button className="scale-kpi-card" onClick={() => onNavigate('employees')}><span>Equipe ativa</span><strong>{activeEmployees}</strong><small>pessoas na unidade</small></button>
         <button className="scale-kpi-card" onClick={() => onNavigate('agenda')}><span>Próximos turnos</span><strong>{upcomingShifts}</strong><small>programados</small></button>

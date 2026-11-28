@@ -329,3 +329,42 @@ export function trackOnboardingEvent(
     // non-blocking telemetry
   }
 }
+
+export function readLatestScaleOnboardingSeed(): {
+  segmentId: string;
+  dailyMinutes: number;
+  weeklyMinutes: number;
+} | null {
+  try {
+    const prefix = `atentai:onboarding:v${STORAGE_VERSION}:`;
+    let latest: OnboardingProgressState | null = null;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(prefix) || !k.endsWith(':scale')) continue;
+      const parsed = JSON.parse(localStorage.getItem(k) || 'null') as OnboardingProgressState | null;
+      if (parsed && (!latest || parsed.updatedAt > latest.updatedAt)) {
+        latest = parsed;
+      }
+    }
+    if (!latest) return null;
+    const segMap: Record<string, string> = {
+      padaria: 'padaria',
+      restaurante: 'restaurante',
+      comercio: 'supermercado',
+      servicos: 'geral',
+    };
+    const hoursMap: Record<string, { dailyMinutes: number; weeklyMinutes: number }> = {
+      '5x2_8h48': { dailyMinutes: 528, weeklyMinutes: 2640 },
+      '5x2_8h24': { dailyMinutes: 504, weeklyMinutes: 2520 },
+      '5x2_8h': { dailyMinutes: 480, weeklyMinutes: 2400 },
+    };
+    const h = hoursMap[latest.answers.essentialChoice] ?? hoursMap['5x2_8h48']!;
+    return {
+      segmentId: segMap[latest.answers.segmentId] || 'geral',
+      dailyMinutes: h.dailyMinutes,
+      weeklyMinutes: h.weeklyMinutes,
+    };
+  } catch {
+    return null;
+  }
+}
