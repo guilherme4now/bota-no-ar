@@ -98,6 +98,10 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const [showRules, setShowRules] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [scaleChatPrompt, setScaleChatPrompt] = useState('');
+  const [showAddUnit, setShowAddUnit] = useState(false);
+  const [newUnitName, setNewUnitName] = useState('');
+  const [creatingUnit, setCreatingUnit] = useState(false);
+  const [unitError, setUnitError] = useState('');
 
   const companyId = activeOrg?.company_id;
   const isManager = activeOrg?.role === 'owner' || activeOrg?.role === 'admin' || activeOrg?.role === 'manager';
@@ -115,6 +119,34 @@ export default function ScaleModule({ activeOrg, initialSection }) {
     } catch { /* ignore */ }
   }, [companyId, selectedUnit]);
 
+  async function handleCreateUnit(e) {
+    e.preventDefault();
+    const trimmed = newUnitName.trim();
+    if (!trimmed || !companyId) return;
+    setCreatingUnit(true);
+    setUnitError('');
+    try {
+      const res = await apiFetch('/org/units', {
+        method: 'POST',
+        body: JSON.stringify({ company_id: companyId, name: trimmed, timezone: 'America/Sao_Paulo' }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'Não foi possível criar a empresa/unidade.');
+      const createdId = typeof body?.data === 'string' ? body.data : body?.data?.id;
+      setNewUnitName('');
+      setShowAddUnit(false);
+      await loadUnits();
+      if (createdId) {
+        setSelectedUnit(createdId);
+        setSetupOpen(true);
+      }
+    } catch (err) {
+      setUnitError(err instanceof Error ? err.message : 'Erro ao criar empresa/unidade.');
+    } finally {
+      setCreatingUnit(false);
+    }
+  }
+
   useEffect(() => { loadUnits(); }, [loadUnits]);
 
   if (!isManager) return <EmployeeView activeOrg={activeOrg} initialSection={initialSection} />;
@@ -123,15 +155,90 @@ export default function ScaleModule({ activeOrg, initialSection }) {
     <div className="module-shell">
       <div className="module-header">
         <div>
-          <span className="module-kicker">Gestão de equipe</span>
+          <span className="module-kicker">Gestão multi-empresas · Escala 5x2</span>
           <h2>Atentai Escala 5x2</h2>
         </div>
-        {units && units.length > 0 && <select value={selectedUnit} onChange={(e) => setSelectedUnit(e.target.value)} className="admin-select" style={{ minHeight: 38 }}><option value="">Selecione a unidade...</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {units && units.length > 0 && (
+            <select
+              aria-label="Selecionar empresa ou unidade"
+              value={selectedUnit}
+              onChange={(e) => setSelectedUnit(e.target.value)}
+              className="admin-select"
+              style={{ minHeight: 38 }}
+            >
+              <option value="">Selecione a empresa/unidade...</option>
+              {units.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            className="auth-submit"
+            style={{ width: 'auto', padding: '0 14px', height: 38, fontSize: 12 }}
+            onClick={() => { setShowAddUnit((v) => !v); setUnitError(''); }}
+          >
+            + Nova empresa / unidade
+          </button>
+        </div>
       </div>
+
+      {/* Multi-Company / Client Creation Drawer (for Accountants, Franchises & Multi-Store Owners) */}
+      {showAddUnit && (
+        <form
+          onSubmit={handleCreateUnit}
+          className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3"
+        >
+          <div>
+            <strong className="block text-sm text-foreground">Cadastrar nova empresa, cliente ou filial</strong>
+            <span className="text-xs text-muted-foreground">
+              Cada empresa/unidade tem sua própria escala 5x2, setores, turnos, funcionários e histórico 100% separados usando seu saldo de tokens.
+              Para conectar um número extra de WhatsApp em outra empresa, faça upgrade ou conheça o plano Enterprise.
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <input
+              required
+              value={newUnitName}
+              onChange={(e) => setNewUnitName(e.target.value)}
+              placeholder="Ex.: Padaria Central, Loja Shopping, Cliente Contabilidade 01..."
+              className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+            />
+            <button type="submit" className="auth-submit" disabled={creatingUnit} style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
+              {creatingUnit ? 'Criando…' : 'Criar e configurar escala'}
+            </button>
+            <button type="button" className="bolso-pill" onClick={() => setShowAddUnit(false)}>
+              Cancelar
+            </button>
+          </div>
+          {unitError && <p className="auth-error" role="alert">{unitError}</p>}
+        </form>
+      )}
+
+      {/* Quick Company/Unit Switcher Pills when user manages 2+ companies/units */}
+      {units && units.length > 1 && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-semibold text-muted-foreground mr-1">Suas empresas/unidades ({units.length}):</span>
+          {units.map((u) => (
+            <button
+              key={u.id}
+              type="button"
+              onClick={() => setSelectedUnit(u.id)}
+              className={`bolso-pill text-xs ${selectedUnit === u.id ? 'selected' : ''}`}
+            >
+              {u.name}
+            </button>
+          ))}
+        </div>
+      )}
+
       {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
-      {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma unidade cadastrada. Peça ao administrador para criar uma unidade.</p>}
+      {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma empresa/unidade cadastrada. Clique em "+ Nova empresa / unidade" acima para começar.</p>}
       {selectedUnit && <>
-        {(tab === 'planning' || setupOpen) && <ScaleSetupEntry key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupOpen(false); refreshData(); setTab('planning'); }} />}
+        <ScaleSetupEntry key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupOpen(false); refreshData(); setTab('planning'); }} />
         <ModuleNavigation items={tabs} value={groupForTab(tab)} onSelect={setTab} label="Escala" />
         {groupForTab(tab) === 'planning' && (
           <div className="bolso-pills" style={{ marginBottom: 14 }}>

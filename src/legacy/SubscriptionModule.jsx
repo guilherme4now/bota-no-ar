@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useTokenBalance } from './TokenBalanceModule';
 import { ATENTAI_PLANS_CATALOG, createAtentaiBillingPortal, createAtentaiPlanCheckout } from '@/lib/billing/stripe-checkout.functions';
 import { createAtentaiPixCheckout } from '@/lib/billing/pix-checkout.functions';
+import { getEnterpriseContactUrl, getWhiteLabelContactUrl } from '@/lib/billing/commercial-contact';
 
 function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -197,6 +198,64 @@ export default function SubscriptionModule({ onNavigate }) {
           </button>
         </div>
         {portalNotice && <div className="auth-message" style={{ marginTop: 12 }} role="status">{portalNotice}</div>}
+      </section>
+
+      {/* Enterprise & White Label Dedicated Commercial Plans */}
+      <section className="mt-6 space-y-3">
+        <div>
+          <span className="module-kicker">Escala empresarial & Parcerias</span>
+          <h3 className="section-h3">Enterprise e White Label</h3>
+          <p className="text-xs text-muted-foreground">
+            Precisa gerenciar várias empresas (escritório de contabilidade, franquias, redes de lojas/supermercados), conectar múltiplos números de WhatsApp ou lançar com a sua própria marca?
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="flex flex-col justify-between gap-4 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/80 via-card to-card p-5">
+            <div className="space-y-2">
+              <span className="inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                Enterprise · Multi-Empresas
+              </span>
+              <h4 className="text-base font-bold text-foreground">Para Redes, Franquias e Escritórios de Contabilidade</h4>
+              <ul className="space-y-1 text-xs text-muted-foreground list-disc pl-4">
+                <li>Cadastre e gerencie 10, 50 ou mais empresas/clientes em um único painel</li>
+                <li>Escalas 5x2, funcionários e histórico 100% isolados por empresa</li>
+                <li>Múltiplos números de WhatsApp sob medida (upgrade dedicado por número)</li>
+                <li>Pacotes corporativos de tokens em alto volume com desconto</li>
+              </ul>
+            </div>
+            <a
+              href={getEnterpriseContactUrl()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white transition hover:bg-emerald-700"
+            >
+              Falar com Consultor Enterprise
+            </a>
+          </div>
+
+          <div className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-card p-5">
+            <div className="space-y-2">
+              <span className="inline-block rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-800">
+                White Label · Sua Marca
+              </span>
+              <h4 className="text-base font-bold text-foreground">Implantação com o Logo da Sua Empresa</h4>
+              <ul className="space-y-1 text-xs text-muted-foreground list-disc pl-4">
+                <li>Plataforma Atentai com o seu logo, cores e domínio personalizado</li>
+                <li>Implantação assistida para revender aos seus clientes</li>
+                <li>Gestão completa de revenda de tokens e planos próprios</li>
+                <li>Suporte técnico e comercial dedicado na implantação</li>
+              </ul>
+            </div>
+            <a
+              href={getWhiteLabelContactUrl()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-10 w-full items-center justify-center rounded-xl border border-emerald-600 bg-background px-4 text-xs font-bold text-emerald-700 transition hover:bg-emerald-50"
+            >
+              Solicitar Implantação White Label
+            </a>
+          </div>
+        </div>
       </section>
 
       {showPlans && <PlansModal plans={plans} currentPlanId={subscription?.plan_id} onClose={() => setShowPlans(false)} />}
