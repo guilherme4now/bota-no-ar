@@ -7,6 +7,7 @@ import { normalizeAgentText } from '../../../lib/agent-text';
 import { TokenBalanceError, withPrepaidTokens } from '../shared/prepaid-tokens';
 import { processScaleAgentActions } from '../shared/scale-agent-actions';
 import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
+import { LEGAL_BASE_UPDATED_AT } from '../../../lib/scale/scale-transition-rules';
 
 const RECENT_WINDOW_SECONDS = 300;
 const UNAVAILABLE_MESSAGE = "O assistente não está disponível no momento. Tente novamente mais tarde.";
@@ -328,7 +329,10 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
     const dataContext = moduleKey === "scale"
       ? await buildScaleContext(admin, instance.company_id, employee?.id || null, manager)
       : await buildFinanceContext(admin, userId);
-    const systemPrompt = `${userNameLine}DATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${dataContext}\nLicense: ${agent.license_notice ?? ""}`;
+    const resolvedInstructions = moduleInstructions
+      .replace(/\{DATA_DE_REFERENCIA\}/g, nowBr.slice(0, 10))
+      .replace(/\{DATA_DA_BASE_LEGAL\}/g, LEGAL_BASE_UPDATED_AT);
+    const systemPrompt = `${userNameLine}DATA E HORA ATUAL (Brasília): ${nowBr}\n${resolvedInstructions}\n\n${dataContext}\nLicense: ${agent.license_notice ?? ""}`;
     // Every Scale participant consumes the organization's owner's balance, even with
     // an app login. Never charge an employee's personal wallet for team activity.
     const { data: owner, error: ownerError } = moduleKey === 'scale'

@@ -8,6 +8,7 @@ import { relationRows } from '../../../lib/agent-context';
 import { TokenBalanceError, withPrepaidTokens } from '../shared/prepaid-tokens';
 import { processScaleAgentActions } from '../shared/scale-agent-actions';
 import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
+import { LEGAL_BASE_UPDATED_AT } from '../../../lib/scale/scale-transition-rules';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -282,7 +283,10 @@ export const handler = (async (req: Request) => {
     const firstName = rawName ? rawName.split(/\s+/)[0] : "";
     const userNameLine = firstName ? `NOME DO USUÁRIO: ${firstName} (chame-o pelo primeiro nome de forma natural).\n` : "";
 
-    const moduleInstructions = moduleContext === "bolso" ? BOLSO_PROMPT : ESCALA_PROMPT;
+    const rawModuleInstructions = moduleContext === "bolso" ? BOLSO_PROMPT : ESCALA_PROMPT;
+    const moduleInstructions = rawModuleInstructions
+      .replace(/\{DATA_DE_REFERENCIA\}/g, nowBr.slice(0, 10))
+      .replace(/\{DATA_DA_BASE_LEGAL\}/g, LEGAL_BASE_UPDATED_AT);
     const financeContext = moduleContext === "bolso" ? await buildMonthlyFinanceContext(client) : "";
     const scaleInfo = moduleContext === "escala" ? await buildScaleContext(client, userId) : { text: "", companyId: null, isManager: false };
     const systemPrompt = `${userNameLine}Especialidade auxiliar: ${agent.display_name}.\nDATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${financeContext}${scaleInfo.text}\nLicense: ${agent.license_notice}`;

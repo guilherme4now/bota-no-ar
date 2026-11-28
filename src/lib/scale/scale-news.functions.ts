@@ -16,36 +16,36 @@ export interface ScaleNewsItem {
 const FALLBACK_NEWS: ScaleNewsItem[] = [
   {
     id: 'fallback-1',
-    title: 'Transição da Escala 6x1 para 5x2 (40h e 44h)',
+    title: 'Cronograma oficial da Escala 5x2: 44h → 42h (16/12/2026) → 40h (16/12/2027)',
     summary:
-      'Os regimes 5x2 de 44h (8h48/dia), 40h (8h/dia) e 36h (7h12/dia) já estão ativos no Atentai Escala para simular cobertura e horas extras.',
+      'Regulamentação define transição gradual sem redução salarial: até 15/12/2026 referência de 44h; de 16/12/2026 a 15/12/2027 etapa intermediária de 42h (8h24/dia); a partir de 16/12/2027 etapa final de 40h (8h/dia). Todos os 3 regimes já estão prontos no Atentai.',
     category: 'legislacao',
-    impact_tag: 'Jornada 5x2',
-    source_url: null,
-    effective_date: null,
-    published_at: '2026-04-15T12:00:00Z',
+    impact_tag: 'Transição 5x2',
+    source_url: 'https://www.gov.br/trabalho-e-emprego/pt-br/noticias-e-conteudo/2026/novembro/governo-do-brasil-regulamenta-jornada-de-trabalho-na-escala-5x2',
+    effective_date: '2026-12-16',
+    published_at: '2026-11-28T12:00:00Z',
   },
   {
     id: 'fallback-2',
-    title: 'Trabalho em domingos e feriados exige atenção à CCT',
+    title: 'Trabalho em domingos e feriados exige atenção à Convenção Coletiva (CCT)',
     summary:
-      'Regras do MTE reforçam previsão em Convenção Coletiva para feriados no comércio. Use a aba Datas Especiais para personalizar por funcionário.',
+      'A mudança para 2 dias de repouso não obriga folgas fixas sábado/domingo, mas mantém atenção à folga preferencial aos domingos e regras da CCT. Personalize domingos e feriados por funcionário na aba Datas Especiais.',
     category: 'cct',
     impact_tag: 'Domingos & Feriados',
-    source_url: null,
+    source_url: 'https://www12.senado.leg.br/verifica/materias-especiais/2026/escala-5x2-tera-transicao-gradual-sem-reducao-salarial',
     effective_date: null,
-    published_at: '2026-04-10T12:00:00Z',
+    published_at: '2026-11-25T12:00:00Z',
   },
   {
     id: 'fallback-3',
-    title: 'Hora noturna reduzida (52m30s) e descanso de 11h',
+    title: 'Hora noturna reduzida (52m30s) e descanso mínimo de 11h entre jornadas',
     summary:
-      'Turnos entre 22h e 05h seguem o Art. 73 §1º da CLT e o intervalo interjornada mínimo de 11h, verificados automaticamente na auditoria.',
+      'Turnos entre 22h e 05h seguem o Art. 73 §1º da CLT com redução da hora noturna e intervalo interjornada de 11h, verificados automaticamente na auditoria do Atentai.',
     category: 'clt',
     impact_tag: 'Auditoria CLT',
-    source_url: null,
+    source_url: 'https://www.camara.leg.br/noticias/1311797-congresso-promulga-emenda-que-acaba-com-escala-6x1-e-estabelece-jornada-maxima-de-40-horas-semanais',
     effective_date: null,
-    published_at: '2026-04-05T12:00:00Z',
+    published_at: '2026-11-20T12:00:00Z',
   },
 ];
 

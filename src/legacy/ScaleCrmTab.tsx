@@ -38,6 +38,7 @@ export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
     const match = notes.match(/\[Escala:\s*([^\]]+)\]/i);
     const code = match ? match[1]?.trim() : '5x2_8h48';
     if (code === '5x2_8h48') return '5x2 (44h)';
+    if (code === '5x2_8h24') return '5x2 (42h)';
     if (code === '5x2_8h') return '5x2 (40h)';
     if (code === '5x2_36h') return '5x2 (36h)';
     if (code === 'scale_6h') return '6h diárias';
