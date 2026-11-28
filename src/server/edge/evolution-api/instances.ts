@@ -79,6 +79,35 @@ export async function createInstance(admin: AdminClient, userId: string, req: Re
   if (existingError) throw existingError;
   if (existing) throw new HttpError(409, `Este módulo já possui uma instância de WhatsApp.`);
 
+  // Plan-based limit on total WhatsApp instances per owner (prevents extra WhatsApp cost without upgrade/Enterprise)
+  const { data: pa } = await admin.from("platform_admins").select("user_id").eq("user_id", userId).maybeSingle();
+  if (!pa) {
+    const [{ data: ownedCompanies }, { data: sub }] = await Promise.all([
+      admin.from("company_members").select("company_id").eq("user_id", userId).eq("role", "owner"),
+      admin.from("user_subscriptions").select("status, subscription_plans(slug)").eq("user_id", userId).in("status", ["active", "trialing"]).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    const ownedIds = (ownedCompanies ?? []).map((c: any) => c.company_id).filter(Boolean);
+    if (ownedIds.length > 0) {
+      const { count } = await admin
+        .from("whatsapp_instances")
+        .select("id", { count: "exact", head: true })
+        .in("company_id", ownedIds);
+      const slug = String(sub?.subscription_plans?.slug || "").toLowerCase();
+      const maxInstances =
+        slug.includes("enterprise") || slug.includes("white")
+          ? 50
+          : slug.includes("combo")
+          ? 2
+          : 1;
+      if (typeof count === "number" && count >= maxInstances) {
+        throw new HttpError(
+          402,
+          `Seu plano atual permite até ${maxInstances} número(s) de WhatsApp conectado(s). Para conectar um número adicional para outra empresa ou módulo, faça upgrade de plano ou contrate o plano Enterprise.`,
+        );
+      }
+    }
+  }
+
   const instanceName = `${await getEvolutionInstanceName()}-${moduleKey}-${companyId.slice(0, 8)}`;
   const webhookUrl = await webhookUrlFor(instanceName);
   log("instance.create.started", { companyId, moduleKey, instanceName });

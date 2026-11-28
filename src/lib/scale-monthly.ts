@@ -131,7 +131,7 @@ export function generateMonthlyPlan(
     };
 
     try {
-      const summary = generatePlan(monday, chainedContext, (variation + i) % 20);
+      const summary = generatePlan(monday, chainedContext, (variation + i) % 20, i);
       weeklySummaries[monday] = summary;
 
       for (const a of summary.assignments) {

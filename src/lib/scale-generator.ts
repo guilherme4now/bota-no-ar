@@ -5,7 +5,7 @@ import { vacationWorkdays } from './scale-vacations';
 import { fixedRestDays, restConfigurationIssues } from './scale-rest';
 import { coverageForDate, specialDateIssues } from './scale-special-dates';
 import { analyzePlan, assignmentAllowed, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
-export function generatePlan(monday:string,c:PlanningContext,variation=0):PlanResult {
+export function generatePlan(monday:string,c:PlanningContext,variation=0,weekIndex=0):PlanResult {
  const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  if(!employees.length)throw new Error('Selecione colaboradores ativos na configuração.');
  if(employees.length>40||c.answers.shifts.length>8)throw new Error('Gere por unidade com até 40 colaboradores e oito turnos.');
@@ -16,7 +16,13 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0):PlanRe
  if(specialDateIssues(c.answers).length)throw new Error('Confira a cobertura das datas especiais.');
  const candidates=new Map<string,PlanAssignment>();
  for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
- for(const e of employees){model.constraints[`week_${e.id}`]={equal:vacationWorkdays(c.vacations||[],e.id,dates,c.answers.operating_days)};model.constraints[`hours_${e.id}`]={max:c.rules.weekly};
+ const isAltEmp=(empId:string)=>c.answers.rest_mode==='alternating_6x1_4x3'||c.answers.employees_config?.[empId]?.regime==='alternating_6x1_4x3';
+ for(const e of employees){
+  const alt=isAltEmp(e.id);
+  const baseWorkdays=vacationWorkdays(c.vacations||[],e.id,dates,c.answers.operating_days);
+  const targetWorkdays=alt?(weekIndex%2===0?Math.min(6,c.answers.operating_days.length,baseWorkdays+1):Math.min(4,baseWorkdays)):baseWorkdays;
+  const maxWeeklyMinutes=alt&&weekIndex%2===0?Math.max(c.rules.weekly,c.rules.daily*6):c.rules.weekly;
+  model.constraints[`week_${e.id}`]={equal:targetWorkdays};model.constraints[`hours_${e.id}`]={max:maxWeeklyMinutes};
   for(const date of dates){model.constraints[`day_${e.id}_${date}`]={max:1};}
   const allowed=c.answers.employee_shifts[e.id];if(!allowed?.length)throw new Error(`Vincule ${e.display_name} a pelo menos um turno.`);
   for(let d=0;d<7;d++){const date=dates[d];if(!date)continue;if(!c.answers.operating_days.includes(d))continue;
@@ -33,8 +39,8 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0):PlanRe
  // Pairwise incompatibility for overlaps and minimum interjourney rest.
  const entries=[...candidates];let pair=0;
  for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){const first=entries[i],second=entries[j];if(!first||!second)continue;const [ki,a]=first;const [kj,b]=second;if(a.employee_id!==b.employee_id||a.date===b.date)continue;const gap=(Date.parse(b.starts_at)-Date.parse(a.ends_at))/60000;if(gap<c.rules.rest){const k=`rest_${pair++}`;model.constraints[k]={max:1};const vi=model.variables[ki],vj=model.variables[kj];if(vi)vi[k]=1;if(vj)vj[k]=1;}}
- // Rolling six-day windows, including known adjacent shifts, keep the 5x2 sequence.
- for(const e of employees)for(let start=-5;start<=6;start++){const key=`rolling_${e.id}_${start}`;const left=format(addDays(parseISO(monday),start),'yyyy-MM-dd'),right=format(addDays(parseISO(monday),start+6),'yyyy-MM-dd');const known=new Set(c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled').map(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')).filter(d=>d>=left&&d<right)).size;model.constraints[key]={max:5-known};for(const [k,a]of entries)if(a.employee_id===e.id&&a.date>=left&&a.date<right){const v=model.variables[k];if(v)v[key]=1;}}
+ // Rolling six-day windows (or seven-day for 6x1 alternating week), including known adjacent shifts.
+ for(const e of employees){const maxStreak=isAltEmp(e.id)&&weekIndex%2===0?6:5;const win=maxStreak+1;for(let start=-maxStreak;start<=6;start++){const key=`rolling_${e.id}_${start}`;const left=format(addDays(parseISO(monday),start),'yyyy-MM-dd'),right=format(addDays(parseISO(monday),start+win),'yyyy-MM-dd');const known=new Set(c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled').map(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')).filter(d=>d>=left&&d<right)).size;model.constraints[key]={max:maxStreak-known};for(const [k,a]of entries)if(a.employee_id===e.id&&a.date>=left&&a.date<right){const v=model.variables[k];if(v)v[key]=1;}}}
  const raw=solver.Solve(model);const solved=raw&&typeof raw==='object'?raw as Record<string,unknown>:{};if(!solved['feasible'])throw new Error('Não há uma solução 5x2 com estas regras. Revise cobertura, equipe, turnos, folgas e indisponibilidades. Nenhum turno foi criado.');
  const rows=entries.filter(([key])=>Number(solved[key])>0.5).map(([,a])=>a);const summary=analyzePlan(rows,monday,c);if(summary.issues.length)throw new Error(`Não foi possível gerar uma escala válida: ${summary.issues.join(' ')}`);return summary;
 }
