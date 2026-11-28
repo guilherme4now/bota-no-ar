@@ -39,8 +39,8 @@ export async function sendConnectionWelcome(admin:AdminClient,instance:InstanceR
     return status==='sent'||status==='failed'||status==='sending'?status:null;
   }
   const text=instance.module_key==='wallet'
-    ? 'Oi! Boas-vindas ao Atentai no Bolso. Seu WhatsApp está conectado. Sou seu assistente para organizar gastos, orçamento e dúvidas financeiras. Esta mensagem foi enviada para a sua conversa consigo mesmo. Antes de mudar dados, preciso da sua confirmação. Você também pode conversar comigo pelo painel.'
-    : 'Oi! Boas-vindas ao Atentai Escala 5x2. Seu WhatsApp está conectado. Sou seu assistente para conferir turnos, folgas e organização da equipe. Esta mensagem foi enviada para a sua conversa consigo mesmo. As alterações precisam da aprovação do gestor, e cada funcionário consulta apenas seus próprios turnos publicados.';
+    ? 'Olá! Tudo bem? Eu sou o Michel, seu agente da Atentai no WhatsApp. Seu Atentai no Bolso está conectado com sucesso! Vou acompanhar você por aqui para organizar gastos, investimentos e metas. Antes de alterar qualquer dado, sempre peço sua confirmação. Quando precisar, é só me chamar!'
+    : 'Olá! Tudo bem? Eu sou o Michel, seu agente da Atentai no WhatsApp. Seu Atentai Escala 5x2 está conectado com sucesso! Vou acompanhar você e sua equipe por aqui com turnos, folgas e avisos. As alterações sempre passam pela aprovação do gestor, e cada colaborador consulta apenas os próprios turnos publicados.';
   let sent:unknown;
   try { sent=await evolutionFetch(config,'POST',`/message/sendText/${encodeName(instance.instance_name)}`,{number:phone,text}); }
   catch {

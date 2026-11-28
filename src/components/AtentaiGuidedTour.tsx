@@ -78,10 +78,12 @@ interface Rect {
 export function AtentaiGuidedTour({
   userId,
   forceOpen = false,
+  suppressed = false,
   onClose,
 }: {
   userId: string;
   forceOpen?: boolean;
+  suppressed?: boolean;
   onClose?: () => void;
 }) {
   const storageKey = `atentai:tour:v1:${userId || 'guest'}`;
@@ -89,8 +91,12 @@ export function AtentaiGuidedTour({
   const [stepIndex, setStepIndex] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
 
-  // Auto-open once for new users
+  // Auto-open once for new users (strictly suppressed while Aline Onboarding Wizard is open)
   useEffect(() => {
+    if (suppressed) {
+      setOpen(false);
+      return;
+    }
     if (forceOpen) {
       setStepIndex(0);
       setOpen(true);
@@ -105,7 +111,7 @@ export function AtentaiGuidedTour({
     } catch {
       // ignore storage errors
     }
-  }, [forceOpen, storageKey]);
+  }, [forceOpen, suppressed, storageKey]);
 
   const activeStep = TOUR_STEPS[stepIndex] ?? TOUR_STEPS[0]!;
 
