@@ -13,8 +13,36 @@ const CATEGORY_LABELS = { general: 'Geral', billing: 'Cobranca', technical: 'Tec
 const PRIORITY_LABELS = { low: 'Baixa', normal: 'Normal', high: 'Alta', urgent: 'Urgente' };
 const STATUS_LABELS = { open: 'Aberto', in_progress: 'Em andamento', waiting_client: 'Aguardando cliente', resolved: 'Resolvido' };
 
+const QUICK_DIAGNOSTICS = [
+  {
+    id: 'wa',
+    title: 'WhatsApp não respondeu',
+    category: 'technical',
+    answer: '1) Confira se o QR Code está conectado (status Aberto). 2) Envie a mensagem de outro número cadastrado (mensagens do próprio número conectado são ignoradas para evitar loop). 3) Confira se há saldo de tokens disponível.',
+  },
+  {
+    id: 'escala',
+    title: 'Dúvida na Escala 5x2 (44h/42h/40h)',
+    category: 'agent',
+    answer: 'Você pode planejar o mês inteiro na aba Planejar Escala. Até 15/12/2026 a referência geral é 44h; de 16/12/2026 a 15/12/2027 é 42h (8h24/dia); a partir de 16/12/2027 é 40h. Sempre confirme sua CCT com o contador.',
+  },
+  {
+    id: 'billing',
+    title: 'Planos, PIX, Cartão e Tokens',
+    category: 'billing',
+    answer: 'Em Minha Conta → Assinatura ou Pagamentos & Tokens você faz upgrade no PIX ou Cartão e acompanha seu saldo de tokens em tempo real.',
+  },
+  {
+    id: 'lgpd',
+    title: 'Privacidade e Dados (LGPD)',
+    category: 'general',
+    answer: 'Em Minha Conta → Segurança & LGPD você pode ativar 2FA, exportar todos os seus dados em JSON ou solicitar exclusão da conta.',
+  },
+];
+
 export default function SupportModule({ activeOrg }) {
   const [tab, setTab] = useState('tickets');
+  const [quickHelp, setQuickHelp] = useState(null);
   const [tickets, setTickets] = useState(null);
   const [calls, setCalls] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -139,9 +167,38 @@ export default function SupportModule({ activeOrg }) {
     <div className="module-shell">
       <div className="module-header">
         <div>
-          <span className="module-kicker">Atendimento</span>
-          <h2>Suporte e Chamadas</h2>
+          <span className="module-kicker">Atendimento inteligente · SLA prioritário</span>
+          <h2>Central de Suporte</h2>
         </div>
+      </div>
+
+      {/* Autoatendimento inteligente em 1 clique antes de abrir ticket */}
+      <div className="mb-5 rounded-2xl border border-border bg-card p-4 space-y-3">
+        <div>
+          <strong className="block text-sm font-semibold text-foreground">Resolução instantânea (sem esperar fila)</strong>
+          <span className="text-xs text-muted-foreground">Toque no assunto para ver a solução agora ou abrir um chamado direto para nossa equipe.</span>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {QUICK_DIAGNOSTICS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setQuickHelp(quickHelp?.id === item.id ? null : item)}
+              className={`rounded-xl border p-3 text-left text-xs transition ${quickHelp?.id === item.id ? 'border-primary bg-accent font-semibold text-foreground' : 'border-border bg-background text-foreground hover:border-primary/50'}`}
+            >
+              {item.title}
+            </button>
+          ))}
+        </div>
+        {quickHelp && (
+          <div className="rounded-xl border border-primary/25 bg-accent/60 p-3.5 text-xs space-y-2">
+            <strong className="block text-foreground">{quickHelp.title}</strong>
+            <p className="leading-relaxed text-muted-foreground">{quickHelp.answer}</p>
+            <button type="button" className="text-xs font-semibold text-primary underline" onClick={() => setShowNewTicket(true)}>
+              Ainda preciso de ajuda humana → Abrir ticket
+            </button>
+          </div>
+        )}
       </div>
       {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       <nav className="admin-tabs">
