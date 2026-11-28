@@ -51,7 +51,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     if (!preview || preview.assignments.length === 0) return;
     const empMap = new Map((activeCtx.employees || []).map((e) => [e.id, e.display_name]));
     const byDate = new Map<string, string[]>();
+    const allowedDates = planningMode === 'month' && monthlyPreview ? new Set(monthlyPreview.dates) : null;
     for (const a of preview.assignments) {
+      if (allowedDates && !allowedDates.has(a.date)) continue;
       const list = byDate.get(a.date) || [];
       const name = empMap.get(a.employee_id) || 'Colaborador';
       const start = a.starts_at.slice(11, 16);

@@ -2,7 +2,7 @@
  * Módulo de Cálculo de Horas Extras e Conformidade com Convenção Coletiva / CLT.
  */
 
-import { parseISO, format, addDays } from 'date-fns';
+import { parseISO, format, addDays, startOfWeek } from 'date-fns';
 import { netMinutes, type PlanAssignment, type PlanningRules } from './scale-planning';
 
 export interface EmployeeContractRegime {
@@ -138,7 +138,16 @@ export function calculateOvertime(
     }
 
     const totalWorked = regularMinutes + overtimeWeekdayMinutes + overtimeSundayMinutes;
-    const weeklyExcess = Math.max(0, totalWorked - contractWeeklyMin);
+    // Calcula excesso semanal por semana isolada (evita comparar 30 dias do mês contra 44h de 1 semana)
+    const workedByWeek = new Map<string, number>();
+    for (const a of empAssignments) {
+      const wk = format(startOfWeek(parseISO(a.date), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+      workedByWeek.set(wk, (workedByWeek.get(wk) || 0) + netMinutes(a));
+    }
+    let weeklyExcess = 0;
+    for (const weekMin of workedByWeek.values()) {
+      weeklyExcess += Math.max(0, weekMin - contractWeeklyMin);
+    }
 
     result[emp.id] = {
       employeeId: emp.id,
@@ -313,17 +322,21 @@ export function auditUnionCompliance(
 
   // 5. Revezamento e Descanso aos Domingos (Lei 10.101/2000 e Portarias CCT)
   const sundayCheckViolators: string[] = [];
-  // Verifica se na semana/período alguém trabalhou no domingo sem folga prevista
+  // Verifica semana a semana se alguém trabalhou no domingo e trabalhou mais de 5 dias na mesma semana
   for (const emp of employees) {
-    const empSundayWork = assignments.some(
-      (a) => a.employee_id === emp.id && (parseISO(a.date).getDay() + 6) % 7 === 6
-    );
-    if (empSundayWork) {
-      // Se trabalhou domingo, conferir se teve ao menos 2 folgas na semana
-      const empWorkDays = assignments.filter((a) => a.employee_id === emp.id).length;
-      if (empWorkDays > 5) {
-        sundayCheckViolators.push(emp.display_name);
-      }
+    const empRows = assignments.filter((a) => a.employee_id === emp.id);
+    const daysByWeek = new Map<string, { count: number; workedSunday: boolean }>();
+    for (const a of empRows) {
+      const d = parseISO(a.date);
+      const wk = format(startOfWeek(d, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+      const cur = daysByWeek.get(wk) || { count: 0, workedSunday: false };
+      cur.count += 1;
+      if ((d.getDay() + 6) % 7 === 6) cur.workedSunday = true;
+      daysByWeek.set(wk, cur);
+    }
+    const violated = Array.from(daysByWeek.values()).some((w) => w.workedSunday && w.count > 5);
+    if (violated) {
+      sundayCheckViolators.push(emp.display_name);
     }
   }
 

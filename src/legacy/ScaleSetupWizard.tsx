@@ -174,6 +174,7 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
     const createdIds: string[] = [];
     const defaultSector = answers.sectors[0] || 'Geral';
     const defaultJob = answers.jobs[0] || 'Colaborador';
+    const regimeKey = answers.weekly_minutes <= 2400 ? '5x2_8h' : answers.weekly_minutes <= 2520 ? '5x2_8h24' : '5x2_8h48';
     for (const displayName of names) {
       const res = await apiFetch('/scale/crm', {
         method: 'POST',
@@ -181,14 +182,18 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
           company_id: companyId,
           unit_id: unitId,
           display_name: displayName,
-          sector: defaultSector,
+          phone: '',
           job_title: defaultJob,
-          contract_hours_weekly: Math.round(answers.weekly_minutes / 60),
+          stage: 'active',
+          notes: `[Setor: ${defaultSector}] [Escala: ${regimeKey}]`,
+          follow_up_at: null,
+          confirmed: true,
         }),
       });
       if (res.ok) {
         const body = await res.json().catch(() => ({}));
-        if (body?.data?.id) createdIds.push(body.data.id);
+        const createdId = typeof body?.data === 'string' ? body.data : body?.data?.id;
+        if (createdId) createdIds.push(createdId);
       }
     }
     await qc.invalidateQueries({ queryKey: ['scale-setup-team', companyId, unitId] });
@@ -400,8 +405,8 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
               const body = await res.json();
               if (!res.ok) throw new Error(body.error);
               // Auto-select the newly created employee and link available shifts
-              if (body?.data?.id) {
-                const newId = body.data.id as string;
+              const newId = typeof body?.data === 'string' ? body.data : body?.data?.id;
+              if (newId) {
                 const defaultShiftIds = answers.shifts.map((s) => s.id);
                 const nextAnswers = {
                   ...answers,

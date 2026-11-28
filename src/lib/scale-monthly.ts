@@ -153,7 +153,14 @@ export function generateMonthlyPlan(
     }
   }
 
-  // Auditoria da Convenção Coletiva e Cálculo de Horas Extras para o mês todo
+  const monthDaySet = new Set(monthDays);
+  const monthOnlyAssignments = allAssignments.filter((a) => monthDaySet.has(a.date));
+  const monthOnlyMinutes = monthOnlyAssignments.reduce((acc, a) => {
+    const dur = (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - (a.break_minutes || 0);
+    return acc + Math.max(0, Math.round(dur));
+  }, 0);
+
+  // Auditoria da Convenção Coletiva e Cálculo de Horas Extras apenas sobre os dias do mês selecionado
   const employees = baseContext.employees.filter(
     (e) => e.active && baseContext.answers.employee_ids.includes(e.id)
   );
@@ -172,14 +179,14 @@ export function generateMonthlyPlan(
   }
 
   const unionAudit = auditUnionCompliance(
-    allAssignments,
+    monthOnlyAssignments,
     monthDays,
     employees,
     employeeRegimes,
     baseContext.rules
   );
 
-  const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage);
+  const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage).filter((c) => monthDaySet.has(c.date));
   const minTotal = allCoverage.reduce((n, r) => n + r.minimum, 0);
   const overallCoveragePercent = minTotal
     ? Math.round((100 * allCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
@@ -196,8 +203,8 @@ export function generateMonthlyPlan(
     mondays,
     weeklySummaries,
     allAssignments,
-    totalMinutes,
-    totalHours: Math.round((totalMinutes / 60) * 10) / 10,
+    totalMinutes: monthOnlyMinutes,
+    totalHours: Math.round((monthOnlyMinutes / 60) * 10) / 10,
     overallCoveragePercent,
     issues: [...new Set(issues)],
     unionAudit,
