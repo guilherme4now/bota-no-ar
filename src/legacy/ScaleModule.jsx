@@ -866,6 +866,7 @@ function PublishModal({ unitId, companyId, onClose, onSaved }) {
     setLoading(true); setError('');
     try {
       if (!start || !end) throw new Error('Informe o período');
+      if (end < start) throw new Error('A data final não pode ser anterior à inicial.');
       const res = await apiFetch('/scale/versions/publish', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: unitId, period_start: start, period_end: end, version_label: label || undefined }) });
       if (!res.ok) throw new Error();
       onSaved();
@@ -875,7 +876,7 @@ function PublishModal({ unitId, companyId, onClose, onSaved }) {
 
   return <Modal title="Publicar escala" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
     <label>Início do período<input value={start} onChange={(e) => setStart(e.target.value)} type="date" /></label>
-    <label>Fim do período<input value={end} onChange={(e) => setEnd(e.target.value)} type="date" /></label>
+    <label>Fim do período<input value={end} min={start} onChange={(e) => setEnd(e.target.value)} type="date" /></label>
     <label>Rótulo (opcional)<input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex: Escala novembro" /></label>
     {error && <div className="auth-error">{error}</div>}
     <button className="auth-submit" disabled={loading}>{loading ? 'Publicando...' : 'Publicar'}</button>
@@ -883,11 +884,11 @@ function PublishModal({ unitId, companyId, onClose, onSaved }) {
 }
 
 function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
-  const [dailyMax, setDailyMax] = useState(480);
-  const [weeklyMax, setWeeklyMax] = useState(2880);
+  const [dailyMax, setDailyMax] = useState(528);
+  const [weeklyMax, setWeeklyMax] = useState(2640);
   const [minRest, setMinRest] = useState(660);
   const [minIntra, setMinIntra] = useState(60);
-  const [weeklyRest, setWeeklyRest] = useState(1320);
+  const [weeklyRest, setWeeklyRest] = useState(1440);
   const [restDay, setRestDay] = useState('sabado_domingo');
   const [minCoverage, setMinCoverage] = useState(1);
   const [source, setSource] = useState('contrato');

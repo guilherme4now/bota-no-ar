@@ -18,7 +18,13 @@ function formatCents(cents) {
 }
 
 function formatDate(dateStr) {
-  return new Date(dateStr).toLocaleDateString('pt-BR');
+  if (!dateStr) return '—';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [y, m, d] = dateStr.split('-');
+    return `${d}/${m}/${y}`;
+  }
+  const parsed = new Date(dateStr);
+  return Number.isNaN(parsed.getTime()) ? String(dateStr) : parsed.toLocaleDateString('pt-BR');
 }
 
 const TABS = [
@@ -106,7 +112,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
         const res = await apiFetch('/wallet/accounts').catch(() => null);
         if (active && res?.ok) setAccounts((await res.json()).data || []);
       }
-      if ((tab === 'preferences' || tab === 'dashboard') && !notifs) {
+      if ((tab === 'preferences' || tab === 'dashboard' || tab === 'privacy') && !notifs) {
         const res = await apiFetch('/bolso/notifications').catch(() => null);
         if (active && res?.ok) setNotifs((await res.json()).data);
       }
@@ -315,7 +321,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
               </div>
             ) : <p className="empty-state">Nenhuma transação categorizada ainda.</p>}
           </div>
-          {notifs?.data?.paused && <div className="auth-message" style={{ marginBottom: 12 }}>Seus alertas estão pausados. Você pode reativar em Preferências.</div>}
+          {(notifs?.paused ?? notifs?.data?.paused) && <div className="auth-message" style={{ marginBottom: 12 }}>Seus alertas estão pausados. Você pode reativar em Preferências.</div>}
         </div>
       )}
 
@@ -355,7 +361,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
         <div className="module-content">
           <div className="bolso-section" style={{ marginBottom: 16 }}>
             <h3 className="section-h3">Conectar WhatsApp</h3>
-            <p style={{ color: '#b8cad8', fontSize: 13, marginBottom: 16 }}>Conecte seu WhatsApp para receber alertas de gastos e conversar com o agente financeiro pelo celular.</p>
+            <p className="text-sm text-muted-foreground" style={{ marginBottom: 16 }}>Conecte seu WhatsApp para receber alertas de gastos e conversar com o agente financeiro pelo celular.</p>
           </div>
           {activeOrg ? (
             <WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="wallet" />
@@ -380,26 +386,48 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
 }
 
 function PreferencesForm({ notifs, personality, onSaved }) {
-  const [frequency, setFrequency] = useState(notifs?.data?.frequency || 'daily');
-  const [alertTime, setAlertTime] = useState(notifs?.data?.alert_time || '09:00');
-  const [quietStart, setQuietStart] = useState(notifs?.data?.quiet_start || '');
-  const [quietEnd, setQuietEnd] = useState(notifs?.data?.quiet_end || '');
-  const [maxMessages, setMaxMessages] = useState(notifs?.data?.max_messages_per_day || 10);
-  const [paused, setPaused] = useState(notifs?.data?.paused || false);
-  const [tone, setTone] = useState(personality?.data?.tone || 'direct');
-  const [addressForm, setAddressForm] = useState(personality?.data?.address_form || 'voce');
-  const [useSlang, setUseSlang] = useState(personality?.data?.use_slang || false);
+  const n = notifs?.data ?? notifs ?? {};
+  const p = personality?.data ?? personality ?? {};
+  const [frequency, setFrequency] = useState(n.frequency || 'daily');
+  const [alertTime, setAlertTime] = useState(n.alert_time || '09:00');
+  const [quietStart, setQuietStart] = useState(n.quiet_start || '');
+  const [quietEnd, setQuietEnd] = useState(n.quiet_end || '');
+  const [maxMessages, setMaxMessages] = useState(n.max_messages_per_day ?? 10);
+  const [paused, setPaused] = useState(Boolean(n.paused));
+  const [tone, setTone] = useState(p.tone || 'direct');
+  const [addressForm, setAddressForm] = useState(p.address_form || 'voce');
+  const [useSlang, setUseSlang] = useState(Boolean(p.use_slang));
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    if (!notifs) return;
+    const d = notifs?.data ?? notifs;
+    if (d.frequency) setFrequency(d.frequency);
+    if (d.alert_time) setAlertTime(d.alert_time);
+    setQuietStart(d.quiet_start || '');
+    setQuietEnd(d.quiet_end || '');
+    if (d.max_messages_per_day !== undefined) setMaxMessages(d.max_messages_per_day);
+    setPaused(Boolean(d.paused));
+  }, [notifs]);
+
+  useEffect(() => {
+    if (!personality) return;
+    const d = personality?.data ?? personality;
+    if (d.tone) setTone(d.tone);
+    if (d.address_form) setAddressForm(d.address_form);
+    setUseSlang(Boolean(d.use_slang));
+  }, [personality]);
 
   async function handleSave() {
     setLoading(true); setMsg('');
     try {
-      await apiFetch('/bolso/notifications', { method: 'POST', body: JSON.stringify({ frequency, alert_time: alertTime, quiet_start: quietStart || null, quiet_end: quietEnd || null, max_messages_per_day: maxMessages, paused }) });
-      await apiFetch('/bolso/personality', { method: 'POST', body: JSON.stringify({ tone, address_form: addressForm, use_slang: useSlang }) });
+      const r1 = await apiFetch('/bolso/notifications', { method: 'POST', body: JSON.stringify({ frequency, alert_time: alertTime, quiet_start: quietStart || null, quiet_end: quietEnd || null, max_messages_per_day: maxMessages, paused }) });
+      const r2 = await apiFetch('/bolso/personality', { method: 'POST', body: JSON.stringify({ tone, address_form: addressForm, use_slang: useSlang }) });
+      if (!r1.ok || !r2.ok) throw new Error();
       setMsg('Preferências salvas.');
       onSaved();
-    } catch { setMsg('Erro ao salvar.'); }
+    } catch { setMsg('Erro ao salvar preferências.'); }
     finally { setLoading(false); }
   }
 
@@ -427,13 +455,15 @@ function PreferencesForm({ notifs, personality, onSaved }) {
 function PrivacyTab({ consents, notifs, onSaved }) {
   const whatsappConsent = consents?.find((c) => c.consent_type === 'whatsapp');
   const dataConsent = consents?.find((c) => c.consent_type === 'data_processing');
+  const isPaused = Boolean(notifs?.paused ?? notifs?.data?.paused);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
 
   async function toggleConsent(type, granted) {
     setLoading(true); setMsg('');
     try {
-      await apiFetch('/bolso/consents', { method: 'POST', body: JSON.stringify({ consent_type: type, granted }) });
+      const res = await apiFetch('/bolso/consents', { method: 'POST', body: JSON.stringify({ consent_type: type, granted }) });
+      if (!res.ok) throw new Error();
       setMsg(granted ? 'Consentimento concedido.' : 'Consentimento revogado.');
       onSaved();
     } catch { setMsg('Erro ao atualizar consentimento.'); }
@@ -462,11 +492,11 @@ function PrivacyTab({ consents, notifs, onSaved }) {
       {msg && <div className="auth-message" style={{ marginBottom: 12 }}>{msg}</div>}
 
       <h3 className="section-h3" style={{ marginTop: 24 }}>Pausar alertas</h3>
-      <p style={{ color: '#b8cad8', fontSize: 13, marginBottom: 12 }}>Para parar de receber mensagens, você pode pausar os alertas aqui ou enviar "PARAR" pelo WhatsApp.</p>
-      <button className={`toggle-btn ${notifs?.data?.paused ? '' : 'on'}`} disabled={loading} onClick={async () => { setLoading(true); setMsg(''); try { const res = await apiFetch('/bolso/notifications', { method: 'POST', body: JSON.stringify({ paused: !notifs?.data?.paused }) }); if (!res.ok) throw new Error(); setMsg(notifs?.data?.paused ? 'Alertas reativados.' : 'Alertas pausados.'); } catch { setMsg('Erro ao alterar alertas.'); } finally { setLoading(false); } onSaved(); }}>{notifs?.data?.paused ? 'Alertas pausados — Reativar' : 'Pausar alertas'}</button>
+      <p className="text-sm text-muted-foreground" style={{ marginBottom: 12 }}>Para parar de receber mensagens, você pode pausar os alertas aqui ou enviar "PARAR" pelo WhatsApp.</p>
+      <button className={`toggle-btn ${isPaused ? '' : 'on'}`} disabled={loading} onClick={async () => { setLoading(true); setMsg(''); try { const res = await apiFetch('/bolso/notifications', { method: 'POST', body: JSON.stringify({ paused: !isPaused }) }); if (!res.ok) throw new Error(); setMsg(isPaused ? 'Alertas reativados.' : 'Alertas pausados.'); } catch { setMsg('Erro ao alterar alertas.'); } finally { setLoading(false); } onSaved(); }}>{isPaused ? 'Alertas pausados — Reativar' : 'Pausar alertas'}</button>
 
       <h3 className="section-h3" style={{ marginTop: 24 }}>Dados</h3>
-      <p style={{ color: '#b8cad8', fontSize: 13 }}>Seus dados financeiros são armazenados em centavos inteiros e protegidos por RLS. Apenas você tem acesso. Para solicitar exclusão dos seus dados, entre em contato pelo suporte.</p>
+      <p className="text-sm text-muted-foreground">Seus dados financeiros são armazenados em centavos inteiros e protegidos por RLS. Apenas você tem acesso. Para solicitar exclusão dos seus dados, entre em contato pelo suporte.</p>
     </div>
   );
 }
