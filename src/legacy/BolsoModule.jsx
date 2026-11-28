@@ -282,8 +282,8 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
             <button className="bolso-health-action" onClick={() => setTab('transactions')}>Revisar lançamentos</button>
           </div>
           {(() => {
-            const openingCents = (accounts || []).reduce((acc, a) => acc + Number(a.opening_balance_cents || 0), 0);
-            const reserveCents = Math.max(0, openingCents + Number(summary.balance_cents || 0));
+            // summary.balance_cents já inclui opening_balance_cents + entradas - despesas (evita somar saldo inicial em dobro)
+            const reserveCents = Math.max(0, Number(summary.balance_cents || 0));
             const monthsCovered = expense > 0 ? reserveCents / expense : 0;
             const targetCents = expense * 6;
             return (

@@ -394,10 +394,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             onChange={(assignments) => {
               const activeCtx = previewContext || c;
               if (monthlyPreview) {
-                const weeklyResults = monthlyPreview.mondays.map((weekMonday) => {
+                const weeklyResults = monthlyPreview.mondays.map((weekMonday, idx) => {
                   const weekDateSet = new Set(weekDates(weekMonday));
                   const weekAssignments = assignments.filter((a) => weekDateSet.has(a.date));
-                  return analyzePlan(weekAssignments, weekMonday, activeCtx);
+                  return analyzePlan(weekAssignments, weekMonday, activeCtx, idx);
                 });
                 const combinedCoverage = weeklyResults.flatMap((r) => r.coverage);
                 const minTotal = combinedCoverage.reduce((n, r) => n + r.minimum, 0);

@@ -112,9 +112,11 @@ export async function routeSmartAiInference(params: {
 
   const enabled = (Array.isArray(rows) ? rows : []).filter((p: any) => Boolean(p.api_key && p.base_url));
   const defaultProv = enabled.find((p: any) => p.is_default) || null;
-  const byCheapest = [...enabled].sort(
-    (a, b) => CHEAPEST_PRIORITY.indexOf(a.provider_key) - CHEAPEST_PRIORITY.indexOf(b.provider_key),
-  );
+  const byCheapest = [...enabled].sort((a, b) => {
+    const ia = CHEAPEST_PRIORITY.indexOf(a.provider_key);
+    const ib = CHEAPEST_PRIORITY.indexOf(b.provider_key);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
 
   // Build ordered candidate chain
   const candidates: any[] = [];
