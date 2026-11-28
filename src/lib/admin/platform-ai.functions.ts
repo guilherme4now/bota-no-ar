@@ -2,7 +2,7 @@ import { createServerFn } from '@tanstack/react-start';
 import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 
-export type AiProviderKey = 'openai' | 'gemini' | 'anthropic' | 'groq' | 'openrouter';
+export type AiProviderKey = 'gemini' | 'deepseek' | 'groq' | 'openai' | 'anthropic' | 'openrouter';
 
 export interface AdminAiProviderView {
   provider_key: AiProviderKey;
@@ -20,19 +20,46 @@ export interface AdminAiProviderView {
 
 const DEFAULT_PROVIDERS: Omit<AdminAiProviderView, 'configured' | 'masked_key' | 'last_status' | 'last_tested_at'>[] = [
   {
-    provider_key: 'openai',
-    display_name: 'OpenAI (GPT-4o / GPT-4.1)',
-    default_model: 'gpt-4o-mini',
-    base_url: 'https://api.openai.com/v1',
+    provider_key: 'gemini',
+    display_name: 'Google Gemini Flash-Lite (Mais barato · ~$0,10/1M)',
+    default_model: 'gemini-2.5-flash-lite',
+    base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
     is_enabled: false,
     is_default: false,
     markup_multiplier: 1.5,
   },
   {
-    provider_key: 'gemini',
-    display_name: 'Google Gemini',
-    default_model: 'gemini-2.5-flash',
-    base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    provider_key: 'deepseek',
+    display_name: 'DeepSeek-V3 (Ultra-econômico · ~$0,14/1M)',
+    default_model: 'deepseek-chat',
+    base_url: 'https://api.deepseek.com/v1',
+    is_enabled: false,
+    is_default: false,
+    markup_multiplier: 1.5,
+  },
+  {
+    provider_key: 'groq',
+    display_name: 'Groq Llama 3.3 (Ultra-rápido e barato)',
+    default_model: 'llama-3.3-70b-versatile',
+    base_url: 'https://api.groq.com/openai/v1',
+    is_enabled: false,
+    is_default: false,
+    markup_multiplier: 1.3,
+  },
+  {
+    provider_key: 'openrouter',
+    display_name: 'OpenRouter (100+ IAs em 1 chave)',
+    default_model: 'google/gemini-2.5-flash-lite',
+    base_url: 'https://openrouter.ai/api/v1',
+    is_enabled: false,
+    is_default: false,
+    markup_multiplier: 1.5,
+  },
+  {
+    provider_key: 'openai',
+    display_name: 'OpenAI (GPT-4o-mini / GPT-4.1)',
+    default_model: 'gpt-4o-mini',
+    base_url: 'https://api.openai.com/v1',
     is_enabled: false,
     is_default: false,
     markup_multiplier: 1.5,
@@ -42,24 +69,6 @@ const DEFAULT_PROVIDERS: Omit<AdminAiProviderView, 'configured' | 'masked_key' |
     display_name: 'Anthropic Claude',
     default_model: 'claude-3-5-sonnet-latest',
     base_url: 'https://api.anthropic.com/v1',
-    is_enabled: false,
-    is_default: false,
-    markup_multiplier: 1.5,
-  },
-  {
-    provider_key: 'groq',
-    display_name: 'Groq (Ultra-rápido)',
-    default_model: 'llama-3.3-70b-versatile',
-    base_url: 'https://api.groq.com/openai/v1',
-    is_enabled: false,
-    is_default: false,
-    markup_multiplier: 1.3,
-  },
-  {
-    provider_key: 'openrouter',
-    display_name: 'OpenRouter (Todas as IAs)',
-    default_model: 'openai/gpt-4o-mini',
-    base_url: 'https://openrouter.ai/api/v1',
     is_enabled: false,
     is_default: false,
     markup_multiplier: 1.5,
@@ -136,6 +145,7 @@ export const getAdminAiProviders = createServerFn({ method: 'GET' })
 
 const ALLOWED_AI_HOSTS = new Set([
   'api.openai.com',
+  'api.deepseek.com',
   'generativelanguage.googleapis.com',
   'api.anthropic.com',
   'api.groq.com',
@@ -152,7 +162,7 @@ function isSafeAiBaseUrl(rawUrl: string): boolean {
 }
 
 const saveProviderSchema = z.object({
-  provider_key: z.enum(['openai', 'gemini', 'anthropic', 'groq', 'openrouter']),
+  provider_key: z.enum(['gemini', 'deepseek', 'groq', 'openai', 'anthropic', 'openrouter']),
   api_key: z.string().trim().max(300).optional(),
   default_model: z.string().trim().min(2).max(120),
   base_url: z.string().trim().url().max(240).refine(isSafeAiBaseUrl, 'URL do provedor de IA não autorizada (somente HTTPS oficial).'),
@@ -223,7 +233,7 @@ export const saveAdminAiProvider = createServerFn({ method: 'POST' })
   });
 
 const testProviderSchema = z.object({
-  provider_key: z.enum(['openai', 'gemini', 'anthropic', 'groq', 'openrouter']),
+  provider_key: z.enum(['gemini', 'deepseek', 'groq', 'openai', 'anthropic', 'openrouter']),
 });
 
 export const testAdminAiProvider = createServerFn({ method: 'POST' })

@@ -9,6 +9,7 @@ import { TokenBalanceError, withPrepaidTokens } from '../shared/prepaid-tokens';
 import { processScaleAgentActions } from '../shared/scale-agent-actions';
 import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
 import { LEGAL_BASE_UPDATED_AT } from '../../../lib/scale/scale-transition-rules';
+import { routeSmartAiInference } from '../shared/smart-ai-router';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -314,58 +315,20 @@ export const handler = (async (req: Request) => {
         client: serviceClient(), userId, agentSlug,
         inputText: systemPrompt + JSON.stringify(input), maxOutputTokens: 1000,
         generate: async (outputBudget) => {
-          if (hasAdminProvider && activeProvider) {
-            const baseUrl = String(activeProvider.base_url).replace(/\/$/, "");
-            const mult = Math.max(1, Number(activeProvider.markup_multiplier ?? 1));
-            if (activeProvider.provider_key === "anthropic") {
-              const res = await fetch(`${baseUrl}/messages`, {
-                method: "POST",
-                headers: {
-                  "x-api-key": activeProvider.api_key,
-                  "anthropic-version": "2023-06-01",
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  model: activeProvider.default_model,
-                  max_tokens: outputBudget,
-                  system: systemPrompt,
-                  messages: input,
-                }),
-              });
-              const body = await res.json();
-              if (!res.ok) throw new Error(body?.error?.message || `Anthropic HTTP ${res.status}`);
-              const text = (body.content || []).map((c: any) => c.text || "").join("");
-              const inTok = Math.round((body.usage?.input_tokens ?? 0) * mult);
-              const outTok = Math.round((body.usage?.output_tokens ?? 0) * mult);
-              return { data: { output_text: text, usage: { input_tokens: inTok, output_tokens: outTok } }, inputTokens: inTok, outputTokens: outTok };
-            }
-
-            // OpenAI-compatible (OpenAI, Gemini, Groq, OpenRouter)
-            const res = await fetch(`${baseUrl}/chat/completions`, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${activeProvider.api_key}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                model: activeProvider.default_model,
-                max_tokens: outputBudget,
-                messages: [{ role: "system", content: systemPrompt }, ...input],
-              }),
-            });
-            const body = await res.json();
-            if (!res.ok) throw new Error(body?.error?.message || `Provider HTTP ${res.status}`);
-            const text = body.choices?.[0]?.message?.content || "";
-            const inTok = Math.round((body.usage?.prompt_tokens ?? 0) * mult);
-            const outTok = Math.round((body.usage?.completion_tokens ?? 0) * mult);
-            return { data: { output_text: text, usage: { input_tokens: inTok, output_tokens: outTok } }, inputTokens: inTok, outputTokens: outTok };
-          }
-
-          const data = await generateResponse({
-            model: "openai/gpt-6-astra", instructions: systemPrompt,
-            input, max_output_tokens: outputBudget,
-          } as any);
-          return { data, inputTokens: data?.usage?.input_tokens, outputTokens: data?.usage?.output_tokens };
+          const routed = await routeSmartAiInference({
+            adminClient: serviceClient(),
+            systemPrompt,
+            messages: input,
+            outputBudget,
+          });
+          return {
+            data: {
+              output_text: routed.reply,
+              usage: { input_tokens: routed.inputTokens, output_tokens: routed.outputTokens },
+            },
+            inputTokens: routed.inputTokens,
+            outputTokens: routed.outputTokens,
+          };
         },
       });
       aiData = metered.data;

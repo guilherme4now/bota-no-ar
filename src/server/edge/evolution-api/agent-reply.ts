@@ -8,6 +8,7 @@ import { TokenBalanceError, withPrepaidTokens } from '../shared/prepaid-tokens';
 import { processScaleAgentActions } from '../shared/scale-agent-actions';
 import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
 import { LEGAL_BASE_UPDATED_AT } from '../../../lib/scale/scale-transition-rules';
+import { routeSmartAiInference } from '../shared/smart-ai-router';
 
 const RECENT_WINDOW_SECONDS = 300;
 const UNAVAILABLE_MESSAGE = "O assistente não está disponível no momento. Tente novamente mais tarde.";
@@ -151,77 +152,13 @@ async function askModel(
   userText: string,
   outputBudget: number
 ): Promise<ModelAnswer> {
-  const messages = [...history, { role: "user" as const, content: userText.slice(0, 4000) }];
-
-  // Check if Admin Hub has an active default AI provider (OpenAI, Gemini, Claude, Groq, OpenRouter)
-  const { data: activeProvider } = await admin
-    .from("platform_ai_providers")
-    .select("provider_key, api_key, default_model, base_url, markup_multiplier")
-    .eq("is_enabled", true)
-    .eq("is_default", true)
-    .maybeSingle()
-    .then((r: any) => r, () => ({ data: null }));
-
-  if (activeProvider?.api_key && activeProvider?.base_url) {
-    const baseUrl = String(activeProvider.base_url).replace(/\/$/, "");
-    const mult = Math.max(1, Number(activeProvider.markup_multiplier ?? 1));
-    if (activeProvider.provider_key === "anthropic") {
-      const res = await fetch(`${baseUrl}/messages`, {
-        method: "POST",
-        headers: {
-          "x-api-key": activeProvider.api_key,
-          "anthropic-version": "2023-06-01",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: activeProvider.default_model,
-          max_tokens: outputBudget,
-          system: systemPrompt,
-          messages,
-        }),
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body?.error?.message || `Anthropic HTTP ${res.status}`);
-      const reply = (body.content || []).map((c: any) => c.text || "").join("");
-      if (!reply.trim()) throw new Error("Empty model reply");
-      return {
-        reply,
-        inputTokens: Math.round((body.usage?.input_tokens ?? 0) * mult),
-        outputTokens: Math.round((body.usage?.output_tokens ?? 0) * mult),
-      };
-    }
-
-    const res = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${activeProvider.api_key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: activeProvider.default_model,
-        max_tokens: outputBudget,
-        messages: [{ role: "system", content: systemPrompt }, ...messages],
-      }),
-    });
-    const body = await res.json();
-    if (!res.ok) throw new Error(body?.error?.message || `Provider HTTP ${res.status}`);
-    const reply = body.choices?.[0]?.message?.content || "";
-    if (!reply.trim()) throw new Error("Empty model reply");
-    return {
-      reply,
-      inputTokens: Math.round((body.usage?.prompt_tokens ?? 0) * mult),
-      outputTokens: Math.round((body.usage?.completion_tokens ?? 0) * mult),
-    };
-  }
-
-  // Fallback: Lovable AI Gateway
-  const data: any = await generateResponse({
-    model: "openai/gpt-6-astra",
-    instructions: systemPrompt,
-    input: messages,
-    max_output_tokens: outputBudget,
-  } as any);
-  const reply = (data?.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
-    .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("");
-  if (typeof reply !== "string" || reply.trim().length === 0) throw new Error("Empty model reply");
-  return { reply, inputTokens: data?.usage?.input_tokens, outputTokens: data?.usage?.output_tokens };
+  const routed = await routeSmartAiInference({
+    adminClient: admin,
+    systemPrompt,
+    messages: [...history, { role: "user" as const, content: userText.slice(0, 4000) }],
+    outputBudget,
+  });
+  return { reply: routed.reply, inputTokens: routed.inputTokens, outputTokens: routed.outputTokens };
 }
 
 async function isSenderAllowed(admin: AdminClient, instance: InstanceRow, moduleKey: string, userId: string): Promise<boolean> {
