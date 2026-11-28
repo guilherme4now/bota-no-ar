@@ -30,6 +30,7 @@ const PlatformWhatsAppTab = lazy(() => import('./PlatformWhatsAppTab'));
 const ProtegeModule = lazy(() => import('./protege/ProtegeModule'));
 const UserProfile = lazy(() => import('./UserProfile'));
 const MinhaContaModule = lazy(() => import('./MinhaContaModule'));
+const CompanyAdminPanel = lazy(() => import('./CompanyAdminPanel'));
 
 // Warm up the module chunks in the background so switching pages is instant.
 let modulesPrefetched = false;
@@ -258,106 +259,7 @@ function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAcce
   return <div className="loading-screen" style={{ minHeight: '100vh', alignItems: 'flex-start', paddingTop: '60px' }}><div className="auth-card" style={{ width: 'min(100%, 460px)' }}><span className="auth-symbol"><Icon name="spark" size={24} /></span><div className="auth-heading"><span>Bem-vindo ao Atentai</span><h2>{planLabel ? `Você escolheu o ${planLabel}` : 'Configure seu acesso'}</h2><p>{planLabel ? 'Vamos preparar tudo para você começar agora.' : 'Escolha como deseja começar ou entre com um convite.'}</p></div>{mode === 'setup' && plan === 'protege' && <Button onClick={handleSetup} disabled={loading}>Conhecer o Protege</Button>}{mode === 'setup' && plan === 'wallet' && <form onSubmit={(e) => { e.preventDefault(); handleSetup(); }} className="auth-form"><label>Como você quer ser chamado?<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Seu nome" autoFocus /></label>{error && <div className="auth-error">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Preparando...' : 'Começar a usar o Bolso'}</button></form>}{mode === 'setup' && (plan === 'scale' || plan === 'combo') && <form onSubmit={(e) => { e.preventDefault(); handleSetup(); }} className="auth-form"><label>Nome da organização<input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Minha Empresa" autoFocus /></label><label>Nome da primeira unidade<input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="Matriz" /></label>{error && <div className="auth-error">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Criando...' : 'Criar e começar'}</button></form>}{mode === 'choose' && <div className="onboarding-choices"><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('wallet'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="wallet" size={22} /></span><div className="plan-choice-text"><strong>Atentai no Bolso</strong><span>Controle financeiro pessoal com alertas no WhatsApp</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('scale'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="calendar" size={22} /></span><div className="plan-choice-text"><strong>Atentai Escala</strong><span>Gestão de equipe, turnos e jornadas 5x2</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('protege'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="shield" size={22} /></span><div className="plan-choice-text"><strong>Atentai Protege</strong><span>Prevenção de golpes e patrimônio pessoal</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => setMode('accept')}><span className="plan-choice-icon"><Icon name="mail" size={22} /></span><div className="plan-choice-text"><strong>Tenho um convite</strong><span>Entre na organização de alguém</span></div><Icon name="arrow" size={18} /></button></div>}{mode === 'accept' && <form onSubmit={handleAcceptInvite} className="auth-form"><label>Código do convite<input value={inviteToken} onChange={(e) => setInviteToken(e.target.value)} placeholder="Cole o código recebido" /></label>{error && <div className="auth-error">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Aguarde...' : 'Aceitar convite'}</button><div className="auth-links"><button type="button" onClick={() => setMode('choose')}>Voltar</button></div></form>}</div></div>;
 }
 
-function CompanyAdminPanel({ session, activeOrg, onSwitchView }) {
-  const [tab, setTab] = useState('members');
-  const [members, setMembers] = useState(null);
-  const [invites, setInvites] = useState(null);
-  const [modules, setModules] = useState(null);
-  const [units, setUnits] = useState(null);
-  const [audit, setAudit] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [actionError, setActionError] = useState('');
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState('employee');
-  const [unitName, setUnitName] = useState('');
-  const isAdmin = activeOrg?.role === 'owner' || activeOrg?.role === 'admin';
-  const companyId = activeOrg?.company_id;
-
-  const loadData = useCallback(async () => {
-    if (!companyId) return;
-    setLoading(true); setActionError('');
-    try {
-      const [membersRes, invitesRes, modulesRes, unitsRes, auditRes] = await Promise.all([
-        apiFetch(`/org/members?company_id=${companyId}`),
-        apiFetch(`/org/invites?company_id=${companyId}`),
-        apiFetch(`/org/modules?company_id=${companyId}`),
-        apiFetch(`/org/units?company_id=${companyId}`),
-        apiFetch(`/org/audit?company_id=${companyId}`),
-      ]);
-      if (membersRes.ok) setMembers((await membersRes.json()).data);
-      if (invitesRes.ok) setInvites((await invitesRes.json()).data);
-      if (modulesRes.ok) setModules((await modulesRes.json()).data);
-      if (unitsRes.ok) setUnits((await unitsRes.json()).data);
-      if (auditRes.ok) setAudit((await auditRes.json()).data);
-    } catch { setActionError('Erro ao carregar dados.'); }
-    finally { setLoading(false); }
-  }, [companyId]);
-
-  useEffect(() => { loadData(); }, [loadData]);
-
-  async function handleInvite(event) {
-    event.preventDefault();
-    setActionError('');
-    try {
-      const res = await apiFetch('/org/invites', { method: 'POST', body: JSON.stringify({ company_id: companyId, email: inviteEmail.trim(), role: inviteRole }) });
-      if (!res.ok) throw new Error();
-      setInviteEmail(''); loadData();
-    } catch { setActionError('Não foi possível enviar o convite.'); }
-  }
-
-  async function handleRevokeInvite(inviteId) {
-    if (!confirm('Revogar este convite?')) return;
-    setActionError('');
-    try {
-      const res = await apiFetch('/org/invites/revoke', { method: 'POST', body: JSON.stringify({ invite_id: inviteId }) });
-      if (!res.ok) throw new Error();
-      loadData();
-    } catch { setActionError('Não foi possível revogar.'); }
-  }
-
-  async function handleRoleChange(memberId, newRole) {
-    setActionError('');
-    try {
-      const res = await apiFetch('/org/members/role', { method: 'POST', body: JSON.stringify({ member_id: memberId, new_role: newRole }) });
-      if (!res.ok) throw new Error();
-      loadData();
-    } catch { setActionError('Não foi possível alterar o papel.'); }
-  }
-
-  async function handleRemoveMember(memberId) {
-    if (!confirm('Remover este membro da organização?')) return;
-    setActionError('');
-    try {
-      const res = await apiFetch('/org/members/remove', { method: 'POST', body: JSON.stringify({ member_id: memberId }) });
-      if (!res.ok) throw new Error();
-      loadData();
-    } catch { setActionError('Não foi possível remover o membro.'); }
-  }
-
-  async function handleToggleModule(moduleKey, enabled) {
-    setActionError('');
-    try {
-      const res = await apiFetch('/org/modules', { method: 'POST', body: JSON.stringify({ company_id: companyId, module_key: moduleKey, enabled }) });
-      if (!res.ok) throw new Error();
-      loadData();
-    } catch { setActionError('Não foi possível alterar o módulo.'); }
-  }
-
-  async function handleCreateUnit(event) {
-    event.preventDefault();
-    setActionError('');
-    try {
-      const res = await apiFetch('/org/units', { method: 'POST', body: JSON.stringify({ company_id: companyId, name: unitName.trim() }) });
-      if (!res.ok) throw new Error();
-      setUnitName(''); loadData();
-    } catch { setActionError('Não foi possível criar a unidade.'); }
-  }
-
-  const tabs = ['members', 'invites', 'modules', 'units', 'audit'];
-  const tabLabels = { members: 'Membros', invites: 'Convites', modules: 'Módulos', units: 'Unidades', audit: 'Auditoria' };
-
-  return <div className="admin-panel"><div className="admin-header"><div><span className="admin-breadcrumb">Organização</span><h2>{activeOrg?.company_name || 'Organização'}</h2></div><button className="secondary-cta" style={{ borderRadius: 10, padding: '8px 14px', fontSize: 11 }} onClick={onSwitchView}>Voltar ao painel</button></div>{!isAdmin && <div className="auth-error" style={{ marginBottom: 16 }}>Você não tem permissão administrativa nesta organização. As ações estão limitadas à visualização.</div>}{actionError && <div className="auth-error" style={{ marginBottom: 16 }}>{actionError}</div>}<nav className="admin-tabs">{tabs.map((t) => <button key={t} className={`admin-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>{tabLabels[t]}</button>)}</nav>{loading && <p style={{ color: '#b7ccdb', fontSize: 13 }}>Carregando...</p>}{tab === 'members' && <div className="admin-list">{members?.map((m) => <div key={m.id} className="admin-row"><div><span className="row-title">{m.role === 'owner' ? 'Proprietário' : m.role === 'admin' ? 'Administrador' : m.role === 'manager' ? 'Gestor' : 'Funcionário'}</span><span className="row-sub">ID: {m.user_id?.slice(0, 8)}...</span></div>{isAdmin && m.role !== 'owner' && <><select value={m.role} onChange={(e) => handleRoleChange(m.id, e.target.value)} className="admin-select"><option value="admin">Administrador</option><option value="manager">Gestor</option><option value="employee">Funcionário</option></select><button className="icon-btn danger" onClick={() => handleRemoveMember(m.id)} title="Remover"><Icon name="trash" size={16} /></button></>}</div>)}{members?.length === 0 && <p className="empty-state">Nenhum membro além de você.</p>}</div>}{tab === 'invites' && <div>{isAdmin && <form className="admin-form-row" onSubmit={handleInvite}><input value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="E-mail do convidado" type="email" /><select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="admin-select"><option value="admin">Administrador</option><option value="manager">Gestor</option><option value="employee">Funcionário</option></select><button className="auth-submit" style={{ width: 'auto', padding: '0 16px' }} type="submit"><Icon name="plus" size={16} /> Convidar</button></form>}<div className="admin-list" style={{ marginTop: 16 }}>{invites?.map((inv) => <div key={inv.id} className="admin-row"><div><span className="row-title">{inv.email}</span><span className="row-sub">{inv.role} · {inv.accepted_at ? 'Aceito' : new Date(inv.expires_at) < new Date() ? 'Expirado' : 'Pendente'}</span></div>{!inv.accepted_at && isAdmin && <button className="icon-btn danger" onClick={() => handleRevokeInvite(inv.id)} title="Revogar"><Icon name="trash" size={16} /></button>}</div>)}{invites?.length === 0 && <p className="empty-state">Nenhum convite enviado.</p>}</div></div>}{tab === 'modules' && <div className="admin-list">{modules?.map((mod) => <div key={mod.id} className="admin-row"><div><span className="row-title">{mod.module_key === 'wallet' ? 'Atentai no Bolso' : 'Atentai Escala'}</span><span className="row-sub">{mod.enabled ? 'Habilitado' : 'Desabilitado'}</span></div>{isAdmin && <button className={`toggle-btn ${mod.enabled ? 'on' : ''}`} onClick={() => handleToggleModule(mod.module_key, !mod.enabled)}>{mod.enabled ? 'Desabilitar' : 'Habilitar'}</button>}</div>)}{modules?.length === 0 && <p className="empty-state">Nenhum módulo configurado.</p>}</div>}{tab === 'units' && <div>{isAdmin && <form className="admin-form-row" onSubmit={handleCreateUnit}><input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="Nome da unidade" /><button className="auth-submit" style={{ width: 'auto', padding: '0 16px' }} type="submit"><Icon name="plus" size={16} /> Criar</button></form>}<div className="admin-list" style={{ marginTop: 16 }}>{units?.map((u) => <div key={u.id} className="admin-row"><div><span className="row-title">{u.name}</span><span className="row-sub">{u.timezone}</span></div></div>)}{units?.length === 0 && <p className="empty-state">Nenhuma unidade cadastrada.</p>}</div></div>}{tab === 'audit' && <div className="admin-list">{audit?.map((ev) => <div key={ev.id} className="admin-row"><div><span className="row-title">{ev.event_type.replace(/_/g, ' ')}</span><span className="row-sub">{new Date(ev.created_at).toLocaleString('pt-BR')}</span></div></div>)}{audit?.length === 0 && <p className="empty-state">Nenhum evento registrado.</p>}</div>}</div>;
-}
+function LegacyInlineCompanyAdminPanelRemoved() { return null; }
 
 const PRIVATE_VIEWS = ['profile', 'home', 'bolso', 'scale', 'protege', 'agents', 'support', 'subscription', 'tokens', 'whatsapp-test', 'whatsapp-inbox', 'company-admin', 'platform-admin'];
 
@@ -458,7 +360,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
 
   if (profile && profile.memberships.length === 0 && !profile.is_platform_admin && activeView !== 'protege' && activeView !== 'profile') return <Onboarding session={session} pendingPlan={pendingPlan} onCreated={(targetView) => { if (targetView) sessionStorage.setItem('atentai-post-onboarding-view', targetView); window.location.reload(); }} onInviteAccept={() => { window.location.reload(); }} />;
 
-  if (activeView === 'company-admin' && activeMembership) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content" style={{ padding: '24px' }}><CompanyAdminPanel session={session} activeOrg={activeMembership} onSwitchView={() => setView('home')} /></main></div>;
+  if (activeView === 'company-admin' && activeMembership) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content" style={{ padding: '24px' }}><Suspense fallback={<p className="loading-text">Carregando organização…</p>}><CompanyAdminPanel session={session} activeOrg={activeMembership} onSwitchView={() => setView('home')} /></Suspense></main></div>;
 
   if (activeView === 'platform-admin' && profile?.is_platform_admin) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content" style={{ padding: '24px' }}><PlatformAdminPanel onSwitchView={() => setView('home')} /><PlatformIntegrations /></main></div>;
 
