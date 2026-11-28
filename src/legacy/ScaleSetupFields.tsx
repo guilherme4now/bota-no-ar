@@ -204,16 +204,17 @@ function Names({label,values,onChange}:{label:string;values:string[];onChange:(v
 }
 function ShiftInput({answers,onChange}:{answers:SetupAnswers;onChange:(a:SetupAnswers)=>void}) {
  const [draft,setDraft]=useState({name:'',sector:answers.sectors[0]||'',start:'08:00',end:'17:00',pause:60});
+ const effectiveSector=answers.sectors.includes(draft.sector)?draft.sector:(answers.sectors[0]||'');
  const minutes=shiftMinutes(draft.start,draft.end,draft.pause);
  const [review,setReview]=useState(false);
  const change=(value:Partial<typeof draft>)=>{setDraft({...draft,...value});setReview(false);};
  return <div className="space-y-4">{answers.shifts.map(s=>{const isNight=s.end<s.start||s.start>='22:00'||s.end<='05:00';return <div className="flex items-center justify-between gap-2 border-b border-border pb-3" key={s.id}><span>{s.name} · {s.sector}{isNight&&<span className="ml-2 inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium"><Moon className="h-3 w-3"/>Noturno{s.end<s.start?' · Meia-noite':''}</span>}<small className="block text-muted-foreground">{s.start}–{s.end} · {s.pause} min de intervalo</small></span><div className="flex items-center gap-1"><Button type="button" size="icon" variant="ghost" title={`Duplicar turno ${s.name}`} aria-label={`Duplicar turno ${s.name}`} onClick={()=>{const copyId=crypto.randomUUID();const copyCov=answers.operating_days.map(day=>({day,shift_id:copyId,minimum:1,ideal:1}));onChange({...answers,shifts:[...answers.shifts,{...s,id:copyId,name:`${s.name} (cópia)`.slice(0,80)}],coverage:[...answers.coverage,...copyCov]});}}><Copy /></Button><Button type="button" size="icon" variant="ghost" aria-label={`Remover turno ${s.name}`} onClick={()=>onChange({...answers,shifts:answers.shifts.filter(x=>x.id!==s.id),coverage:answers.coverage.filter(c=>c.shift_id!==s.id)})}><Trash2 /></Button></div></div>;})}
  <label className="block">Nome do turno<input maxLength={80} value={draft.name} onChange={e=>change({name:e.target.value})}/></label>
- <label className="block">Setor<select value={draft.sector} onChange={e=>change({sector:e.target.value})}>{answers.sectors.map(s=><option key={s}>{s}</option>)}</select></label>
- <div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><label>Entrada<input type="time" value={draft.start} onChange={e=>change({start:e.target.value})}/></label><label>Saída<input type="time" value={draft.end} onChange={e=>change({end:e.target.value})}/></label><label>Intervalo (min)<input type="number" min={0} max={240} value={draft.pause} onChange={e=>change({pause:Number(e.target.value)})}/></label></div>
+ <label className="block">Setor<select value={effectiveSector} onChange={e=>change({sector:e.target.value})}>{answers.sectors.map(s=><option key={s}>{s}</option>)}</select></label>
+ <div className="grid grid-cols-1 sm:grid-cols-3 gap-3"><label>Entrada<input type="time" value={draft.start} onChange={e=>change({start:e.target.value})}/></label><label>Saída<input type="time" value={draft.end} onChange={e=>change({end:e.target.value})}/></label><label>Intervalo (min)<input type="number" min={0} max={240} value={draft.pause} onChange={e=>change({pause:Math.max(0,Math.min(240,Number(e.target.value)||0))})}/></label></div>
  <p className="text-sm text-muted-foreground">{minutes>0?`${Math.floor(minutes/60)}h${minutes%60?`${minutes%60}min`:''} de trabalho${draft.end<draft.start?' · saída no dia seguinte':''}`:'Confira os horários e o intervalo.'}</p>
- {review&&<p role="status">Confirma o turno {draft.name}, no setor {draft.sector}, das {draft.start} às {draft.end}, com {draft.pause} minutos de intervalo?</p>}
- <Button type="button" variant="outline" disabled={!draft.name.trim()||!draft.sector||minutes<=0} onClick={()=>{if(!review){setReview(true);return;}const newId=crypto.randomUUID();const newCov=answers.operating_days.map(day=>({day,shift_id:newId,minimum:1,ideal:1}));onChange({...answers,shifts:[...answers.shifts,{...draft,id:newId}],coverage:[...answers.coverage,...newCov]});setDraft({...draft,name:''});setReview(false);}}>{review?'Confirmar turno':'Revisar turno'}</Button></div>;
+ {review&&<p role="status">Confirma o turno {draft.name}, no setor {effectiveSector}, das {draft.start} às {draft.end}, com {draft.pause} minutos de intervalo?</p>}
+ <Button type="button" variant="outline" disabled={!draft.name.trim()||!effectiveSector||minutes<=0} onClick={()=>{if(!review){setReview(true);return;}const newId=crypto.randomUUID();const newCov=answers.operating_days.map(day=>({day,shift_id:newId,minimum:1,ideal:1}));onChange({...answers,shifts:[...answers.shifts,{...draft,sector:effectiveSector,id:newId}],coverage:[...answers.coverage,...newCov]});setDraft({...draft,sector:effectiveSector,name:''});setReview(false);}}>{review?'Confirmar turno':'Revisar turno'}</Button></div>;
 }
 
 export default function ScaleSetupFields({step,answers:a,employees,onChange,onCrm,onPreference}:ScaleSetupFieldsProps) {
@@ -262,9 +263,26 @@ export default function ScaleSetupFields({step,answers:a,employees,onChange,onCr
     <div className="space-y-3">
       <h4 className="text-sm font-semibold">3. Modelo 5x2 e Folgas</h4>
       {options('rest_mode',{fixed:'Duas folgas fixas',variable:'Folgas variáveis',mixed:'Uma fixa e uma variável',suggest:'Sugerir a melhor combinação'})}
+      <div className="flex flex-wrap gap-1.5 pt-2">
+        {[
+          { label: '44h/sem · 8h48/dia (CLT)', weekly: 2640, daily: 528 },
+          { label: '42h/sem · 8h24/dia (Transição)', weekly: 2520, daily: 504 },
+          { label: '40h/sem · 8h/dia (5x2 padrão)', weekly: 2400, daily: 480 },
+        ].map((preset) => (
+          <Button
+            key={preset.weekly}
+            type="button"
+            size="sm"
+            variant={a.weekly_minutes === preset.weekly ? 'default' : 'outline'}
+            onClick={() => onChange({ ...a, weekly_minutes: preset.weekly, daily_minutes: preset.daily })}
+          >
+            {preset.label}
+          </Button>
+        ))}
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-        <label className="block text-sm">Horas por dia<input type="number" min={1} max={12} step={0.1} className="w-full mt-1" value={Number((a.daily_minutes/60).toFixed(2))} onChange={e=>set('daily_minutes',Math.round(Number(e.target.value)*60))}/></label>
-        <label className="block text-sm">Horas por semana<input type="number" min={1} max={60} step={0.5} className="w-full mt-1" value={Number((a.weekly_minutes/60).toFixed(1))} onChange={e=>set('weekly_minutes',Math.round(Number(e.target.value)*60))}/></label>
+        <label className="block text-sm">Horas por dia<input type="number" min={1} max={12} step={0.1} className="w-full mt-1" value={Number((a.daily_minutes/60).toFixed(2))} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v)&&v>=1&&v<=12)set('daily_minutes',Math.round(v*60));}}/></label>
+        <label className="block text-sm">Horas por semana<input type="number" min={1} max={60} step={0.5} className="w-full mt-1" value={Number((a.weekly_minutes/60).toFixed(1))} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v)&&v>=1&&v<=60)set('weekly_minutes',Math.round(v*60));}}/></label>
       </div>
     </div>
   </div>

@@ -399,11 +399,17 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
               });
               const body = await res.json();
               if (!res.ok) throw new Error(body.error);
-              // Auto-select the newly created employee in setup answers
+              // Auto-select the newly created employee and link available shifts
               if (body?.data?.id) {
+                const newId = body.data.id as string;
+                const defaultShiftIds = answers.shifts.map((s) => s.id);
                 const nextAnswers = {
                   ...answers,
-                  employee_ids: Array.from(new Set([...answers.employee_ids, body.data.id])),
+                  employee_ids: Array.from(new Set([...answers.employee_ids, newId])),
+                  employee_shifts: {
+                    ...answers.employee_shifts,
+                    [newId]: answers.employee_shifts[newId]?.length ? answers.employee_shifts[newId] : defaultShiftIds,
+                  },
                 };
                 setAnswers(nextAnswers);
                 setDirty(true);

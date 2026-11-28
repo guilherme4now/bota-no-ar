@@ -228,14 +228,25 @@ export default function ScaleSetupChatMode({
     setStage('team');
   }
 
+  function buildLinkedShifts(ids: string[]): SetupAnswers['employee_shifts'] {
+    const nextShifts = { ...answers.employee_shifts };
+    const defaultShiftIds = answers.shifts.map((s) => s.id);
+    for (const id of ids) {
+      if (!nextShifts[id] || nextShifts[id].length === 0) {
+        nextShifts[id] = defaultShiftIds;
+      }
+    }
+    return nextShifts;
+  }
+
   async function selectAllEmployees() {
     const allIds = employees.map((e) => e.id);
-    const updated: SetupAnswers = { ...answers, employee_ids: allIds };
+    const updated: SetupAnswers = { ...answers, employee_ids: allIds, employee_shifts: buildLinkedShifts(allIds) };
     onChange(updated);
     await onSaveNow(updated, 3);
     pushMessages(
       `Incluir todos (${allIds.length} colaboradores)`,
-      `Show! Todos os **${allIds.length} colaboradores** foram vinculados e salvos. Sua configuração está pronta! Clique no botão verde abaixo para **Confirmar e gerar sua escala 5x2**.`,
+      `Show! Todos os **${allIds.length} colaboradores** foram vinculados aos turnos e salvos. Sua configuração está pronta! Clique no botão verde abaixo para **Confirmar e gerar sua escala 5x2**.`,
     );
     setStage('done');
   }
@@ -295,7 +306,7 @@ export default function ScaleSetupChatMode({
       try {
         const createdIds = await onCreateEmployees(names);
         const merged = Array.from(new Set([...answers.employee_ids, ...createdIds]));
-        const updated: SetupAnswers = { ...answers, employee_ids: merged };
+        const updated: SetupAnswers = { ...answers, employee_ids: merged, employee_shifts: buildLinkedShifts(merged) };
         onChange(updated);
         await onSaveNow(updated, 3);
         pushMessages(

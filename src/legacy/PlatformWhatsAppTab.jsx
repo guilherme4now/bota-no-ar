@@ -204,7 +204,8 @@ export default function PlatformWhatsAppTab({ companyId, moduleKey, contactPhone
 
   return (
     <div className="w-full space-y-3">
-      {/* Top Bar */}
+      {/* Top Bar (hidden when embedded in CRM contact drawer) */}
+      {!contactPhone && (
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#25D366] text-white shadow-xs">
@@ -233,6 +234,7 @@ export default function PlatformWhatsAppTab({ companyId, moduleKey, contactPhone
           </button>
         </div>
       </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-xs font-medium text-destructive" role="alert">

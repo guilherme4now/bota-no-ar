@@ -345,7 +345,7 @@ export default function ScalePlanPreview({
                     >
                       <option value="">{vacation ? 'Férias' : 'Folga'}</option>
                       {c.answers.shifts
-                        .filter((s) => c.answers.employee_shifts[e.id]?.includes(s.id))
+                        .filter((s) => !c.answers.employee_shifts[e.id]?.length || c.answers.employee_shifts[e.id].includes(s.id))
                         .map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name} ({s.start}–{s.end})
@@ -424,7 +424,7 @@ export default function ScalePlanPreview({
                         >
                           <option value="">{vacation ? 'Férias' : 'Folga'}</option>
                           {c.answers.shifts
-                            .filter((s) => c.answers.employee_shifts[e.id]?.includes(s.id))
+                            .filter((s) => !c.answers.employee_shifts[e.id]?.length || c.answers.employee_shifts[e.id].includes(s.id))
                             .map((s) => (
                               <option key={s.id} value={s.id}>
                                 {s.name} ({s.start}–{s.end})
