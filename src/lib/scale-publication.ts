@@ -1,0 +1,46 @@
+import { netMinutes, weekDates, type PlanAssignment, type PlanningContext, type StoredPlan } from './scale-planning';
+import { vacationWorkdays } from './scale-vacations';
+
+/** Mirror the unchanged database contract; never bypass transactional protections. */
+export function publicationCompatibilityIssues(assignments: PlanAssignment[], monday: string, context: PlanningContext): string[] {
+  const dates = weekDates(monday);
+  const issues: string[] = [];
+  for (const employee of context.employees.filter(e => e.active && context.answers.employee_ids.includes(e.id))) {
+    const rows = assignments.filter(a => a.employee_id === employee.id);
+    const required = vacationWorkdays(context.vacations ?? [], employee.id, dates, context.answers.operating_days);
+    if (rows.length !== required || new Set(rows.map(row => row.date)).size !== required) {
+      issues.push(`${employee.display_name}: a publicação atual aceita ${required} dia(s) nesta semana. O regime ou a exceção desta prévia exige atualização das proteções de publicação.`);
+    }
+    if (rows.some(row => netMinutes(row) > context.answers.daily_minutes) || rows.reduce((sum, row) => sum + netMinutes(row), 0) > context.answers.weekly_minutes) {
+      issues.push(`${employee.display_name}: a jornada individual ultrapassa o limite da unidade aceito pela publicação atual.`);
+    }
+  }
+  return issues;
+}
+
+function fingerprint(rows: PlanAssignment[]): string {
+  return JSON.stringify(rows.map(row => [row.employee_id, row.shift_id, row.date, row.starts_at, row.ends_at, row.break_minutes]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+}
+
+export interface MonthlyCommitStep {
+  monday: string;
+  weekIndex: number;
+  assignments: PlanAssignment[];
+  planId: string | null;
+  version: number;
+  skip: boolean;
+}
+
+/** Preflight the whole batch before any write; identical published weeks are safe to skip on retry. */
+export function monthlyCommitSteps(mondays: string[], assignments: PlanAssignment[], plans: StoredPlan[]): MonthlyCommitStep[] {
+  return mondays.map((monday, weekIndex) => {
+    const dates = new Set(weekDates(monday));
+    const rows = assignments.filter(row => dates.has(row.date));
+    const matches = plans.filter(plan => plan.period_start === monday);
+    const stored = matches.find(plan => plan.status === 'published') ?? matches[0];
+    if (stored?.status === 'published' && fingerprint(stored.assignments) !== fingerprint(rows)) {
+      throw new Error(`A semana de ${monday} já está publicada com outros turnos. Revise-a antes de confirmar o mês.`);
+    }
+    return { monday, weekIndex, assignments: rows, planId: stored?.id ?? null, version: stored?.version ?? 0, skip: stored?.status === 'published' };
+  });
+}

@@ -55,3 +55,4 @@ use the editor.
 
 - Personal profile edits reuse the owner-scoped Bolso profile endpoint; account email remains auth-owned and contact phone never connects WhatsApp. Show organization connection details only to managers, separately from personal contact data.
 - Legacy JSX modules imported by TypeScript expose matching adjacent declaration files so strict typing remains enabled without moving browser-only code into SSR.
+- Scale publication compatibility is checked against the unchanged transactional contract, and monthly retries reuse stored weekly identities and skip only identical published weeks; this prevents unsupported confirmations and duplicate partial publications.

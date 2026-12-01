@@ -8,7 +8,6 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
  const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  if(!employees.length)throw new Error('Selecione colaboradores ativos na configuração.');
  if(employees.length>40||c.answers.shifts.length>8)throw new Error('Gere por unidade com até 40 colaboradores e oito turnos.');
- if(c.answers.operating_days.length<5)throw new Error('O modelo 5x2 precisa de pelo menos cinco dias de funcionamento.');
  if(restConfigurationIssues(c.answers,employees.map(e=>e.id)).length)throw new Error('Confirme as folgas fixas de cada colaborador em Cobertura e equipe.');
  const model:Model={optimize:'score',opType:'max',constraints:{},variables:{},binaries:{},options:{timeout:1800,tolerance:0.01,presolve:true}};
  if(!completeCoverage(c.answers))throw new Error('Complete a cobertura de todos os dias e turnos.');

@@ -1,3 +1,11 @@
+# Revisão Escala e conclusão do anexo
+- [x] Corrigir erros de compilação e verificar a prévia — últimas compilações automáticas OK.
+- [x] Concluir o design minimalista do anexo sem alterar o banco — tokens suaves, abas com linha, listas únicas, valores à direita, controles padronizados e configuração verificada em computador/celular.
+- [x] Auditar cálculos e adicionar regressões para defeitos encontrados — 69 testes passaram; noturno, regimes individuais, 4x3, 12x36, alternativas, fechamento, pausas e excesso semanal.
+- [ ] Alinhar publicação de regimes especiais com as proteções atuais — bloqueado pela decisão de manter o banco sem alterações; informar limites sem remover proteções.
+- [x] Testar geração, revisão e publicação em sessão autenticada isolada; conferir computador e celular — semana com 5 dias/40h/100% cobertura; edição sem cobertura bloqueada; proposta salva/publicada e bloqueada para edição; mês retomado após falha na segunda semana sem repetir a primeira; sem erros de página nem transbordamento; falha no chat não avança nem afirma sucesso.
+- [ ] Remover os registros da unidade temporária de verificação — exclusão autenticada bloqueada pelas proteções de planos publicados; não contornar nem alterar o banco. Testes isolados na organização “Verificação temporária Escala”, sem WhatsApp ou colaboradores reais.
+
 # Perfil pessoal e recarga da Aline
 - [x] Exibir nome, e-mail, telefone editável e conexões WhatsApp reais no perfil — telefone de contato separado das conexões da organização, sem envio automático.
 - [x] Adicionar 1.000.000 tokens a testebolso@atentai.com.br e conferir saldo e registro da recarga — saldo confirmado: 1.061.085 tokens.

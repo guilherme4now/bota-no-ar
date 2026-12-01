@@ -81,7 +81,7 @@ function matchSegmentFromText(text: string): string | null {
   const q = text.toLowerCase();
   const segments = Object.values(BUSINESS_SEGMENTS);
   for (const seg of segments) {
-    if (q.includes(seg.id) || q.includes(seg.name.toLowerCase().split('/')[0].trim())) {
+    if (q.includes(seg.id) || q.includes((seg.name.toLowerCase().split('/')[0] ?? seg.name).trim())) {
       return seg.id;
     }
   }
@@ -120,9 +120,9 @@ function parseHoursFromText(text: string): { open?: string; close?: string; days
   }
 
   return {
-    open: times[0],
-    close: times[1],
-    days,
+    ...(times[0] ? { open: times[0] } : {}),
+    ...(times[1] ? { close: times[1] } : {}),
+    ...(days ? { days } : {}),
   };
 }
 
@@ -167,8 +167,8 @@ export default function ScaleSetupChatMode({
     const updated = applySegmentToAnswers(answers, segmentId);
     const preset = getSegmentPreset(segmentId);
     onChange(updated);
-    await onSaveNow(updated, 1);
-    const daysText = preset.defaultOperatingDays.map((d) => WEEK_DAYS[d].slice(0, 3)).join(', ');
+    if (!(await onSaveNow(updated, 1))) return;
+    const daysText = preset.defaultOperatingDays.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ');
     pushMessages(
       userLabel || `${preset.icon} ${preset.name}`,
       `Perfeito! Já gravei o modelo de **${preset.name}** com ${preset.sectors.length} setores e ${preset.suggestedShifts.length} turnos sugeridos.\n\n2️⃣ Para este segmento, o padrão é funcionar **${daysText}**, das **${preset.defaultOpening} às ${preset.defaultClosing}**. Quer manter assim ou prefere ajustar dias e horários?`,
@@ -189,10 +189,10 @@ export default function ScaleSetupChatMode({
       coverage,
     };
     onChange(updated);
-    await onSaveNow(updated, 1);
+    if (!(await onSaveNow(updated, 1))) return;
     pushMessages(
       label,
-      `Anotado e salvo! Funcionamento: **${days.map((d) => WEEK_DAYS[d].slice(0, 3)).join(', ')}** das **${open} às ${close}**.\n\n3️⃣ Agora sobre a **jornada 5x2**: qual carga horária semanal sua empresa adota hoje?`,
+      `Anotado e salvo! Funcionamento: **${days.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ')}** das **${open} às ${close}**.\n\n3️⃣ Agora sobre a **jornada 5x2**: qual carga horária semanal sua empresa adota hoje?`,
     );
     setStage('workload');
   }
@@ -206,7 +206,7 @@ export default function ScaleSetupChatMode({
       rest_mode: restMode,
     };
     onChange(updated);
-    await onSaveNow(updated, 2);
+    if (!(await onSaveNow(updated, 2))) return;
     pushMessages(
       label,
       `Salvo! Jornada definida para **${weeklyMinutes / 60}h/semana (${formatMinutesLabel(dailyMinutes)}/dia)** no formato 5x2.\n\n4️⃣ Você prefere gerar a escala para o **mês inteiro** (mais prático para visualizar folgas e domingos) ou **semana a semana**?`,
@@ -217,7 +217,7 @@ export default function ScaleSetupChatMode({
   async function applyPeriod(mode: 'month' | 'week') {
     const updated: SetupAnswers = { ...answers, planning_mode: mode };
     onChange(updated);
-    await onSaveNow(updated, 3);
+    if (!(await onSaveNow(updated, 3))) return;
     const existingCount = employees.length;
     pushMessages(
       mode === 'month' ? 'Planejar o mês inteiro' : 'Planejar por semana',
@@ -243,7 +243,7 @@ export default function ScaleSetupChatMode({
     const allIds = employees.map((e) => e.id);
     const updated: SetupAnswers = { ...answers, employee_ids: allIds, employee_shifts: buildLinkedShifts(allIds) };
     onChange(updated);
-    await onSaveNow(updated, 3);
+    if (!(await onSaveNow(updated, 3))) return;
     pushMessages(
       `Incluir todos (${allIds.length} colaboradores)`,
       `Show! Todos os **${allIds.length} colaboradores** foram vinculados aos turnos e salvos. Sua configuração está pronta! Clique no botão verde abaixo para **Confirmar e gerar sua escala 5x2**.`,
@@ -308,7 +308,7 @@ export default function ScaleSetupChatMode({
         const merged = Array.from(new Set([...answers.employee_ids, ...createdIds]));
         const updated: SetupAnswers = { ...answers, employee_ids: merged, employee_shifts: buildLinkedShifts(merged) };
         onChange(updated);
-        await onSaveNow(updated, 3);
+        if (!(await onSaveNow(updated, 3))) return;
         pushMessages(
           raw,
           `Cadastrei e vinculei **${createdIds.length} colaborador(es)** automaticamente (${names.join(', ')})! Tudo salvo no banco.\n\nAgora é só clicar em **Confirmar e gerar escala 5x2** abaixo.`,
@@ -329,17 +329,17 @@ export default function ScaleSetupChatMode({
   const topSegments = Object.values(BUSINESS_SEGMENTS).slice(0, 8);
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-[#d1d7db] bg-white shadow-sm">
+    <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
       {/* WhatsApp-style Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e9edef] bg-[#f0f2f5] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted px-4 py-3">
         <div className="flex items-center gap-3">
-          <div className="relative grid h-10 w-10 place-items-center rounded-full bg-[#008069] text-xs font-bold text-white">
+          <div className="relative grid h-10 w-10 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
             TI
-            <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#f0f2f5] bg-[#25D366]" />
+            <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#f0f2f5] bg-primary" />
           </div>
           <div>
-            <strong className="block text-sm font-bold text-[#111b21]">Tina · Assistente Escala 5x2</strong>
-            <span className="text-[11px] text-[#667781]">
+            <strong className="block text-sm font-bold text-foreground">Tina · Assistente Escala 5x2</strong>
+            <span className="text-[11px] text-muted-foreground">
               {saving || creatingTeam ? 'Gravando suas respostas…' : 'Tudo o que você responde aqui é salvo automaticamente'}
             </span>
           </div>
@@ -351,14 +351,7 @@ export default function ScaleSetupChatMode({
 
       {/* Chat Body */}
       <div
-        className="flex flex-col gap-2.5 overflow-y-auto px-4 py-4"
-        style={{
-          minHeight: 300,
-          maxHeight: 380,
-          backgroundColor: '#efeae2',
-          backgroundImage: 'radial-gradient(rgba(11, 20, 26, 0.05) 1px, transparent 0)',
-          backgroundSize: '20px 20px',
-        }}
+        className="flex min-h-[300px] max-h-[380px] flex-col gap-2.5 overflow-y-auto bg-muted/40 px-4 py-4"
       >
         {messages.map((m) => {
           const isUser = m.role === 'user';
@@ -366,13 +359,13 @@ export default function ScaleSetupChatMode({
             <div key={m.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
               <div
                 className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs whitespace-pre-line ${
-                  isUser ? 'rounded-tr-none bg-[#d9fdd3] text-[#111b21]' : 'rounded-tl-none bg-white text-[#111b21]'
+                  isUser ? 'rounded-tr-none bg-accent text-foreground' : 'rounded-tl-none bg-card text-foreground'
                 }`}
               >
-                <div>{m.text.replace(/\*\*/g, '')}</div>
-                <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781]">
+                <div>{m.text.replace(/\*/g, '')}</div>
+                <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
                   <span>{m.time}</span>
-                  {isUser && <CheckCheck className="h-3.5 w-3.5 text-[#53bdeb]" />}
+                  {isUser && <CheckCheck className="h-3.5 w-3.5 text-primary" />}
                 </div>
               </div>
             </div>
@@ -382,146 +375,146 @@ export default function ScaleSetupChatMode({
       </div>
 
       {/* Contextual Quick Options */}
-      <div className="border-t border-[#e9edef] bg-[#f7f8fa] px-4 py-3 space-y-2.5">
+      <div className="border-t border-border bg-muted/40 px-4 py-3 space-y-2.5">
         {stage === 'segment' && (
           <div className="flex flex-wrap gap-1.5">
             {topSegments.map((seg) => (
-              <button
+              <Button variant="outline"
                 key={seg.id}
                 type="button"
                 disabled={saving}
                 onClick={() => void selectSegment(seg.id)}
-                className="rounded-full border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#111b21] transition hover:border-[#00a884] hover:bg-[#e7fce3]"
+                className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-accent"
               >
-                {seg.icon} {seg.name.split('/')[0].trim()}
-              </button>
+                {seg.icon} {(seg.name.split('/')[0] ?? seg.name).trim()}
+              </Button>
             ))}
           </div>
         )}
 
         {stage === 'schedule' && (
           <div className="flex flex-wrap gap-1.5">
-            <button
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => void applySchedule('Manter sugestão do segmento', answers.operating_days, answers.opening_time, answers.closing_time, answers.holidays)}
-              className="rounded-full bg-[#00a884] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#008f72]"
+              className="rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90"
             >
               ✓ Manter sugestão ({answers.opening_time}–{answers.closing_time})
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => void applySchedule('Seg a Sex · 08:00 às 18:00', [0, 1, 2, 3, 4], '08:00', '18:00', false)}
-              className="rounded-full border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#111b21] hover:border-[#00a884]"
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
               Seg a Sex (08h–18h)
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => void applySchedule('Seg a Sáb · 08:00 às 20:00', [0, 1, 2, 3, 4, 5], '08:00', '20:00', false)}
-              className="rounded-full border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#111b21] hover:border-[#00a884]"
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
               Seg a Sáb (08h–20h)
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => void applySchedule('Todos os dias · 07:00 às 22:00', [0, 1, 2, 3, 4, 5, 6], '07:00', '22:00', true)}
-              className="rounded-full border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#111b21] hover:border-[#00a884]"
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
               Todos os dias (07h–22h)
-            </button>
+            </Button>
           </div>
         )}
 
         {stage === 'workload' && (
           <div className="flex flex-wrap gap-1.5">
-            <button
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => void applyWorkload('44h/sem (8h48/dia) · CLT padrão', 2640, 528, 'suggest')}
-              className="rounded-full bg-[#00a884] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#008f72]"
+              className="rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
             >
               44h/sem · 8h48/dia (CLT atual)
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => void applyWorkload('42h/sem (8h24/dia) · Transição', 2520, 504, 'suggest')}
-              className="rounded-full border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#111b21] hover:border-[#00a884]"
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
               42h/sem · 8h24/dia (Transição)
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => void applyWorkload('40h/sem (8h/dia) · Meta 5x2', 2400, 480, 'suggest')}
-              className="rounded-full border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#111b21] hover:border-[#00a884]"
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
               40h/sem · 8h/dia (5x2 padrão)
-            </button>
+            </Button>
           </div>
         )}
 
         {stage === 'period' && (
           <div className="flex flex-wrap gap-1.5">
-            <button
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => void applyPeriod('month')}
-              className="rounded-full bg-[#00a884] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#008f72]"
+              className="rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
             >
               ✓ Mês inteiro (recomendado)
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => void applyPeriod('week')}
-              className="rounded-full border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#111b21] hover:border-[#00a884]"
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
               Semana a semana
-            </button>
+            </Button>
           </div>
         )}
 
         {stage === 'team' && (
           <div className="flex flex-wrap items-center gap-2">
             {employees.length > 0 && (
-              <button
+              <Button variant="outline"
                 type="button"
                 disabled={saving}
                 onClick={() => void selectAllEmployees()}
-                className="rounded-full bg-[#00a884] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#008f72]"
+                className="rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
               >
                 ✓ Incluir todos ({employees.length})
-              </button>
+              </Button>
             )}
-            <button
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={onOpenCrmModal}
-              className="inline-flex items-center gap-1 rounded-full border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#111b21] hover:border-[#00a884]"
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
               <UserPlus className="h-3.5 w-3.5" /> Cadastrar com detalhes
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               disabled={saving}
               onClick={() => setStage('done')}
-              className="rounded-full border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#54656f] hover:text-[#111b21]"
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               Pular por enquanto
-            </button>
+            </Button>
           </div>
         )}
 
         {stage === 'done' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-            <div className="text-xs text-emerald-900">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-accent p-3">
+            <div className="text-xs text-foreground">
               <strong className="flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                <Sparkles className="h-3.5 w-3.5 text-primary" />
                 Tudo gravado! {answers.sectors.length} setores · {answers.shifts.length} turnos · {answers.weekly_minutes / 60}h/sem ({formatMinutesLabel(answers.daily_minutes)}/dia)
               </strong>
               {issues.length > 0 && <span className="block text-destructive mt-0.5">{issues[0]}</span>}
@@ -540,8 +533,8 @@ export default function ScaleSetupChatMode({
       </div>
 
       {/* Free-text Input */}
-      <form onSubmit={handleFreeText} className="flex items-center gap-2 border-t border-[#d1d7db] bg-[#f0f2f5] px-3 py-2.5">
-        <MessageCircle className="h-4 w-4 shrink-0 text-[#54656f]" />
+      <form onSubmit={handleFreeText} className="flex items-center gap-2 border-t border-border bg-muted px-3 py-2.5">
+        <MessageCircle className="h-4 w-4 shrink-0 text-muted-foreground" />
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -551,16 +544,16 @@ export default function ScaleSetupChatMode({
               ? 'Digite os nomes separados por vírgula (ex.: João, Maria, Carlos)…'
               : 'Ou digite sua resposta livremente aqui…'
           }
-          className="h-9 flex-1 rounded-full bg-white px-4 text-xs text-[#111b21] placeholder:text-[#667781] outline-none border border-transparent focus:border-[#00a884]"
+          className="h-9 flex-1 rounded-full bg-card px-4 text-xs text-foreground placeholder:text-muted-foreground outline-none border border-transparent focus:border-primary"
         />
-        <button
+        <Button variant="outline"
           type="submit"
           disabled={saving || creatingTeam || !input.trim()}
           aria-label="Responder"
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#00a884] text-white transition hover:bg-[#008f72] disabled:opacity-40"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition hover:bg-primary/90 disabled:opacity-40"
         >
           <Send className="h-4 w-4" />
-        </button>
+        </Button>
       </form>
     </div>
   );

@@ -82,14 +82,16 @@ export function calculateNightReducedMinutes(startsAtIso: string, endsAtIso: str
     return { rawNightMinutes: 0, reducedNightMinutes: 0 };
   }
   let rawNightMinutes = 0;
-  // Step in 15-minute buckets for fast, exact enough CLT night window calculation
-  const stepMs = 15 * 60_000;
-  for (let t = startMs; t < endMs; t += stepMs) {
+  // Split at exact minute boundaries, including partial first/last minutes.
+  // Local night-window boundaries are whole minutes; never classify a bucket crossing them.
+  for (let t = startMs; t < endMs;) {
+    const next = Math.min(endMs, (Math.floor(t / 60_000) + 1) * 60_000);
     // Unit-local hour, independent of the server or browser timezone.
     const h = Number(formatInTimeZone(t, timezone, 'H'));
     if (h >= 22 || h < 5) {
-      rawNightMinutes += Math.min(15, (endMs - t) / 60_000);
+      rawNightMinutes += (next - t) / 60_000;
     }
+    t = next;
   }
   const reducedNightMinutes = Math.round(rawNightMinutes * (60 / 52.5));
   return { rawNightMinutes: Math.round(rawNightMinutes), reducedNightMinutes };
@@ -107,7 +109,8 @@ export function calculateOvertime(
   const result: Record<string, OvertimeDetail> = {};
 
   for (const emp of employees) {
-    const regime = employeeRegimes[emp.id] ?? DEFAULT_REGIMES['5x2_8h48']!;
+    const regime = employeeRegimes[emp.id] ?? DEFAULT_REGIMES['5x2_8h48'];
+    if (!regime) throw new Error('Regime padrão não configurado.');
     const contractDailyMin = Math.round(regime.dailyHours * 60);
     const contractWeeklyMin = Math.round(regime.weeklyHours * 60);
 
@@ -193,7 +196,9 @@ export function auditUnionCompliance(
   options: { timezone?: string; alternating?: boolean } = {}
 ): UnionAuditReport {
   const timezone = options.timezone || 'America/Sao_Paulo';
-  const isAlternating = (id: string) => options.alternating === true || employeeRegimes[id]?.regime === 'alternating_6x1_4x3';
+  const isAlternating = (id: string) => employeeRegimes[id]
+    ? employeeRegimes[id].regime === 'alternating_6x1_4x3'
+    : options.alternating === true;
   const checks: UnionComplianceCheck[] = [];
   const overtimeMap = calculateOvertime(assignments, employees, employeeRegimes, rules);
 
@@ -261,7 +266,8 @@ export function auditUnionCompliance(
   // 3. Limite Diário de Horas Extras (CLT Art. 59: Máximo 2h extras/dia)
   const overtimeLimitViolators: string[] = [];
   for (const emp of employees) {
-    const regime = employeeRegimes[emp.id] ?? DEFAULT_REGIMES['5x2_8h48']!;
+    const regime = employeeRegimes[emp.id] ?? DEFAULT_REGIMES['5x2_8h48'];
+    if (!regime) throw new Error('Regime padrão não configurado.');
     const maxAllowedDailyMin = Math.round((regime.dailyHours + 2) * 60);
 
     const empRows = assignments.filter((a) => a.employee_id === emp.id);
@@ -387,7 +393,7 @@ export function auditUnionCompliance(
   const errors = checks.filter((c) => c.status === 'error').length;
   const warnings = checks.filter((c) => c.status === 'warning').length;
   const score = Math.max(0, 100 - errors * 30 - warnings * 10);
-  const isCompliant = errors === 0;
+  const isCompliant = errors === 0 && warnings === 0;
 
   return {
     isCompliant,
@@ -399,7 +405,7 @@ export function auditUnionCompliance(
     overtimeByEmployee: overtimeMap,
     checks,
     summaryMessage: isCompliant
-      ? 'A escala está 100% alinhada com as normas sindicais e a CLT.'
+      ? 'Nenhum conflito encontrado nas regras verificadas. A conferência não substitui revisão da CCT aplicável.'
       : `Atenção: foram identificadas ${errors} pendência(s) trabalhista(s) crítica(s) e ${warnings} aviso(s).`,
   };
 }

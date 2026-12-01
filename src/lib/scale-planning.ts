@@ -42,7 +42,7 @@ export function employeeEffectiveLimits(employeeId:string,dates:string[],c:Plann
  let maxWeeklyMinutes=regimeWeekly??c.rules.weekly;
  let requiredWorkdays=base;let maxStreak=5;let minRestMinutes=c.rules.rest;
  if(alternating){const longWeek=weekIndex%2===0;requiredWorkdays=longWeek?Math.min(6,available,base+1):Math.min(4,base);maxStreak=longWeek?6:5;if(longWeek)maxWeeklyMinutes=Math.max(maxWeeklyMinutes,maxDailyMinutes*6);}
- else if(cfg?.regime==='scale_12x36'){requiredWorkdays=Math.min(available,weekIndex%2===0?4:3);minRestMinutes=Math.max(minRestMinutes,2160);}
+ else if(cfg?.regime==='scale_12x36'){requiredWorkdays=Math.min(available,weekIndex%2===0?4:3);minRestMinutes=Math.max(minRestMinutes,2160);maxWeeklyMinutes=Math.max(maxWeeklyMinutes,maxDailyMinutes*requiredWorkdays);}
  else if(cfg){const days=REGIME_WORKDAYS[cfg.regime];if(days!==undefined)requiredWorkdays=Math.min(base,days);}
  return {requiredWorkdays:Math.max(0,requiredWorkdays),maxWeeklyMinutes,maxDailyMinutes,maxStreak,minRestMinutes,alternating};
 }

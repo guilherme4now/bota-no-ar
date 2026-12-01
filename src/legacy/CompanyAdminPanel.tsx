@@ -226,7 +226,7 @@ export default function CompanyAdminPanel({
                 <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
                   Central da Organização
                 </span>
-                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${ROLE_BADGE_STYLES[activeOrg?.role || 'employee'] || ROLE_BADGE_STYLES.employee}`}>
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${ROLE_BADGE_STYLES[activeOrg?.role || 'employee'] || ROLE_BADGE_STYLES['employee']}`}>
                   {ROLE_LABELS[activeOrg?.role || ''] || 'Membro'}
                 </span>
               </div>
@@ -410,7 +410,7 @@ export default function CompanyAdminPanel({
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setRoleFilter(key)}
+                  onClick={() => { if (key) setRoleFilter(key); }}
                   className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
                     roleFilter === key
                       ? 'bg-emerald-600 text-white'
@@ -433,7 +433,7 @@ export default function CompanyAdminPanel({
                   <div>
                     <div className="flex items-center gap-2">
                       <strong className="text-sm text-foreground">{ROLE_LABELS[m.role] || m.role}</strong>
-                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${ROLE_BADGE_STYLES[m.role] || ROLE_BADGE_STYLES.employee}`}>
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${ROLE_BADGE_STYLES[m.role] || ROLE_BADGE_STYLES['employee']}`}>
                         {m.role}
                       </span>
                     </div>

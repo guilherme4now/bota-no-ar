@@ -7,6 +7,7 @@ import { analyzePlan, assignmentSchema, completeCoverage, coverageSchema, weekDa
 import { generatePlan } from '../../../lib/scale-generator';
 import { restConfigurationIssues } from '../../../lib/scale-rest';
 import { specialDateIssues } from '../../../lib/scale-special-dates';
+import { publicationCompatibilityIssues } from '../../../lib/scale-publication';
 const scope=z.object({company_id:z.string().uuid(),unit_id:z.string().uuid()});
 const inputSchema=scope.extend({action:z.enum(['configure','special_dates','generate','save','publish']),confirmed:z.boolean().default(false),period_start:z.string().optional(),coverage:coverageSchema.optional(),employee_shifts:z.record(z.string().uuid(),z.array(z.string().uuid()).max(8)).optional(),rest_mode:setupAnswersSchema.shape.rest_mode.optional(),fixed_rest_days:setupAnswersSchema.shape.fixed_rest_days.optional(),special_dates:setupAnswersSchema.shape.special_dates.optional(),setup_version:z.number().int().optional(),plan_id:z.string().uuid().nullable().optional(),version:z.number().int().optional(),assignments:z.array(assignmentSchema).max(1500).optional(),variation:z.number().int().min(0).max(20).default(0),week_index:z.number().int().min(0).max(10).default(0)});
 async function loadContext(client:SupabaseClient,companyId:string,unitId:string,monday?:string,includeRecentShifts=false):Promise<PlanningContext>{
@@ -53,6 +54,10 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   if(body.action==='generate')return Response.json({data:{summary:generatePlan(body.period_start,c,body.variation,body.week_index),context:c,setup_version:c.setup_version}});
   if(body.setup_version!==c.setup_version)throw new Error('A configuração mudou. Gere uma nova prévia.');
   const assignments=body.assignments;if(!assignments)throw new Error('Prévia ausente.');
+  if(body.action==='publish'){
+   const compatibility=publicationCompatibilityIssues(assignments,body.period_start,c);
+   if(compatibility.length)return Response.json({error:'Esta prévia não é compatível com as proteções atuais de publicação.',issues:compatibility},{status:400});
+  }
   const summary={...analyzePlan(assignments,body.period_start,c,body.week_index),context:c};if(body.action==='publish'&&summary.issues.length)return Response.json({error:'Resolva os conflitos antes de publicar.',issues:summary.issues},{status:400});
   const {supabaseAdmin}=await import('../../../integrations/supabase/client.server');
   const privileged:SupabaseClient=supabaseAdmin;

@@ -128,7 +128,7 @@ export function FloatingSupportCopilot({
   const [question, setQuestion] = useState('');
   const [chat, setChat] = useState<Array<{ id: string; role: 'agent' | 'user'; text: string; action?: { label: string; view: string; section?: string } }>>([]);
 
-  const guide = CONTEXT_GUIDE[activeView] || CONTEXT_GUIDE.default;
+  const guide = CONTEXT_GUIDE[activeView] ?? CONTEXT_GUIDE['default'];
 
   function handleAsk(e: React.FormEvent) {
     e.preventDefault();
@@ -138,10 +138,12 @@ export function FloatingSupportCopilot({
     setChat((prev) => [
       ...prev,
       { id: crypto.randomUUID(), role: 'user', text: trimmed },
-      { id: crypto.randomUUID(), role: 'agent', text: reply.text, action: reply.action },
+      { id: crypto.randomUUID(), role: 'agent', text: reply.text, ...(reply.action ? { action: reply.action } : {}) },
     ]);
     setQuestion('');
   }
+
+  if (!guide) return null;
 
   return (
     <div className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-3">
@@ -234,7 +236,8 @@ export function FloatingSupportCopilot({
                       <button
                         type="button"
                         onClick={() => {
-                          onNavigate(msg.action!.view, msg.action!.section);
+                          if (!msg.action) return;
+                          onNavigate(msg.action.view, msg.action.section);
                           setOpen(false);
                         }}
                         className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
@@ -301,7 +304,7 @@ export function FloatingSupportCopilot({
           <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-300 animate-ping" />
           <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-300" />
         </span>
-        <span>{open ? 'Fechar ajuda' : 'Dúvidas & Suporte'}</span>
+        <span className="hidden sm:inline">{open ? 'Fechar ajuda' : 'Dúvidas & Suporte'}</span>
       </button>
     </div>
   );

@@ -172,21 +172,21 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
           {editingName ? (
             <form className="bolso-name-form" onSubmit={saveName}>
               <input className="bolso-name-input" value={nameDraft} maxLength={120} onChange={(e) => setNameDraft(e.target.value)} placeholder="Como posso te chamar?" aria-label="Seu nome" autoFocus />
-              <button type="submit" className="bolso-name-save" disabled={savingName}>{savingName ? 'Salvando...' : 'Salvar'}</button>
-              <button type="button" className="bolso-name-cancel" onClick={() => setEditingName(false)} disabled={savingName}>Cancelar</button>
+              <Button variant="outline" type="submit" className="bolso-name-save" disabled={savingName}>{savingName ? 'Salvando...' : 'Salvar'}</Button>
+              <Button variant="outline" type="button" className="bolso-name-cancel" onClick={() => setEditingName(false)} disabled={savingName}>Cancelar</Button>
               {nameError && <span className="bolso-name-error" role="alert">{nameError}</span>}
             </form>
           ) : (
-            <button type="button" className="bolso-name-edit" onClick={startEditName}>Editar nome</button>
+            <Button variant="outline" type="button" className="bolso-name-edit" onClick={startEditName}>Editar nome</Button>
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <Button type="button" variant="outline" size="sm" onClick={() => setShowSmartImport(true)}>
             Importar / CSV
           </Button>
-          <button type="button" className="auth-submit" style={{ width: 'auto', padding: '8px 16px', fontSize: 13 }} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
+          <Button variant="outline" type="button" className="auth-submit" style={{ width: 'auto', padding: '8px 16px', fontSize: 13 }} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
             + Novo lançamento
-          </button>
+          </Button>
         </div>
         {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       </div>
@@ -194,18 +194,18 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
       {bolsoGroupForTab(tab) === 'home' && (
         <div className="bolso-pills" style={{ marginBottom: 14 }}>
           {HOME_SUBTABS.map((sub) => (
-            <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+            <Button variant="outline" key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
               {sub.label}
-            </button>
+            </Button>
           ))}
         </div>
       )}
       {bolsoGroupForTab(tab) === 'chat' && (
         <div className="bolso-pills" style={{ marginBottom: 14 }}>
           {ASSISTANT_SUBTABS.map((sub) => (
-            <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+            <Button variant="outline" key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
               {sub.label}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -234,9 +234,9 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
                   aria-label="Conversar com o consultor financeiro Atentai no Bolso"
                   className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
                 />
-                <button type="submit" className="auth-submit" style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
+                <Button variant="outline" type="submit" className="auth-submit" style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
                   Conversar agora
-                </button>
+                </Button>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {[
@@ -244,7 +244,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
                   'Qual a melhor forma de investir minha sobra com segurança?',
                   'Me ajude a montar minha reserva de emergência',
                 ].map((q) => (
-                  <button
+                  <Button variant="outline"
                     key={q}
                     type="button"
                     className="bolso-pill text-xs"
@@ -254,7 +254,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
                     }}
                   >
                     {q}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </form>
@@ -279,7 +279,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
           <div className="bolso-health-card">
             <div className="bolso-health-copy"><span className="bolso-health-kicker">Radar financeiro</span><strong>{healthLabel}</strong><p>{healthInsight}</p></div>
             <div className="bolso-health-score"><span>{healthScore}</span><small>/ 100</small></div>
-            <button className="bolso-health-action" onClick={() => setTab('transactions')}>Revisar lançamentos</button>
+            <Button variant="outline" className="bolso-health-action" onClick={() => setTab('transactions')}>Revisar lançamentos</Button>
           </div>
           {(() => {
             // summary.balance_cents já inclui opening_balance_cents + entradas - despesas (evita somar saldo inicial em dobro)
@@ -297,9 +297,9 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
                       : 'Registre seus gastos mensais para calcular quanto precisa na reserva de emergência.'}
                   </p>
                 </div>
-                <button className="bolso-health-action" onClick={() => { setChatQuestion('Como montar e investir minha reserva de emergência com base nos meus gastos?'); setTab('chat'); }}>
+                <Button variant="outline" className="bolso-health-action" onClick={() => { setChatQuestion('Como montar e investir minha reserva de emergência com base nos meus gastos?'); setTab('chat'); }}>
                   Plano de reserva com IA
-                </button>
+                </Button>
               </div>
             );
           })()}
@@ -327,7 +327,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
 
       {tab === 'transactions' && (
         <div className="module-content">
-          <button className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>+ Novo lançamento</button>
+          <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>+ Novo lançamento</Button>
           <div className="bolso-filters">
             <select value={filterKind} onChange={(e) => setFilterKind(e.target.value)} className="admin-select" style={{ height: 38 }} aria-label="Filtrar por tipo">
               <option value="">Todos os tipos</option>
@@ -336,17 +336,18 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
             </select>
             <input type="date" value={filterStart} onChange={(e) => setFilterStart(e.target.value)} aria-label="Data inicial" />
             <input type="date" value={filterEnd} onChange={(e) => setFilterEnd(e.target.value)} aria-label="Data final" />
-            {(filterKind || filterStart || filterEnd) && <button className="bolso-clear-filters" onClick={() => { setFilterKind(''); setFilterStart(''); setFilterEnd(''); }}>Limpar</button>}
+            {(filterKind || filterStart || filterEnd) && <Button variant="outline" className="bolso-clear-filters" onClick={() => { setFilterKind(''); setFilterStart(''); setFilterEnd(''); }}>Limpar</Button>}
           </div>
           <div className="admin-list" style={{ marginTop: 12 }}>
             {filteredEntries.map((e) => {
               const cat = categories?.find((c) => c.id === e.category_id);
               return (
-                <div key={e.id} className="admin-row">
+                <div key={e.id} className="admin-row bolso-transaction-row">
                   <div>
-                    <span className="row-title">{e.kind === 'income' ? '+' : '-'} {formatCents(e.amount_cents)}</span>
-                    <span className="row-sub">{formatDate(e.entry_date)} · {cat?.name || 'Sem categoria'}{e.description ? ` · ${e.description}` : ''}</span>
+                    <span className="row-title">{e.description || cat?.name || 'Lançamento'}</span>
+                    <span className="row-sub">{formatDate(e.entry_date)} · {cat?.name || 'Sem categoria'}</span>
                   </div>
+                  <strong className="bolso-transaction-value">{e.kind === 'income' ? '+' : '−'} {formatCents(e.amount_cents)}</strong>
                 </div>
               );
             })}
@@ -447,7 +448,7 @@ function PreferencesForm({ notifs, personality, onSaved }) {
       <label className="bolso-checkbox" style={{ marginBottom: 20 }}><input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} /><span>Pausar alertas</span></label>
 
       {msg && <div className="auth-message" style={{ marginBottom: 12 }}>{msg}</div>}
-      <button className="auth-submit" disabled={loading} onClick={handleSave}>{loading ? 'Salvando...' : 'Salvar preferências'}</button>
+      <Button variant="outline" className="auth-submit" disabled={loading} onClick={handleSave}>{loading ? 'Salvando...' : 'Salvar preferências'}</Button>
     </div>
   );
 }
@@ -476,24 +477,24 @@ function PrivacyTab({ consents, notifs, onSaved }) {
       <div className="bolso-consent-card" style={{ marginBottom: 12 }}>
         <div><strong>Mensagens via WhatsApp</strong><p>{whatsappConsent?.granted ? 'Concedido em ' + (whatsappConsent.granted_at ? formatDate(whatsappConsent.granted_at) : '-') : 'Não concedido ou revogado.'}</p></div>
         {whatsappConsent?.granted ? (
-          <button className="toggle-btn" disabled={loading} onClick={() => toggleConsent('whatsapp', false)}>Revogar</button>
+          <Button variant="outline" className="toggle-btn" disabled={loading} onClick={() => toggleConsent('whatsapp', false)}>Revogar</Button>
         ) : (
-          <button className="toggle-btn on" disabled={loading} onClick={() => toggleConsent('whatsapp', true)}>Conceder</button>
+          <Button variant="outline" className="toggle-btn on" disabled={loading} onClick={() => toggleConsent('whatsapp', true)}>Conceder</Button>
         )}
       </div>
       <div className="bolso-consent-card" style={{ marginBottom: 12 }}>
         <div><strong>Tratamento de dados</strong><p>{dataConsent?.granted ? 'Concedido em ' + (dataConsent.granted_at ? formatDate(dataConsent.granted_at) : '-') : 'Não concedido ou revogado.'}</p></div>
         {dataConsent?.granted ? (
-          <button className="toggle-btn" disabled={loading} onClick={() => toggleConsent('data_processing', false)}>Revogar</button>
+          <Button variant="outline" className="toggle-btn" disabled={loading} onClick={() => toggleConsent('data_processing', false)}>Revogar</Button>
         ) : (
-          <button className="toggle-btn on" disabled={loading} onClick={() => toggleConsent('data_processing', true)}>Conceder</button>
+          <Button variant="outline" className="toggle-btn on" disabled={loading} onClick={() => toggleConsent('data_processing', true)}>Conceder</Button>
         )}
       </div>
       {msg && <div className="auth-message" style={{ marginBottom: 12 }}>{msg}</div>}
 
       <h3 className="section-h3" style={{ marginTop: 24 }}>Pausar alertas</h3>
       <p className="text-sm text-muted-foreground" style={{ marginBottom: 12 }}>Para parar de receber mensagens, você pode pausar os alertas aqui ou enviar "PARAR" pelo WhatsApp.</p>
-      <button className={`toggle-btn ${isPaused ? '' : 'on'}`} disabled={loading} onClick={async () => { setLoading(true); setMsg(''); try { const res = await apiFetch('/bolso/notifications', { method: 'POST', body: JSON.stringify({ paused: !isPaused }) }); if (!res.ok) throw new Error(); setMsg(isPaused ? 'Alertas reativados.' : 'Alertas pausados.'); } catch { setMsg('Erro ao alterar alertas.'); } finally { setLoading(false); } onSaved(); }}>{isPaused ? 'Alertas pausados — Reativar' : 'Pausar alertas'}</button>
+      <Button variant="outline" className={`toggle-btn ${isPaused ? '' : 'on'}`} disabled={loading} onClick={async () => { setLoading(true); setMsg(''); try { const res = await apiFetch('/bolso/notifications', { method: 'POST', body: JSON.stringify({ paused: !isPaused }) }); if (!res.ok) throw new Error(); setMsg(isPaused ? 'Alertas reativados.' : 'Alertas pausados.'); } catch { setMsg('Erro ao alterar alertas.'); } finally { setLoading(false); } onSaved(); }}>{isPaused ? 'Alertas pausados — Reativar' : 'Pausar alertas'}</Button>
 
       <h3 className="section-h3" style={{ marginTop: 24 }}>Dados</h3>
       <p className="text-sm text-muted-foreground">Seus dados financeiros são armazenados em centavos inteiros e protegidos por RLS. Apenas você tem acesso. Para solicitar exclusão dos seus dados, entre em contato pelo suporte.</p>

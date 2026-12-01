@@ -73,8 +73,8 @@ export default function PlatformSupportTab() {
       const res = await sendReplyFn({
         data: {
           ticketId: selected.id,
-          body: replyBody.trim() || undefined,
-          status: nextStatus || (replyBody.trim() && !isInternal ? 'waiting_client' : undefined),
+          ...(replyBody.trim() ? { body: replyBody.trim() } : {}),
+          ...(nextStatus ? { status: nextStatus } : replyBody.trim() && !isInternal ? { status: 'waiting_client' as const } : {}),
           isInternal,
         },
       });
@@ -195,7 +195,7 @@ export default function PlatformSupportTab() {
           <button
             key={k}
             type="button"
-            onClick={() => setFilter(k)}
+            onClick={() => { if (k) setFilter(k); }}
             className={`bolso-pill text-xs ${filter === k ? 'selected' : ''}`}
           >
             {label}

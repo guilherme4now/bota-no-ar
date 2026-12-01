@@ -111,12 +111,13 @@ export function AtentaiGuidedTour({
     } catch {
       // ignore storage errors
     }
+    return undefined;
   }, [forceOpen, suppressed, storageKey]);
 
-  const activeStep = TOUR_STEPS[stepIndex] ?? TOUR_STEPS[0]!;
+  const activeStep = TOUR_STEPS[stepIndex] ?? TOUR_STEPS[0];
 
   const measureTarget = useCallback(() => {
-    if (!open) return;
+    if (!open || !activeStep) return;
     const el = document.querySelector(activeStep.selector) as HTMLElement | null;
     if (!el) {
       setRect(null);
@@ -134,7 +135,7 @@ export function AtentaiGuidedTour({
     update();
     const t = window.setTimeout(update, 260);
     return () => window.clearTimeout(t);
-  }, [open, activeStep.selector]);
+  }, [open, activeStep?.selector]);
 
   useEffect(() => {
     const cleanup = measureTarget();
@@ -171,7 +172,7 @@ export function AtentaiGuidedTour({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, stepIndex, finishTour]);
 
-  if (!open) return null;
+  if (!open || !activeStep) return null;
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;

@@ -12,6 +12,7 @@ import ScaleCoverageEditor from './ScaleCoverageEditor';
 import ScalePlanPreview from './ScalePlanPreview';
 import ScaleSpecialDatesEditor from './ScaleSpecialDatesEditor';
 import { ScaleCctImporter } from './ScaleCctImporter';
+import { monthlyCommitSteps, publicationCompatibilityIssues } from '@/lib/scale-publication';
 
 export interface ScalePlanningTabProps {
   companyId: string;
@@ -66,14 +67,14 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     }
     const sortedDates = Array.from(byDate.keys()).sort();
     const lines = [
-      `*Escala 5x2 — ${planningMode === 'month' ? currentMonthLabel : `Semana ${monday}`}*`,
+      `Escala 5x2 — ${planningMode === 'month' ? currentMonthLabel : `Semana ${monday}`}`,
       '',
       ...sortedDates.flatMap((d) => [
-        `*${d.split('-').reverse().join('/')}*`,
+        d.split('-').reverse().join('/'),
         ...(byDate.get(d) || []),
         '',
       ]),
-      '_Gerado no Atentai Escala 5x2_',
+      'Gerado no Atentai Escala 5x2',
     ];
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
@@ -104,7 +105,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       body: JSON.stringify({ ...values, company_id: companyId, unit_id: unitId }),
     });
     const body = await res.json();
-    if (!res.ok) throw new Error(body.error);
+    if (!res.ok) throw new Error([body.error, ...(Array.isArray(body.issues) ? body.issues : [])].filter(Boolean).join(' '));
     return body.data;
   }
 
@@ -166,19 +167,29 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     if (!preview || !confirmation) return;
     setBusy(true);
     setError('');
+    let completedWeeks = 0;
     try {
       if (planningMode === 'month' && monthlyPreview) {
-        for (const [weekIndex, weekMonday] of monthlyPreview.mondays.entries()) {
-          const weekDateSet = new Set(weekDates(weekMonday));
-          const weekAssignments = preview.assignments.filter((a) => weekDateSet.has(a.date));
+        const latest = await query.refetch();
+        if (!latest.data || latest.error) throw new Error('Não foi possível conferir o histórico antes de confirmar. Tente novamente.');
+        const steps = monthlyCommitSteps(monthlyPreview.mondays, preview.assignments, latest.data.plans);
+        if (confirmation === 'publish') {
+          const problems = steps.filter(step => !step.skip).flatMap(step => publicationCompatibilityIssues(step.assignments, step.monday, latest.data.context));
+          if (problems.length) throw new Error(problems.join(' '));
+        }
+        for (const step of steps) {
+          if (step.skip) { completedWeeks++; continue; }
           await action({
             action: confirmation,
             confirmed: true,
-            period_start: weekMonday,
-            week_index: weekIndex,
-            assignments: weekAssignments,
+            period_start: step.monday,
+            week_index: step.weekIndex,
+            assignments: step.assignments,
             setup_version: setupVersion,
+            plan_id: step.planId,
+            version: step.version,
           });
+          completedWeeks++;
         }
       } else {
         await action({
@@ -198,7 +209,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       setStored(null);
       if (confirmation === 'publish') onPublished();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível salvar.');
+      const reason = e instanceof Error ? e.message : 'Não foi possível salvar.';
+      setError(completedWeeks ? `${completedWeeks} semana(s) já confirmada(s). As demais não foram confirmadas; tente novamente para retomar sem repetir as publicadas. ${reason}` : reason);
+      await qc.invalidateQueries({ queryKey });
+      if (completedWeeks && confirmation === 'publish') onPublished();
     } finally {
       setBusy(false);
     }
@@ -251,6 +265,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
   const { context: c, plans } = query.data;
   const activeCtx = previewContext || c;
+  const publicationIssues = preview ? (monthlyPreview
+    ? monthlyPreview.mondays.flatMap(weekMonday => publicationCompatibilityIssues(preview.assignments.filter(a => weekDates(weekMonday).includes(a.date)), weekMonday, activeCtx))
+    : publicationCompatibilityIssues(preview.assignments, monday, activeCtx)) : [];
   const effectiveMode = c.answers.planning_mode || planningMode;
   const effectiveMonth = c.answers.planning_month || selectedMonth;
   const currentMonthLabel = monthOptions.find((m) => m.value === selectedMonth)?.label || selectedMonth;
@@ -423,13 +440,20 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             }}
           />
 
+          {publicationIssues.length > 0 && (
+            <div role="alert" className="border-l-2 border-destructive pl-3 text-sm text-destructive">
+              <strong>Prévia disponível; publicação limitada pelas proteções atuais.</strong>
+              <ul>{publicationIssues.map(issue => <li key={issue}>{issue}</li>)}</ul>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-border">
             {stored?.status !== 'published' && (
               <>
                 <Button variant="outline" disabled={busy} onClick={() => setConfirmation('save')}>
                   <Save className="size-4 mr-2" /> Salvar Proposta
                 </Button>
-                <Button disabled={busy || preview.issues.length > 0} onClick={() => setConfirmation('publish')}>
+                <Button disabled={busy || preview.issues.length > 0 || publicationIssues.length > 0} onClick={() => setConfirmation('publish')}>
                   <Send className="size-4 mr-2" /> Publicar Escala
                 </Button>
               </>
@@ -465,7 +489,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             <div className="border border-border bg-muted/30 rounded-lg p-4 mt-5 space-y-3">
               <p className="text-sm">
                 {confirmation === 'publish'
-                  ? `Publicar a escala para ${c.answers.employee_ids.length} colaboradores? A versão será bloqueada para edições.`
+                  ? `Publicar a escala para ${c.answers.employee_ids.length} colaboradores? ${monthlyPreview ? 'Cada semana é confirmada separadamente. Se houver interrupção, a confirmação pode ser retomada.' : ''} A versão será bloqueada para edições.`
                   : 'Salvar esta prévia como proposta de trabalho?'}
               </p>
               <div className="flex gap-3">
@@ -496,6 +520,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 size="sm"
                 onClick={() => {
                   setMonday(p.period_start);
+                  setPlanningMode('week');
+                  setMonthlyPreview(null);
                   setStored(p);
                   setPreview(p.summary);
                   setPreviewContext(p.summary.context || c);

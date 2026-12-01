@@ -44,7 +44,7 @@ export default function ScaleSetupEntry({
 
   if (open) {
     return (
-      <div className="auth-backdrop">
+      <div className="auth-backdrop scale-setup-overlay">
         <div className="scale-crm scale-setup-dialog" role="dialog" aria-modal="true" aria-label="Configuração do Escala 5x2">
           <ScaleSetupWizard
             key={unitId}

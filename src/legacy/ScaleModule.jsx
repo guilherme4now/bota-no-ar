@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import { Button } from '@/components/ui/button';
 import { apiFetch } from './lib/api';
 import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 import { REST_DAY_OPTIONS, restDayLabel } from './lib/scaleRestDays';
@@ -175,14 +176,14 @@ export default function ScaleModule({ activeOrg, initialSection }) {
               ))}
             </select>
           )}
-          <button
+          <Button variant="outline"
             type="button"
             className="auth-submit"
             style={{ width: 'auto', padding: '0 14px', height: 38, fontSize: 12 }}
             onClick={() => { setShowAddUnit((v) => !v); setUnitError(''); }}
           >
             + Nova empresa / unidade
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -207,12 +208,12 @@ export default function ScaleModule({ activeOrg, initialSection }) {
               placeholder="Ex.: Padaria Central, Loja Shopping, Cliente Contabilidade 01..."
               className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
             />
-            <button type="submit" className="auth-submit" disabled={creatingUnit} style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
+            <Button variant="outline" type="submit" className="auth-submit" disabled={creatingUnit} style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
               {creatingUnit ? 'Criando…' : 'Criar e configurar escala'}
-            </button>
-            <button type="button" className="bolso-pill" onClick={() => setShowAddUnit(false)}>
+            </Button>
+            <Button variant="outline" type="button" className="bolso-pill" onClick={() => setShowAddUnit(false)}>
               Cancelar
-            </button>
+            </Button>
           </div>
           {unitError && <p className="auth-error" role="alert">{unitError}</p>}
         </form>
@@ -223,14 +224,14 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         <div className="mb-3 flex flex-wrap items-center gap-1.5">
           <span className="text-xs font-semibold text-muted-foreground mr-1">Suas empresas/unidades ({units.length}):</span>
           {units.map((u) => (
-            <button
+            <Button variant="outline"
               key={u.id}
               type="button"
               onClick={() => setSelectedUnit(u.id)}
               className={`bolso-pill text-xs ${selectedUnit === u.id ? 'selected' : ''}`}
             >
               {u.name}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -243,27 +244,27 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         {groupForTab(tab) === 'planning' && (
           <div className="bolso-pills" style={{ marginBottom: 14 }}>
             {PLANNING_SUBTABS.map((sub) => (
-              <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+              <Button variant="outline" key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
                 {sub.label}
-              </button>
+              </Button>
             ))}
           </div>
         )}
         {groupForTab(tab) === 'crm' && (
           <div className="bolso-pills" style={{ marginBottom: 14 }}>
             {TEAM_SUBTABS.map((sub) => (
-              <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+              <Button variant="outline" key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
                 {sub.label}
-              </button>
+              </Button>
             ))}
           </div>
         )}
         {groupForTab(tab) === 'chat' && (
           <div className="bolso-pills" style={{ marginBottom: 14 }}>
             {ASSISTANT_SUBTABS.map((sub) => (
-              <button key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+              <Button variant="outline" key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
                 {sub.label}
-              </button>
+              </Button>
             ))}
           </div>
         )}
@@ -296,9 +297,9 @@ export default function ScaleModule({ activeOrg, initialSection }) {
                     aria-label="Conversar com o Atentai Escala"
                     className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
                   />
-                  <button type="submit" className="auth-submit" style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
+                  <Button variant="outline" type="submit" className="auth-submit" style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
                     Conversar e analisar
-                  </button>
+                  </Button>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {[
@@ -306,7 +307,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
                     'Sugira distribuição de folgas aos domingos',
                     'Explique como configurar jornada de 40h ou 44h',
                   ].map((q) => (
-                    <button
+                    <Button variant="outline"
                       key={q}
                       type="button"
                       className="bolso-pill text-xs"
@@ -316,7 +317,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
                       }}
                     >
                       {q}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </form>
@@ -391,33 +392,33 @@ function ScaleOverviewTab({ selectedUnit, onNavigate, onOpenSetup }) {
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <button type="button" onClick={() => onOpenSetup?.()} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
+          <Button variant="outline" type="button" onClick={() => onOpenSetup?.()} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
             <span><strong>1.</strong> Configurar turnos 5x2</span>
             <span className="text-primary font-semibold">Abrir →</span>
-          </button>
-          <button type="button" onClick={() => onNavigate('crm')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
+          </Button>
+          <Button variant="outline" type="button" onClick={() => onNavigate('crm')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
             <span><strong>2.</strong> Equipe ({activeEmployees} ativo{activeEmployees === 1 ? '' : 's'})</span>
             <span className={activeEmployees > 0 ? 'text-emerald-600 font-semibold' : 'text-primary font-semibold'}>{activeEmployees > 0 ? 'OK ✓' : 'Cadastrar →'}</span>
-          </button>
-          <button type="button" onClick={() => onNavigate('planning')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
+          </Button>
+          <Button variant="outline" type="button" onClick={() => onNavigate('planning')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
             <span><strong>3.</strong> Gerar 1ª escala CLT</span>
             <span className={upcomingShifts > 0 ? 'text-emerald-600 font-semibold' : 'text-primary font-semibold'}>{upcomingShifts > 0 ? 'Ativa ✓' : 'Gerar →'}</span>
-          </button>
-          <button type="button" onClick={() => onNavigate('whatsapp')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
+          </Button>
+          <Button variant="outline" type="button" onClick={() => onNavigate('whatsapp')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
             <span><strong>4.</strong> Conectar WhatsApp</span>
             <span className="text-primary font-semibold">Conectar →</span>
-          </button>
+          </Button>
         </div>
       </div>
       <div className="scale-kpi-grid">
-        <button className="scale-kpi-card" onClick={() => onNavigate('employees')}><span>Equipe ativa</span><strong>{activeEmployees}</strong><small>pessoas na unidade</small></button>
-        <button className="scale-kpi-card" onClick={() => onNavigate('agenda')}><span>Próximos turnos</span><strong>{upcomingShifts}</strong><small>programados</small></button>
-        <button className={`scale-kpi-card ${pendingRequests ? 'attention' : ''}`} onClick={() => onNavigate('requests')}><span>Solicitações</span><strong>{pendingRequests}</strong><small>{pendingRequests ? 'aguardando sua decisão' : 'tudo em dia'}</small></button>
-        <button className={`scale-kpi-card ${openConflicts ? 'danger' : ''}`} onClick={() => onNavigate('conflicts')}><span>Alertas críticos</span><strong>{openConflicts}</strong><small>{openConflicts ? 'resolva antes de publicar' : 'nenhum conflito'}</small></button>
+        <Button variant="outline" className="scale-kpi-card" onClick={() => onNavigate('employees')}><span>Equipe ativa</span><strong>{activeEmployees}</strong><small>pessoas na unidade</small></Button>
+        <Button variant="outline" className="scale-kpi-card" onClick={() => onNavigate('agenda')}><span>Próximos turnos</span><strong>{upcomingShifts}</strong><small>programados</small></Button>
+        <Button variant="outline" className={`scale-kpi-card ${pendingRequests ? 'attention' : ''}`} onClick={() => onNavigate('requests')}><span>Solicitações</span><strong>{pendingRequests}</strong><small>{pendingRequests ? 'aguardando sua decisão' : 'tudo em dia'}</small></Button>
+        <Button variant="outline" className={`scale-kpi-card ${openConflicts ? 'danger' : ''}`} onClick={() => onNavigate('conflicts')}><span>Alertas críticos</span><strong>{openConflicts}</strong><small>{openConflicts ? 'resolva antes de publicar' : 'nenhum conflito'}</small></Button>
       </div>
       <div className="scale-overview-grid">
-        <div className="scale-overview-panel"><div className="scale-panel-heading"><h3>Próximas decisões</h3><span>Prioridade</span></div><button className="scale-action-row" onClick={() => onNavigate(pendingRequests ? 'requests' : 'agenda')}><span className="scale-action-dot" /><div><strong>{pendingRequests ? `${pendingRequests} solicitação(ões) aguardando` : 'Sua operação está em dia'}</strong><small>{pendingRequests ? 'Revise folgas, trocas e ajustes da equipe.' : 'Confira a agenda e prepare a próxima publicação.'}</small></div><span>›</span></button><button className="scale-action-row" onClick={() => onNavigate(openConflicts ? 'conflicts' : 'employees')}><span className="scale-action-dot blue" /><div><strong>{openConflicts ? 'Resolver conflitos de jornada' : 'Mantenha os dados da equipe atualizados'}</strong><small>{openConflicts ? 'O AtentAI encontrou pontos que merecem revisão.' : 'Cadastre pessoas e deixe a escala pronta para crescer.'}</small></div><span>›</span></button></div>
-        <div className="scale-overview-panel scale-people-panel"><div className="scale-panel-heading"><h3>Equipe em foco</h3><button onClick={() => onNavigate('employees')}>Ver equipe</button></div>{data.employees.slice(0, 4).map((employee) => <div className="scale-person-row" key={employee.id}><span className="scale-person-avatar">{employee.display_name?.slice(0, 1).toUpperCase()}</span><div><strong>{employee.display_name}</strong><small>{employee.active ? 'Disponível para escala' : 'Inativo'}</small></div><span className={`scale-person-status ${employee.active ? 'active' : ''}`} /></div>)}{data.employees.length === 0 && <p className="empty-state">Cadastre a primeira pessoa da equipe.</p>}</div>
+        <div className="scale-overview-panel"><div className="scale-panel-heading"><h3>Próximas decisões</h3><span>Prioridade</span></div><Button variant="outline" className="scale-action-row" onClick={() => onNavigate(pendingRequests ? 'requests' : 'agenda')}><span className="scale-action-dot" /><div><strong>{pendingRequests ? `${pendingRequests} solicitação(ões) aguardando` : 'Sua operação está em dia'}</strong><small>{pendingRequests ? 'Revise folgas, trocas e ajustes da equipe.' : 'Confira a agenda e prepare a próxima publicação.'}</small></div><span>›</span></Button><Button variant="outline" className="scale-action-row" onClick={() => onNavigate(openConflicts ? 'conflicts' : 'employees')}><span className="scale-action-dot blue" /><div><strong>{openConflicts ? 'Resolver conflitos de jornada' : 'Mantenha os dados da equipe atualizados'}</strong><small>{openConflicts ? 'O AtentAI encontrou pontos que merecem revisão.' : 'Cadastre pessoas e deixe a escala pronta para crescer.'}</small></div><span>›</span></Button></div>
+        <div className="scale-overview-panel scale-people-panel"><div className="scale-panel-heading"><h3>Equipe em foco</h3><Button variant="outline" onClick={() => onNavigate('employees')}>Ver equipe</Button></div>{data.employees.slice(0, 4).map((employee) => <div className="scale-person-row" key={employee.id}><span className="scale-person-avatar">{employee.display_name?.slice(0, 1).toUpperCase()}</span><div><strong>{employee.display_name}</strong><small>{employee.active ? 'Disponível para escala' : 'Inativo'}</small></div><span className={`scale-person-status ${employee.active ? 'active' : ''}`} /></div>)}{data.employees.length === 0 && <p className="empty-state">Cadastre a primeira pessoa da equipe.</p>}</div>
       </div>
     </div>
   );
@@ -460,10 +461,10 @@ function AgendaTab({ selectedUnit, companyId, setShowAddShift, setShowPublish })
   return (
     <div className="module-content">
       <div className="bolso-filters" style={{ marginBottom: 12 }}>
-        <button className={`bolso-pill ${view === 'week' ? 'selected' : ''}`} onClick={() => setView('week')}>Semana</button>
-        <button className={`bolso-pill ${view === 'month' ? 'selected' : ''}`} onClick={() => setView('month')}>30 dias</button>
-        <button className="auth-submit" style={{ width: 'auto', padding: '8px 16px', fontSize: 11, marginLeft: 'auto' }} onClick={() => setShowAddShift(true)}>+ Turno</button>
-        <button className="toggle-btn on" onClick={() => setShowPublish(true)}>Publicar</button>
+        <Button variant="outline" className={`bolso-pill ${view === 'week' ? 'selected' : ''}`} onClick={() => setView('week')}>Semana</Button>
+        <Button variant="outline" className={`bolso-pill ${view === 'month' ? 'selected' : ''}`} onClick={() => setView('month')}>30 dias</Button>
+        <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '8px 16px', fontSize: 11, marginLeft: 'auto' }} onClick={() => setShowAddShift(true)}>+ Turno</Button>
+        <Button variant="outline" className="toggle-btn on" onClick={() => setShowPublish(true)}>Publicar</Button>
       </div>
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="scale-agenda">
@@ -514,7 +515,7 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
 
   return (
     <div className="module-content">
-      <button className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddShift(true)}>+ Novo turno</button>
+      <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddShift(true)}>+ Novo turno</Button>
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="admin-list">
         {shifts?.map((s) => (
@@ -523,7 +524,7 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
               <span className="row-title">{s.scale_employees?.display_name || 'Funcionário'}</span>
               <span className="row-sub">{formatDate(s.starts_at)} às {formatDate(s.ends_at)} · {SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
             </div>
-            {s.status === 'draft' && <button className="icon-btn danger" onClick={() => handleDelete(s.id)} title="Excluir"><IconTrash /></button>}
+            {s.status === 'draft' && <Button variant="outline" className="icon-btn danger" onClick={() => handleDelete(s.id)} title="Excluir"><IconTrash /></Button>}
           </div>
         ))}
         {shifts?.length === 0 && <p className="empty-state">Nenhum turno criado. Toque em "Novo turno" para começar.</p>}
@@ -553,7 +554,7 @@ function RulesTab({ selectedUnit, companyId, setShowRules }) {
   useEffect(() => { loadData(); }, [loadData]);
 
   if (loading) return <p className="loading-text">Carregando...</p>;
-  if (!rules) return <div><p className="empty-state">Regras da jornada incompletas — revisão necessária.</p><button className="auth-submit" style={{ width: 'auto', padding: '10px 20px' }} onClick={() => setShowRules(true)}>Configurar regras</button></div>;
+  if (!rules) return <div><p className="empty-state">Regras da jornada incompletas — revisão necessária.</p><Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px' }} onClick={() => setShowRules(true)}>Configurar regras</Button></div>;
 
   return (
     <div className="module-content">
@@ -570,7 +571,7 @@ function RulesTab({ selectedUnit, companyId, setShowRules }) {
           <div className="admin-row"><div><span className="row-title">Fonte</span><span className="row-sub">{rules.source === 'lei' ? 'Lei' : rules.source === 'acordo_coletivo' ? 'Acordo coletivo' : rules.source === 'contrato' ? 'Contrato' : 'Costume'} · Vigência: {rules.effective_from}{rules.effective_to ? ` a ${rules.effective_to}` : ' em diante'}</span></div></div>
           {rules.notes && <div className="admin-row"><div><span className="row-title">Observações</span><span className="row-sub">{rules.notes}</span></div></div>}
         </div>
-        <button className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginTop: 16 }} onClick={() => setShowRules(true)}>Editar regras</button>
+        <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginTop: 16 }} onClick={() => setShowRules(true)}>Editar regras</Button>
       </div>
       {versions && versions.length > 0 && (
         <div className="bolso-section">
@@ -659,7 +660,7 @@ function RequestsTab({ selectedUnit, companyId, setShowAddRequest }) {
 
   return (
     <div className="module-content">
-      <button className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddRequest(true)}>+ Nova solicitação</button>
+      <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddRequest(true)}>+ Nova solicitação</Button>
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="admin-list">
         {requests?.map((r) => (
@@ -669,8 +670,8 @@ function RequestsTab({ selectedUnit, companyId, setShowAddRequest }) {
               <span className="row-sub">{r.scale_employees?.display_name || 'Funcionário'} · {r.status === 'pending' ? 'Pendente' : r.status === 'approved' ? 'Aprovada' : r.status === 'rejected' ? 'Rejeitada' : 'Cancelada'}{r.reason ? ` · ${r.reason}` : ''}</span>
             </div>
             {r.status === 'pending' && <div style={{ display: 'flex', gap: 6 }}>
-              <button className="toggle-btn on" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleApprove(r.id, true)}>Aprovar</button>
-              <button className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleApprove(r.id, false)}>Rejeitar</button>
+              <Button variant="outline" className="toggle-btn on" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleApprove(r.id, true)}>Aprovar</Button>
+              <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleApprove(r.id, false)}>Rejeitar</Button>
             </div>}
           </div>
         ))}
@@ -706,13 +707,13 @@ function EmployeesTab({ selectedUnit, companyId, setShowAddEmployee }) {
 
   return (
     <div className="module-content">
-      <button className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddEmployee(true)}>+ Novo funcionário</button>
+      <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddEmployee(true)}>+ Novo funcionário</Button>
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="admin-list">
         {employees?.map((emp) => (
           <div key={emp.id} className="admin-row">
             <div><span className="row-title">{emp.display_name}</span><span className="row-sub">{emp.active ? 'Ativo' : 'Inativo'}</span></div>
-            <button className="icon-btn danger" onClick={() => handleDelete(emp.id)} title="Remover"><IconTrash /></button>
+            <Button variant="outline" className="icon-btn danger" onClick={() => handleDelete(emp.id)} title="Remover"><IconTrash /></Button>
           </div>
         ))}
         {employees?.length === 0 && <p className="empty-state">Nenhum funcionário cadastrado.</p>}
@@ -755,7 +756,7 @@ function VersionsTab({ selectedUnit }) {
               <span className="row-title">{v.version_label}</span>
               <span className="row-sub">{formatDateShort(v.period_start)} a {formatDateShort(v.period_end)} · Publicada em {new Date(v.published_at).toLocaleString('pt-BR')}{v.cancelled_at ? ` · Cancelada: ${v.cancel_reason}` : ''}</span>
             </div>
-            {!v.cancelled_at && <button className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleCancel(v.id)}>Cancelar versão</button>}
+            {!v.cancelled_at && <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleCancel(v.id)}>Cancelar versão</Button>}
           </div>
         ))}
         {versions?.length === 0 && <p className="empty-state">Nenhuma versão publicada ainda.</p>}
@@ -797,7 +798,7 @@ function EmployeeView({ activeOrg, initialSection }) {
       <div className="module-header">
         <div><span className="module-kicker">Minha escala</span><h2>Atentai Escala</h2></div>
       </div>
-      <nav className="admin-tabs">{TABS_EMPLOYEE.map((t) => <button key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>)}</nav>
+      <nav className="admin-tabs">{TABS_EMPLOYEE.map((t) => <Button variant="outline" key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>{t.label}</Button>)}</nav>
       {loading && <p className="loading-text">Carregando...</p>}
 
       {tab === 'my-shifts' && (
@@ -813,10 +814,10 @@ function EmployeeView({ activeOrg, initialSection }) {
                   </div>
                   {s.status === 'pending_confirmation' && !conf && (
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button className="toggle-btn on" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'available')}>Posso</button>
-                      <button className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'unavailable')}>Não posso</button>
-                      <button className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'swap')}>Quero propor troca</button>
-                      <button className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'talk_manager')}>Falar com gestor</button>
+                      <Button variant="outline" className="toggle-btn on" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'available')}>Posso</Button>
+                      <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'unavailable')}>Não posso</Button>
+                      <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'swap')}>Quero propor troca</Button>
+                      <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'talk_manager')}>Falar com gestor</Button>
                     </div>
                   )}
                   {conf && <span className="scale-conflict-badge warning">Você respondeu: {conf.response === 'available' ? 'Posso' : conf.response === 'unavailable' ? 'Não posso' : conf.response === 'swap' ? 'Quero trocar' : 'Falar com gestor'}</span>}
@@ -854,7 +855,7 @@ function Modal({ title, children, onClose }) {
   return (
     <div className="auth-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="auth-card" style={{ width: 'min(100%, 440px)' }}>
-        <button className="auth-close" onClick={onClose} aria-label="Fechar">×</button>
+        <Button variant="outline" className="auth-close" onClick={onClose} aria-label="Fechar">×</Button>
         <div className="auth-heading"><h2 style={{ fontSize: 20 }}>{title}</h2></div>
         {children}
       </section>
@@ -898,7 +899,7 @@ function AddShiftModal({ selectedUnit, companyId, onClose, onSaved }) {
     <label>Fim<input value={endsAt} onChange={(e) => setEndsAt(e.target.value)} type="datetime-local" /></label>
     <label>Pausa (minutos)<input value={breakMinutes} onChange={(e) => setBreakMinutes(e.target.value)} type="number" min="0" max="1440" /></label>
     {error && <div className="auth-error">{error}</div>}
-    <button className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar'}</button>
+    <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar'}</Button>
   </form></Modal>;
 }
 
@@ -922,7 +923,7 @@ function AddEmployeeModal({ companyId, unitId, onClose, onSaved }) {
   return <Modal title="Novo funcionário" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
     <label>Nome<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome do colaborador" /></label>
     {error && <div className="auth-error">{error}</div>}
-    <button className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar'}</button>
+    <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar'}</Button>
   </form></Modal>;
 }
 
@@ -962,7 +963,7 @@ function AddRequestModal({ companyId, unitId, onClose, onSaved }) {
     <label>Fim (opcional)<input value={endsAt} onChange={(e) => setEndsAt(e.target.value)} type="datetime-local" /></label>
     <label>Motivo (opcional)<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex: Motivo pessoal" /></label>
     {error && <div className="auth-error">{error}</div>}
-    <button className="auth-submit" disabled={loading}>{loading ? 'Enviando...' : 'Enviar'}</button>
+    <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Enviando...' : 'Enviar'}</Button>
   </form></Modal>;
 }
 
@@ -991,7 +992,7 @@ function PublishModal({ unitId, companyId, onClose, onSaved }) {
     <label>Fim do período<input value={end} min={start} onChange={(e) => setEnd(e.target.value)} type="date" /></label>
     <label>Rótulo (opcional)<input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex: Escala novembro" /></label>
     {error && <div className="auth-error">{error}</div>}
-    <button className="auth-submit" disabled={loading}>{loading ? 'Publicando...' : 'Publicar'}</button>
+    <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Publicando...' : 'Publicar'}</Button>
   </form></Modal>;
 }
 
@@ -1041,7 +1042,7 @@ function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
     <label>Vigência até (opcional)<input type="date" value={effectiveTo} onChange={(e) => setEffectiveTo(e.target.value)} /></label>
     <label>Observações (opcional)<input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Ex: Baseado no acordo coletivo 2026" /></label>
     {error && <div className="auth-error">{error}</div>}
-    <button className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar regras'}</button>
+    <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar regras'}</Button>
   </form></Modal>;
 }
 

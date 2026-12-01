@@ -956,11 +956,13 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             .filter((e) => `${e.display_name} ${e.job_title} ${e.sector || ''}`.toLowerCase().includes(search.toLowerCase()))
             .map((e) => {
               const isSelected = a.employee_ids.includes(e.id);
+              const defaultRegime = DEFAULT_REGIMES[defaultRegimeFor(a)];
+              if (!defaultRegime) return null;
               const empConfig = a.employees_config[e.id] || {
                 sector: a.sectors[0] || 'Geral',
                 regime: defaultRegimeFor(a),
-                daily_hours: (DEFAULT_REGIMES[defaultRegimeFor(a)] ?? DEFAULT_REGIMES['5x2_8h48']!).dailyHours,
-                weekly_hours: (DEFAULT_REGIMES[defaultRegimeFor(a)] ?? DEFAULT_REGIMES['5x2_8h48']!).weeklyHours,
+                daily_hours: defaultRegime.dailyHours,
+                weekly_hours: defaultRegime.weeklyHours,
               };
               const pref = a.preferences[e.id];
               const prefDays = pref?.days?.length
@@ -1027,7 +1029,8 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                           value={empConfig.regime}
                           onChange={(ev) => {
                             const regime = ev.target.value as SetupAnswers['employees_config'][string]['regime'];
-                            const preset = DEFAULT_REGIMES[regime] ?? DEFAULT_REGIMES['5x2_8h48']!;
+                            const preset = DEFAULT_REGIMES[regime];
+                            if (!preset) return;
                             set('employees_config', {
                               ...a.employees_config,
                               [e.id]: {

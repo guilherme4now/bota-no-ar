@@ -130,13 +130,13 @@ export default function ScalePlanPreview({
         <div>
           <span className="text-xs text-muted-foreground uppercase font-semibold">Conformidade CLT</span>
           <div className="flex items-center gap-1.5 mt-0.5">
-            {unionAudit.isCompliant ? (
-              <span className="inline-flex items-center gap-1 text-emerald-500 font-bold text-lg">
-                <ShieldCheck className="size-5" /> 100% CLT/Regras
+            {unionAudit.isCompliant && summary.issues.length === 0 ? (
+              <span className="inline-flex items-center gap-1 text-primary font-bold text-sm">
+                <ShieldCheck className="size-5" /> Sem conflitos verificados
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-amber-500 font-bold text-lg">
-                <AlertTriangle className="size-5" /> {unionAudit.score}% Alinhada
+              <span className="inline-flex items-center gap-1 text-destructive font-bold text-sm">
+                <AlertTriangle className="size-5" /> Revisão necessária
               </span>
             )}
           </div>
@@ -334,7 +334,7 @@ export default function ScalePlanPreview({
                       </span>
                     </div>
                     <select
-                      disabled={locked || vacation}
+                      disabled={locked || Boolean(vacation)}
                       aria-label={`${e.display_name} em ${activeDay}`}
                       className="admin-select w-full text-xs"
                       value={a?.shift_id || ''}
@@ -346,7 +346,7 @@ export default function ScalePlanPreview({
                     >
                       <option value="">{vacation ? 'Férias' : 'Folga'}</option>
                       {c.answers.shifts
-                        .filter((s) => !c.answers.employee_shifts[e.id]?.length || c.answers.employee_shifts[e.id].includes(s.id))
+                        .filter((s) => !c.answers.employee_shifts[e.id]?.length || c.answers.employee_shifts[e.id]?.includes(s.id))
                         .map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name} ({s.start}–{s.end})
@@ -406,7 +406,7 @@ export default function ScalePlanPreview({
                     return (
                       <td key={date} className="p-1 text-center">
                         <select
-                          disabled={locked || vacation}
+                          disabled={locked || Boolean(vacation)}
                           aria-label={`${e.display_name} em ${date}`}
                           className={cn(
                             'text-xs w-full rounded border px-1.5 py-1 transition-colors',
@@ -425,7 +425,7 @@ export default function ScalePlanPreview({
                         >
                           <option value="">{vacation ? 'Férias' : 'Folga'}</option>
                           {c.answers.shifts
-                            .filter((s) => !c.answers.employee_shifts[e.id]?.length || c.answers.employee_shifts[e.id].includes(s.id))
+                            .filter((s) => !c.answers.employee_shifts[e.id]?.length || c.answers.employee_shifts[e.id]?.includes(s.id))
                             .map((s) => (
                               <option key={s.id} value={s.id}>
                                 {s.name} ({s.start}–{s.end})

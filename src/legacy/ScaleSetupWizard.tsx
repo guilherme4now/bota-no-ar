@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, LayoutGrid, MessageCircle, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { completionIssues, setupAnswersSchema, WEEK_DAYS, type SetupAnswers, type SetupConfig } from '@/lib/scale-setup';
 import { getSegmentPreset } from '@/lib/scale-segments';
 import { readLatestScaleOnboardingSeed } from '@/lib/onboarding/onboarding-modules';
@@ -197,26 +198,28 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
       </header>
 
       {/* Dual-Mode Selector: Visual Cards vs Guided Agent Chat */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 p-1.5">
-        <div className="flex flex-wrap gap-1.5">
-          <button
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex gap-1 rounded-md bg-muted/80 p-1" role="group" aria-label="Modo de configuração">
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
+            aria-pressed={mode === 'visual'}
             onClick={() => setMode('visual')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              mode === 'visual' ? 'bg-card text-foreground shadow-xs border border-border' : 'text-muted-foreground hover:text-foreground'
-            }`}
+            className={cn('text-xs', mode === 'visual' ? 'bg-card text-foreground' : 'text-muted-foreground')}
           >
-            <LayoutGrid className="h-3.5 w-3.5 text-primary" /> Passo a passo visual (Cards)
-          </button>
-          <button
+            <LayoutGrid className="h-3.5 w-3.5" /> Visual
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
+            aria-pressed={mode === 'chat'}
             onClick={() => setMode('chat')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              mode === 'chat' ? 'bg-[#00a884] text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'
-            }`}
+            className={cn('text-xs', mode === 'chat' ? 'bg-card text-foreground' : 'text-muted-foreground')}
           >
-            <MessageCircle className="h-3.5 w-3.5" /> Conversar com a Tina (Chat)
-          </button>
+            <MessageCircle className="h-3.5 w-3.5" /> Chat
+          </Button>
         </div>
         <span role="status" className="px-2 text-xs text-muted-foreground">
           {saving ? 'Salvando…' : error ? 'Não salvo' : dirty ? 'Aguardando salvar' : 'Respostas salvas'}
@@ -247,7 +250,9 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
           <div className="flex justify-between text-sm text-muted-foreground mb-2">
             <span>{review ? 'Etapa 5 de 5 — Revisão final' : `Etapa ${step + 1} de 5 — ${STEP_LABELS[step]}`}</span>
           </div>
-          <progress className="w-full h-1 accent-primary mb-8" max={5} value={review ? 5 : step + 1} aria-label="Progresso da configuração" />
+          <div className="mb-8 h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={5} aria-valuenow={review ? 5 : step + 1} aria-label="Progresso da configuração">
+            <div className={cn('h-1 rounded-full bg-primary transition-all motion-reduce:transition-none', review ? 'w-full' : ['w-1/5', 'w-2/5', 'w-3/5', 'w-4/5'][step])} />
+          </div>
 
           {review ? (
             <div className="space-y-4">
@@ -330,6 +335,7 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
               <ArrowLeft />
               Voltar
             </Button>
+            <div className="ml-auto flex flex-wrap justify-end gap-2">
             <Button variant="outline" disabled={saving} onClick={() => void leave()}>
               Salvar e sair
             </Button>
@@ -344,6 +350,7 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
               {review ? <Check /> : null}
               {review ? 'Confirmar e planejar escala' : step === 3 ? 'Revisar configuração' : 'Confirmar e continuar'}
             </Button>
+            </div>
           </footer>
         </>
       )}
