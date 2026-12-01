@@ -56,6 +56,7 @@ export default function ScaleSetupWizard(props: ScaleSetupWizardProps) {
       ) : query.error || team.error ? (
         <div role="alert">
           <p>Não foi possível carregar a configuração.</p>
+          <p className="text-xs text-muted-foreground mb-3">{(query.error ?? team.error)?.message}</p>
           <Button
             onClick={() => {
               void query.refetch();
@@ -63,6 +64,9 @@ export default function ScaleSetupWizard(props: ScaleSetupWizardProps) {
             }}
           >
             Tentar novamente
+          </Button>
+          <Button variant="outline" className="ml-2" onClick={props.onClose}>
+            Voltar
           </Button>
         </div>
       ) : (
