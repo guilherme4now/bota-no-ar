@@ -183,7 +183,8 @@ export function generateMonthlyPlan(
     monthDays,
     employees,
     employeeRegimes,
-    baseContext.rules
+    baseContext.rules,
+    { timezone: baseContext.timezone, alternating: baseContext.answers.rest_mode === 'alternating_6x1_4x3' }
   );
 
   const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage).filter((c) => monthDaySet.has(c.date));

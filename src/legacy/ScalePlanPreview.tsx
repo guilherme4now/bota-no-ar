@@ -86,7 +86,8 @@ export default function ScalePlanPreview({
     rawDates,
     allEmployees,
     employeeRegimes,
-    c.rules
+    c.rules,
+    { timezone: c.timezone, alternating: c.answers.rest_mode === 'alternating_6x1_4x3' }
   );
 
   // Cálculo de horas extras

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, startOfWeek, parseISO } from 'date-fns';
+import { formatInTimeZone } from 'date-fns-tz';
 import { CalendarDays, Check, Copy, Download, Printer, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { analyzePlan, weekDates, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
@@ -56,8 +57,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       if (allowedDates && !allowedDates.has(a.date)) continue;
       const list = byDate.get(a.date) || [];
       const name = empMap.get(a.employee_id) || 'Colaborador';
-      const start = a.starts_at.slice(11, 16);
-      const end = a.ends_at.slice(11, 16);
+      // Show local unit time, not UTC.
+      const start = formatInTimeZone(a.starts_at, activeCtx.timezone, 'HH:mm');
+      const end = formatInTimeZone(a.ends_at, activeCtx.timezone, 'HH:mm');
       const shiftName = activeCtx.answers.shifts.find(shift => shift.id === a.shift_id)?.name || a.shift_id;
       list.push(`• ${name}: ${shiftName} (${start}–${end})`);
       byDate.set(a.date, list);
@@ -166,13 +168,14 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     setError('');
     try {
       if (planningMode === 'month' && monthlyPreview) {
-        for (const weekMonday of monthlyPreview.mondays) {
+        for (const [weekIndex, weekMonday] of monthlyPreview.mondays.entries()) {
           const weekDateSet = new Set(weekDates(weekMonday));
           const weekAssignments = preview.assignments.filter((a) => weekDateSet.has(a.date));
           await action({
             action: confirmation,
             confirmed: true,
             period_start: weekMonday,
+            week_index: weekIndex,
             assignments: weekAssignments,
             setup_version: setupVersion,
           });

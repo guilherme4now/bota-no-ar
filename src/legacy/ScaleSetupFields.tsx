@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, HelpCircle, Moon, Pencil, Plus, Trash2, Sparkles, Clock, Check, X } from 'lucide-react';
+import { Copy, HelpCircle, Search, Moon, Pencil, Plus, Trash2, Sparkles, Clock, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { WEEK_DAYS, shiftMinutes, type SetupAnswers } from '@/lib/scale-setup';
@@ -516,6 +516,27 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
   );
 }
 
+type EmployeeRegime = SetupAnswers['employees_config'][string]['regime'];
+/** Default regime for a newly selected employee, derived from the unit's rest mode and weekly load. */
+export function defaultRegimeFor(a: Pick<SetupAnswers, 'rest_mode' | 'weekly_minutes'>): EmployeeRegime {
+  if (a.rest_mode === 'alternating_6x1_4x3') return 'alternating_6x1_4x3';
+  const byWeekly: Record<number, EmployeeRegime> = { 2640: '5x2_8h48', 2520: '5x2_8h24', 2400: '5x2_8h', 2160: '5x2_36h', 1800: 'part_time_30h', 1560: 'part_time_26h' };
+  return byWeekly[a.weekly_minutes] ?? '5x2_8h48';
+}
+/** Keeps coverage rows aligned with the operating days: adds rows for new days, drops rows for removed days. */
+export function syncCoverageWithDays(a: SetupAnswers, days: number[]): SetupAnswers['coverage'] {
+  const kept = a.coverage.filter((r) => days.includes(r.day));
+  const added = days.flatMap((day) =>
+    a.shifts
+      .filter((shift) => !kept.some((r) => r.day === day && r.shift_id === shift.id))
+      .map((shift) => {
+        const sample = a.coverage.find((r) => r.shift_id === shift.id);
+        return { day, shift_id: shift.id, minimum: sample?.minimum ?? 1, ideal: sample?.ideal ?? 1 };
+      }),
+  );
+  return [...kept, ...added];
+}
+
 export default function ScaleSetupFields({ step, answers: a, employees, onChange, onCrm, onPreference }: ScaleSetupFieldsProps) {
   const [search, setSearch] = useState('');
   const set = <K extends keyof SetupAnswers>(key: K, value: SetupAnswers[K]) => onChange({ ...a, [key]: value });
@@ -617,7 +638,10 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                   type="checkbox"
                   checked={a.operating_days.includes(i)}
                   onChange={(e) =>
-                    set('operating_days', e.target.checked ? [...a.operating_days, i] : a.operating_days.filter((d) => d !== i))
+                  {
+                    const days = (e.target.checked ? [...a.operating_days, i] : a.operating_days.filter((d) => d !== i)).sort((x, y) => x - y);
+                    onChange({ ...a, operating_days: days, coverage: syncCoverageWithDays(a, days) });
+                  }
                   }
                 />
                 {day.slice(0, 3)}
@@ -889,48 +913,54 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
           Selecione os colaboradores, defina setor, regime e clique em "Preferência de folga" apenas se alguém tiver preferência (é totalmente opcional):
           <HelpTip text="Você NÃO precisa preencher preferência de folga para ninguém. Só clique no botão se algum colaborador pedir um dia específico." />
         </p>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              const ids = employees.map((e) => e.id);
-              onChange({ ...a, employee_ids: ids, employee_shifts: linkShiftsFor(ids) });
-            }}
-          >
-            Todos
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              const ids = employees.filter((e) => e.active).map((e) => e.id);
-              onChange({ ...a, employee_ids: ids, employee_shifts: linkShiftsFor(ids) });
-            }}
-          >
-            Somente ativos
-          </Button>
-          <Button type="button" variant="outline" onClick={onCrm}>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <input
+              aria-label="Buscar colaborador na configuração"
+              placeholder="Buscar por nome, setor ou cargo"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-9"
+            />
+          </div>
+          <Button type="button" variant="outline" className="shrink-0" onClick={onCrm}>
             <Plus />
-            Cadastrar no CRM
+            Novo colaborador
           </Button>
         </div>
-        <input
-          aria-label="Buscar colaborador na configuração"
-          placeholder="Buscar por nome, setor ou cargo"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <div className="max-h-80 overflow-y-auto space-y-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { label: 'Todos', ids: () => employees.map((e) => e.id) },
+            { label: 'Somente ativos', ids: () => employees.filter((e) => e.active).map((e) => e.id) },
+            { label: 'Limpar seleção', ids: () => [] as string[] },
+          ].map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground"
+              onClick={() => {
+                const ids = chip.ids();
+                onChange({ ...a, employee_ids: ids, employee_shifts: linkShiftsFor(ids) });
+              }}
+            >
+              {chip.label}
+            </button>
+          ))}
+          <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+            {a.employee_ids.length} de {employees.length} selecionado(s)
+          </span>
+        </div>
+        <div className="divide-y divide-border rounded-lg border border-border bg-card">
           {employees
             .filter((e) => `${e.display_name} ${e.job_title} ${e.sector || ''}`.toLowerCase().includes(search.toLowerCase()))
             .map((e) => {
               const isSelected = a.employee_ids.includes(e.id);
               const empConfig = a.employees_config[e.id] || {
                 sector: a.sectors[0] || 'Geral',
-                regime: '5x2_8h48',
-                daily_hours: 8.8,
-                weekly_hours: 44,
+                regime: defaultRegimeFor(a),
+                daily_hours: (DEFAULT_REGIMES[defaultRegimeFor(a)] ?? DEFAULT_REGIMES['5x2_8h48']!).dailyHours,
+                weekly_hours: (DEFAULT_REGIMES[defaultRegimeFor(a)] ?? DEFAULT_REGIMES['5x2_8h48']!).weeklyHours,
               };
               const pref = a.preferences[e.id];
               const prefDays = pref?.days?.length
@@ -938,7 +968,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                 : '';
 
               return (
-                <div key={e.id} className="p-3 border border-border rounded-md bg-card">
+                <div key={e.id} className="px-3 py-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="flex gap-3 items-center cursor-pointer flex-1">
                       <input
@@ -967,7 +997,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                     )}
                   </div>
                   {isSelected && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 pt-2 border-t border-border/50 sm:pl-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 sm:pl-6">
                       <label className="text-xs">
                         Setor do Colaborador:
                         <select

@@ -3,6 +3,7 @@
  */
 
 import { parseISO, format, addDays, startOfWeek } from 'date-fns';
+import { formatInTimeZone } from 'date-fns-tz';
 import { netMinutes, type PlanAssignment, type PlanningRules } from './scale-planning';
 
 export interface EmployeeContractRegime {
@@ -74,7 +75,7 @@ export const DEFAULT_REGIMES: Record<string, EmployeeContractRegime> = {
 /**
  * Calcula minutos trabalhados em janela noturna urbana (22h às 05h) e aplica a hora noturna reduzida CLT Art. 73 §1º (52m30s = fator 60/52.5).
  */
-export function calculateNightReducedMinutes(startsAtIso: string, endsAtIso: string): { rawNightMinutes: number; reducedNightMinutes: number } {
+export function calculateNightReducedMinutes(startsAtIso: string, endsAtIso: string, timezone = 'America/Sao_Paulo'): { rawNightMinutes: number; reducedNightMinutes: number } {
   const startMs = Date.parse(startsAtIso);
   const endMs = Date.parse(endsAtIso);
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
@@ -84,7 +85,8 @@ export function calculateNightReducedMinutes(startsAtIso: string, endsAtIso: str
   // Step in 15-minute buckets for fast, exact enough CLT night window calculation
   const stepMs = 15 * 60_000;
   for (let t = startMs; t < endMs; t += stepMs) {
-    const h = new Date(t).getHours();
+    // Unit-local hour, independent of the server or browser timezone.
+    const h = Number(formatInTimeZone(t, timezone, 'H'));
     if (h >= 22 || h < 5) {
       rawNightMinutes += Math.min(15, (endMs - t) / 60_000);
     }
@@ -139,6 +141,18 @@ export function calculateOvertime(
       }
     }
 
+    // Weekly excess not already counted as daily excess becomes weekday overtime.
+    const regularByWeek = new Map<string, number>();
+    for (const a of empAssignments) {
+      const wk = format(startOfWeek(parseISO(a.date), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+      regularByWeek.set(wk, (regularByWeek.get(wk) || 0) + Math.min(netMinutes(a), contractDailyMin));
+    }
+    for (const weekRegular of regularByWeek.values()) {
+      const extra = Math.max(0, weekRegular - contractWeeklyMin);
+      regularMinutes -= extra;
+      overtimeWeekdayMinutes += extra;
+    }
+
     const totalWorked = regularMinutes + overtimeWeekdayMinutes + overtimeSundayMinutes;
     // Calcula excesso semanal por semana isolada (evita comparar 30 dias do mês contra 44h de 1 semana)
     const workedByWeek = new Map<string, number>();
@@ -175,8 +189,11 @@ export function auditUnionCompliance(
   dates: string[],
   employees: { id: string; display_name: string }[],
   employeeRegimes: Record<string, EmployeeContractRegime> = {},
-  rules?: PlanningRules
+  rules?: PlanningRules,
+  options: { timezone?: string; alternating?: boolean } = {}
 ): UnionAuditReport {
+  const timezone = options.timezone || 'America/Sao_Paulo';
+  const isAlternating = (id: string) => options.alternating === true || employeeRegimes[id]?.regime === 'alternating_6x1_4x3';
   const checks: UnionComplianceCheck[] = [];
   const overtimeMap = calculateOvertime(assignments, employees, employeeRegimes, rules);
 
@@ -215,7 +232,8 @@ export function auditUnionCompliance(
   // 2. Intervalo Intrajornada / Almoço (CLT Art. 71)
   const lunchViolators: string[] = [];
   for (const a of assignments) {
-    const durationMin = (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000;
+    // CLT Art. 71 thresholds apply to the worked (net) journey.
+    const durationMin = netMinutes(a);
     const emp = employees.find((e) => e.id === a.employee_id);
     if (durationMin > 360 && a.break_minutes < 60) {
       if (emp && !lunchViolators.includes(emp.display_name)) {
@@ -271,7 +289,7 @@ export function auditUnionCompliance(
   const nightWorkers: string[] = [];
   let totalReducedNightMin = 0;
   for (const a of assignments) {
-    const night = calculateNightReducedMinutes(a.starts_at, a.ends_at);
+    const night = calculateNightReducedMinutes(a.starts_at, a.ends_at, timezone);
     if (night.rawNightMinutes > 0) {
       totalReducedNightMin += night.reducedNightMinutes;
       const emp = employees.find((e) => e.id === a.employee_id);
@@ -296,11 +314,12 @@ export function auditUnionCompliance(
   const streakViolators: string[] = [];
   for (const emp of employees) {
     const empDates = new Set(assignments.filter((a) => a.employee_id === emp.id).map((a) => a.date));
+    const maxStreak = isAlternating(emp.id) ? 6 : 5;
     let streak = 0;
     for (const d of dates) {
       if (empDates.has(d)) {
         streak++;
-        if (streak > 5) {
+        if (streak > maxStreak) {
           streakViolators.push(emp.display_name);
           break;
         }
@@ -336,7 +355,7 @@ export function auditUnionCompliance(
       if ((d.getDay() + 6) % 7 === 6) cur.workedSunday = true;
       daysByWeek.set(wk, cur);
     }
-    const violated = Array.from(daysByWeek.values()).some((w) => w.workedSunday && w.count > 5);
+    const violated = Array.from(daysByWeek.values()).some((w) => w.workedSunday && w.count > (isAlternating(emp.id) ? 6 : 5));
     if (violated) {
       sundayCheckViolators.push(emp.display_name);
     }
