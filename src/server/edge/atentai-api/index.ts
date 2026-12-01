@@ -197,6 +197,8 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     const name = getString(body.name, "name", 160);
     const timezone = body.timezone === undefined ? "America_Sao_Paulo" : getString(body.timezone, "timezone", 80);
     const { data, error } = await context.client.rpc("create_company_unit", { p_company_id: companyId, p_name: name, p_timezone: timezone });
+    // Unit names are unique per company; explain the conflict instead of a generic 500.
+    if (error?.code === "23505") return response({ error: "Já existe uma empresa/unidade com esse nome. Escolha outro nome ou abra a existente na lista abaixo." }, 409);
     if (error) throw error;
     return response({ data }, 201);
   }
