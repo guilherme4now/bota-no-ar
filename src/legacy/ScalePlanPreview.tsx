@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import { ShieldCheck, AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check } from 'lucide-react';
+import { ShieldCheck, AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-setup';
 import { coverageForDate } from '@/lib/scale-special-dates';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
+import { applySubstitute, findEligibleSubstitutes, swapCellAssignments } from '@/lib/scale-substitutes';
 import { evaluateWeeklyHoursForDate } from '@/lib/scale/scale-transition-rules';
 
 const DAY_SHIFT_THEMES = [
@@ -60,6 +62,14 @@ export default function ScalePlanPreview({
   const [showUnionAudit, setShowUnionAudit] = useState(false);
   const [mobileDate, setMobileDate] = useState<string>(() => rawDates[0] || '');
   const [copiedEmpId, setCopiedEmpId] = useState<string | null>(null);
+  const [assistOpen, setAssistOpen] = useState(false);
+  const [assistMode, setAssistMode] = useState<'cover' | 'swap'>('cover');
+  const [coverDate, setCoverDate] = useState<string>(() => rawDates[0] || monday);
+  const [coverEmpId, setCoverEmpId] = useState<string>('');
+  const [swapEmpA, setSwapEmpA] = useState<string>('');
+  const [swapDateA, setSwapDateA] = useState<string>(() => rawDates[0] || monday);
+  const [swapEmpB, setSwapEmpB] = useState<string>('');
+  const [swapDateB, setSwapDateB] = useState<string>(() => rawDates[0] || monday);
 
   const specialDateSet = new Set((c.answers.special_dates || []).map((d) => d.date));
   const dates = rawDates.filter((d) => {
@@ -99,6 +109,7 @@ export default function ScalePlanPreview({
         regime: cfg.regime,
         dailyHours: cfg.daily_hours,
         weeklyHours: cfg.weekly_hours,
+        sundayRotation1x1: cfg.sunday_rotation_1x1 === true,
       };
     }
   }
@@ -387,12 +398,35 @@ export default function ScalePlanPreview({
           </div>
         </div>
 
-        {c.answers.peak_hours_start && c.answers.peak_hours_end && (
-          <div className="text-xs text-muted-foreground bg-muted/40 px-3 py-1.5 rounded-md flex items-center gap-1.5">
-            <Clock className="size-3.5 text-primary" />
-            <span>Pico informado: <strong>{c.answers.peak_hours_start} às {c.answers.peak_hours_end}</strong></span>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {!locked && allEmployees.length >= 2 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const firstDate = rawDates[0] || monday;
+                const firstScheduled = summary.assignments.find((a) => a.date === firstDate) || summary.assignments[0];
+                setCoverDate(firstScheduled?.date || firstDate);
+                setCoverEmpId(firstScheduled?.employee_id || allEmployees[0]?.id || '');
+                setSwapEmpA(allEmployees[0]?.id || '');
+                setSwapEmpB(allEmployees[1]?.id || '');
+                setSwapDateA(firstDate);
+                setSwapDateB(firstDate);
+                setAssistOpen(true);
+              }}
+            >
+              <ArrowLeftRight className="size-3.5 mr-1.5" />
+              Cobrir falta / Trocar
+            </Button>
+          )}
+          {c.answers.peak_hours_start && c.answers.peak_hours_end && (
+            <div className="text-xs text-muted-foreground bg-muted/40 px-3 py-1.5 rounded-md flex items-center gap-1.5">
+              <Clock className="size-3.5 text-primary" />
+              <span>Pico informado: <strong>{c.answers.peak_hours_start} às {c.answers.peak_hours_end}</strong></span>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Legenda de Cores por Turno */}
@@ -736,6 +770,208 @@ export default function ScalePlanPreview({
           Versão publicada
         </Button>
       )}
+
+      <Dialog open={assistOpen} onOpenChange={setAssistOpen}>
+        <DialogContent className="sm:max-w-lg max-h-[85dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Cobrir falta ou trocar turno</DialogTitle>
+            <DialogDescription>
+              Encontre quem pode cobrir uma falta/atestado respeitando 11h, 35h de DSR e férias, ou troque dois turnos em 1 clique.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="inline-flex w-full rounded-xl border border-border bg-muted/40 p-1">
+            <button
+              type="button"
+              onClick={() => setAssistMode('cover')}
+              className={cn(
+                'flex-1 rounded-lg py-1.5 px-3 text-xs font-medium transition',
+                assistMode === 'cover' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <UserCheck className="inline h-3.5 w-3.5 mr-1.5" />
+              Cobrir falta / atestado
+            </button>
+            <button
+              type="button"
+              onClick={() => setAssistMode('swap')}
+              className={cn(
+                'flex-1 rounded-lg py-1.5 px-3 text-xs font-medium transition',
+                assistMode === 'swap' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <ArrowLeftRight className="inline h-3.5 w-3.5 mr-1.5" />
+              Trocar 2 colaboradores
+            </button>
+          </div>
+
+          {assistMode === 'cover' ? (
+            (() => {
+              const scheduledOnDate = summary.assignments.filter((a) => a.date === coverDate);
+              const target =
+                scheduledOnDate.find((a) => a.employee_id === coverEmpId) || scheduledOnDate[0] || null;
+              const targetShift = target ? c.answers.shifts.find((s) => s.id === target.shift_id) : null;
+              const substitutes = target ? findEligibleSubstitutes(target, summary.assignments, c) : [];
+              return (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="text-xs font-medium text-foreground">
+                      Data da ausência
+                      <select
+                        className="admin-select w-full mt-1 text-xs"
+                        value={coverDate}
+                        onChange={(ev) => {
+                          const nextDate = ev.target.value;
+                          setCoverDate(nextDate);
+                          const firstOnDay = summary.assignments.find((a) => a.date === nextDate);
+                          setCoverEmpId(firstOnDay?.employee_id || '');
+                        }}
+                      >
+                        {rawDates.map((d) => {
+                          const idx = (new Date(`${d}T12:00:00`).getDay() + 6) % 7;
+                          return (
+                            <option key={d} value={d}>
+                              {WEEK_DAYS[idx]?.slice(0, 3)} {d.slice(8)}/{d.slice(5, 7)}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
+                    <label className="text-xs font-medium text-foreground">
+                      Quem vai faltar?
+                      <select
+                        className="admin-select w-full mt-1 text-xs"
+                        value={target?.employee_id || ''}
+                        disabled={scheduledOnDate.length === 0}
+                        onChange={(ev) => setCoverEmpId(ev.target.value)}
+                      >
+                        {scheduledOnDate.length === 0 ? (
+                          <option value="">Ninguém escalado neste dia</option>
+                        ) : (
+                          scheduledOnDate.map((a) => {
+                            const emp = allEmployees.find((e) => e.id === a.employee_id);
+                            const sh = c.answers.shifts.find((s) => s.id === a.shift_id);
+                            return (
+                              <option key={`${a.employee_id}-${a.shift_id}`} value={a.employee_id}>
+                                {emp?.display_name || 'Colaborador'} · {sh ? `${sh.name} (${sh.start}–${sh.end})` : 'Turno'}
+                              </option>
+                            );
+                          })
+                        )}
+                      </select>
+                    </label>
+                  </div>
+
+                  {target && targetShift && (
+                    <div className="space-y-2">
+                      <span className="block text-[11px] font-medium text-muted-foreground">
+                        Substitutos avaliados para {targetShift.name} ({targetShift.start}–{targetShift.end}):
+                      </span>
+                      <div className="divide-y divide-border rounded-xl border border-border bg-card max-h-64 overflow-y-auto">
+                        {substitutes.map((cand) => (
+                          <div key={cand.employeeId} className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs">
+                            <div className="min-w-0">
+                              <strong className="block font-medium text-foreground truncate">{cand.displayName}</strong>
+                              <span className="block text-[11px] text-muted-foreground">
+                                {cand.eligible
+                                  ? cand.generatesOvertime
+                                    ? `Permitido · pode gerar HE (${Math.round((cand.weeklyMinutesAfter / 60) * 10) / 10}h/sem)`
+                                    : `Recomendado · sem HE (${Math.round((cand.weeklyMinutesAfter / 60) * 10) / 10}h/sem)`
+                                  : cand.reason}
+                              </span>
+                            </div>
+                            {cand.eligible ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={cand.generatesOvertime ? 'outline' : 'default'}
+                                className="h-7 px-2.5 text-xs shrink-0"
+                                onClick={() => {
+                                  onChange(applySubstitute(summary.assignments, target, cand.employeeId, c));
+                                  setAssistOpen(false);
+                                }}
+                              >
+                                Substituir
+                              </Button>
+                            ) : (
+                              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground shrink-0">
+                                Impedido
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                        {substitutes.length === 0 && (
+                          <p className="p-3 text-xs text-muted-foreground">Nenhum outro colaborador ativo disponível.</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="text-xs font-medium text-foreground">
+                  Colaborador A
+                  <select className="admin-select w-full mt-1 text-xs" value={swapEmpA} onChange={(e) => setSwapEmpA(e.target.value)}>
+                    {allEmployees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>{emp.display_name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs font-medium text-foreground">
+                  Data A
+                  <select className="admin-select w-full mt-1 text-xs" value={swapDateA} onChange={(e) => setSwapDateA(e.target.value)}>
+                    {rawDates.map((d) => {
+                      const idx = (new Date(`${d}T12:00:00`).getDay() + 6) % 7;
+                      return (
+                        <option key={d} value={d}>
+                          {WEEK_DAYS[idx]?.slice(0, 3)} {d.slice(8)}/{d.slice(5, 7)}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+                <label className="text-xs font-medium text-foreground">
+                  Colaborador B
+                  <select className="admin-select w-full mt-1 text-xs" value={swapEmpB} onChange={(e) => setSwapEmpB(e.target.value)}>
+                    {allEmployees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>{emp.display_name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs font-medium text-foreground">
+                  Data B
+                  <select className="admin-select w-full mt-1 text-xs" value={swapDateB} onChange={(e) => setSwapDateB(e.target.value)}>
+                    {rawDates.map((d) => {
+                      const idx = (new Date(`${d}T12:00:00`).getDay() + 6) % 7;
+                      return (
+                        <option key={d} value={d}>
+                          {WEEK_DAYS[idx]?.slice(0, 3)} {d.slice(8)}/{d.slice(5, 7)}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                className="w-full"
+                disabled={!swapEmpA || !swapEmpB || (swapEmpA === swapEmpB && swapDateA === swapDateB)}
+                onClick={() => {
+                  onChange(swapCellAssignments(summary.assignments, swapEmpA, swapDateA, swapEmpB, swapDateB, c));
+                  setAssistOpen(false);
+                }}
+              >
+                <ArrowLeftRight className="size-3.5 mr-1.5" />
+                Trocar turnos agora
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

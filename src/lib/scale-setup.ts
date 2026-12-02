@@ -96,6 +96,7 @@ export const setupAnswersSchema = z.object({
   regime: z.enum(['5x2_8h48', '5x2_8h24', '5x2_8h', '5x2_36h', 'alternating_6x1_4x3', 'scale_6h', 'part_time_26h', 'part_time_30h', 'scale_4x3_36h', 'scale_12x36', 'custom']).default('5x2_8h48'),
   daily_hours: z.number().default(8.8),
   weekly_hours: z.number().default(44),
+  sunday_rotation_1x1: z.boolean().optional(),
  })).default({}),
  union_cct: z.object({
   union_name: z.string().default('Convenção Coletiva Geral'),

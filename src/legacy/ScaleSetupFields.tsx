@@ -1465,6 +1465,29 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                         )}
                       </div>
 
+                      {a.operating_days.includes(6) && (
+                        <label className="sm:col-span-2 flex items-center gap-2 rounded-md border border-border/70 bg-muted/15 px-2.5 py-2 text-xs cursor-pointer">
+                          <input
+                            type="checkbox"
+                            aria-label={`Folga domingo 1×1 (CLT Art. 386) para ${e.display_name}`}
+                            checked={empConfig.sunday_rotation_1x1 === true}
+                            onChange={(ev) =>
+                              set('employees_config', {
+                                ...a.employees_config,
+                                [e.id]: {
+                                  ...empConfig,
+                                  sunday_rotation_1x1: ev.target.checked,
+                                },
+                              })
+                            }
+                          />
+                          <span className="text-foreground">
+                            Folga domingo <strong>1×1</strong>{' '}
+                            <span className="text-muted-foreground">(CLT Art. 386 · escala feminina)</span>
+                          </span>
+                        </label>
+                      )}
+
                       {requiredFixedRest > 0 && (
                         <div
                           className={cn(

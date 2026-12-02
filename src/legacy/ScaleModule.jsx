@@ -721,12 +721,32 @@ function AgendaTab({ selectedUnit, companyId, setShowAddShift, setShowPublish })
   }
 
   return (
-    <div className="module-content">
-      <div className="bolso-filters" style={{ marginBottom: 12 }}>
-        <Button variant="outline" className={`bolso-pill ${view === 'week' ? 'selected' : ''}`} onClick={() => setView('week')}>Semana</Button>
-        <Button variant="outline" className={`bolso-pill ${view === 'month' ? 'selected' : ''}`} onClick={() => setView('month')}>30 dias</Button>
-        <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '8px 16px', fontSize: 11, marginLeft: 'auto' }} onClick={() => setShowAddShift(true)}>+ Turno</Button>
-        <Button variant="outline" className="toggle-btn on" onClick={() => setShowPublish(true)}>Publicar</Button>
+    <div className="module-content space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-border bg-muted/40 p-1">
+          <button
+            type="button"
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${view === 'week' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+            onClick={() => setView('week')}
+          >
+            Semana
+          </button>
+          <button
+            type="button"
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${view === 'month' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+            onClick={() => setView('month')}
+          >
+            30 dias
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" type="button" onClick={() => setShowAddShift(true)}>
+            + Turno
+          </Button>
+          <Button size="sm" type="button" onClick={() => setShowPublish(true)}>
+            Publicar
+          </Button>
+        </div>
       </div>
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="scale-agenda">
@@ -776,8 +796,11 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
   }
 
   return (
-    <div className="module-content">
-      <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddShift(true)}>+ Novo turno</Button>
+    <div className="module-content space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button size="sm" type="button" onClick={() => setShowAddShift(true)}>+ Novo turno</Button>
+      </div>
+      {error && <p className="auth-error" role="alert">{error}</p>}
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="admin-list">
         {shifts?.map((s) => (
@@ -786,10 +809,10 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
               <span className="row-title">{s.scale_employees?.display_name || 'Funcionário'}</span>
               <span className="row-sub">{formatDate(s.starts_at)} às {formatDate(s.ends_at)} · {SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
             </div>
-            {s.status === 'draft' && <Button variant="outline" className="icon-btn danger" onClick={() => handleDelete(s.id)} title="Excluir"><IconTrash /></Button>}
+            {s.status === 'draft' && <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDelete(s.id)} title="Excluir"><IconTrash /></Button>}
           </div>
         ))}
-        {shifts?.length === 0 && <p className="empty-state">Nenhum turno criado. Toque em "Novo turno" para começar.</p>}
+        {shifts?.length === 0 && <p className="empty-state">Nenhum turno criado. Toque em "+ Novo turno" para começar.</p>}
       </div>
     </div>
   );
@@ -816,12 +839,15 @@ function RulesTab({ selectedUnit, companyId, setShowRules }) {
   useEffect(() => { loadData(); }, [loadData]);
 
   if (loading) return <p className="loading-text">Carregando...</p>;
-  if (!rules) return <div><p className="empty-state">Regras da jornada incompletas — revisão necessária.</p><Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px' }} onClick={() => setShowRules(true)}>Configurar regras</Button></div>;
+  if (!rules) return <div className="space-y-3"><p className="empty-state">Regras da jornada incompletas — revisão necessária.</p><Button size="sm" type="button" onClick={() => setShowRules(true)}>Configurar regras</Button></div>;
 
   return (
-    <div className="module-content">
-      <div className="bolso-section">
-        <h3 className="section-h3">Regras atuais (versão {rules.version_number})</h3>
+    <div className="module-content space-y-5">
+      <div className="bolso-section space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="section-h3 m-0">Regras atuais (versão {rules.version_number})</h3>
+          <Button variant="outline" size="sm" type="button" onClick={() => setShowRules(true)}>Editar regras</Button>
+        </div>
         <div className="admin-list">
           <div className="admin-row"><div><span className="row-title">Jornada diária máxima</span><span className="row-sub">{formatDuration(rules.daily_max_minutes)}</span></div></div>
           <div className="admin-row"><div><span className="row-title">Jornada semanal máxima</span><span className="row-sub">{formatDuration(rules.weekly_max_minutes)}</span></div></div>
@@ -833,7 +859,6 @@ function RulesTab({ selectedUnit, companyId, setShowRules }) {
           <div className="admin-row"><div><span className="row-title">Fonte</span><span className="row-sub">{rules.source === 'lei' ? 'Lei' : rules.source === 'acordo_coletivo' ? 'Acordo coletivo' : rules.source === 'contrato' ? 'Contrato' : 'Costume'} · Vigência: {rules.effective_from}{rules.effective_to ? ` a ${rules.effective_to}` : ' em diante'}</span></div></div>
           {rules.notes && <div className="admin-row"><div><span className="row-title">Observações</span><span className="row-sub">{rules.notes}</span></div></div>}
         </div>
-        <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginTop: 16 }} onClick={() => setShowRules(true)}>Editar regras</Button>
       </div>
       {versions && versions.length > 0 && (
         <div className="bolso-section">
@@ -871,9 +896,9 @@ function ConflictsTab({ selectedUnit }) {
   return (
     <div className="module-content">
       {conflicts && !conflicts.has_rules && (
-        <div className="bolso-pending-banner" style={{ marginBottom: 16 }}>
+        <div className="bolso-pending-banner mb-4">
           <span className="bolso-pending-icon">!</span>
-          <div><strong>Regras da jornada incompletas — revisão necessária</strong><span>Configure as regras de jornada na aba "Jornada" para validar as escalas.</span></div>
+          <div><strong>Regras da jornada incompletas — revisão necessária</strong><span>Configure as regras de jornada na aba "Regras" para validar as escalas.</span></div>
         </div>
       )}
       {conflicts?.data?.length > 0 ? (
@@ -921,8 +946,11 @@ function RequestsTab({ selectedUnit, companyId, setShowAddRequest }) {
   }
 
   return (
-    <div className="module-content">
-      <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddRequest(true)}>+ Nova solicitação</Button>
+    <div className="module-content space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button size="sm" type="button" onClick={() => setShowAddRequest(true)}>+ Nova solicitação</Button>
+      </div>
+      {error && <p className="auth-error" role="alert">{error}</p>}
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="admin-list">
         {requests?.map((r) => (
@@ -931,10 +959,12 @@ function RequestsTab({ selectedUnit, companyId, setShowAddRequest }) {
               <span className="row-title">{r.request_type === 'time_off' ? 'Folga' : r.request_type === 'swap' ? 'Troca' : r.request_type === 'unavailability' ? 'Indisponibilidade' : 'Correção'}</span>
               <span className="row-sub">{r.scale_employees?.display_name || 'Funcionário'} · {r.status === 'pending' ? 'Pendente' : r.status === 'approved' ? 'Aprovada' : r.status === 'rejected' ? 'Rejeitada' : 'Cancelada'}{r.reason ? ` · ${r.reason}` : ''}</span>
             </div>
-            {r.status === 'pending' && <div style={{ display: 'flex', gap: 6 }}>
-              <Button variant="outline" className="toggle-btn on" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleApprove(r.id, true)}>Aprovar</Button>
-              <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleApprove(r.id, false)}>Rejeitar</Button>
-            </div>}
+            {r.status === 'pending' && (
+              <div className="flex items-center gap-1.5">
+                <Button size="sm" type="button" className="h-7 px-2.5 text-xs" onClick={() => handleApprove(r.id, true)}>Aprovar</Button>
+                <Button variant="outline" size="sm" type="button" className="h-7 px-2.5 text-xs" onClick={() => handleApprove(r.id, false)}>Rejeitar</Button>
+              </div>
+            )}
           </div>
         ))}
         {requests?.length === 0 && <p className="empty-state">Nenhuma solicitação registrada.</p>}
@@ -968,14 +998,16 @@ function EmployeesTab({ selectedUnit, companyId, setShowAddEmployee }) {
   }
 
   return (
-    <div className="module-content">
-      <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => setShowAddEmployee(true)}>+ Novo funcionário</Button>
+    <div className="module-content space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button size="sm" type="button" onClick={() => setShowAddEmployee(true)}>+ Novo funcionário</Button>
+      </div>
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="admin-list">
         {employees?.map((emp) => (
           <div key={emp.id} className="admin-row">
             <div><span className="row-title">{emp.display_name}</span><span className="row-sub">{emp.active ? 'Ativo' : 'Inativo'}</span></div>
-            <Button variant="outline" className="icon-btn danger" onClick={() => handleDelete(emp.id)} title="Remover"><IconTrash /></Button>
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDelete(emp.id)} title="Remover"><IconTrash /></Button>
           </div>
         ))}
         {employees?.length === 0 && <p className="empty-state">Nenhum funcionário cadastrado.</p>}

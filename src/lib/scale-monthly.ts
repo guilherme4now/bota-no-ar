@@ -223,6 +223,7 @@ export function generateMonthlyPlan(
         regime: cfg.regime,
         dailyHours: cfg.daily_hours,
         weeklyHours: cfg.weekly_hours,
+        sundayRotation1x1: cfg.sunday_rotation_1x1 === true,
       };
     }
   }

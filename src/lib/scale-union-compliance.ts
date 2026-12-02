@@ -23,6 +23,7 @@ export interface EmployeeContractRegime {
     | 'custom';
   dailyHours: number;
   weeklyHours: number;
+  sundayRotation1x1?: boolean | undefined;
 }
 
 export interface OvertimeDetail {
@@ -619,7 +620,8 @@ export function auditUnionCompliance(
   // 5. Revezamento e Descanso aos Domingos (Lei 10.101/2000 e CLT Art. 67 / Art. 386)
   const sundayCompViolators: string[] = [];
   const sundayStreakViolators: string[] = [];
-  const maxConsecutiveSundays = sundayRotationMaxWeeks >= 2 ? sundayRotationMaxWeeks - 1 : Infinity;
+  const art386Violators: string[] = [];
+  const unitMaxConsecutiveSundays = sundayRotationMaxWeeks >= 2 ? sundayRotationMaxWeeks - 1 : Infinity;
   const periodSundays = dates.filter((d) => (parseISO(d).getDay() + 6) % 7 === 6).sort();
 
   for (const emp of employees) {
@@ -639,13 +641,16 @@ export function auditUnionCompliance(
       sundayCompViolators.push(emp.display_name);
     }
 
-    if (Number.isFinite(maxConsecutiveSundays) && periodSundays.length > maxConsecutiveSundays) {
+    const isArt386 = employeeRegimes[emp.id]?.sundayRotation1x1 === true;
+    const empMaxConsecutive = isArt386 ? 1 : unitMaxConsecutiveSundays;
+    if (Number.isFinite(empMaxConsecutive) && periodSundays.length > empMaxConsecutive) {
       let sunStreak = 0;
       for (const sun of periodSundays) {
         if (empDateSet.has(sun)) {
           sunStreak++;
-          if (sunStreak > maxConsecutiveSundays) {
-            sundayStreakViolators.push(emp.display_name);
+          if (sunStreak > empMaxConsecutive) {
+            if (isArt386) art386Violators.push(emp.display_name);
+            else sundayStreakViolators.push(emp.display_name);
             break;
           }
         } else {
@@ -655,14 +660,19 @@ export function auditUnionCompliance(
     }
   }
 
-  const sundayAffected = Array.from(new Set([...sundayCompViolators, ...sundayStreakViolators]));
+  const sundayAffected = Array.from(new Set([...sundayCompViolators, ...sundayStreakViolators, ...art386Violators]));
   const sundayDescriptions: string[] = [];
   if (sundayCompViolators.length > 0) {
     sundayDescriptions.push(`Trabalho aos domingos sem compensação de folga integral (computado como HE 100%): ${sundayCompViolators.join(', ')}.`);
   }
+  if (art386Violators.length > 0) {
+    sundayDescriptions.push(
+      `Escala dominical 1×1 excedida (CLT Art. 386 · STF Tema 1222 — 2+ domingos seguidos): ${art386Violators.join(', ')}.`,
+    );
+  }
   if (sundayStreakViolators.length > 0) {
     sundayDescriptions.push(
-      `Rodízio dominical excedido (mais de ${maxConsecutiveSundays} domingo(s) consecutivo(s) sem folga — limite 1 a cada ${sundayRotationMaxWeeks} sem.): ${sundayStreakViolators.join(', ')}.`,
+      `Rodízio dominical excedido (mais de ${unitMaxConsecutiveSundays} domingo(s) consecutivo(s) sem folga — limite 1 a cada ${sundayRotationMaxWeeks} sem.): ${sundayStreakViolators.join(', ')}.`,
     );
   }
 
@@ -671,7 +681,7 @@ export function auditUnionCompliance(
     category: 'domingo',
     title: 'Repouso Semanal e Rodízio de Domingos (DSR)',
     status: sundayAffected.length > 0 ? 'warning' : 'passed',
-    lawArticle: 'Lei 10.101/00 / CLT Art. 67',
+    lawArticle: 'Lei 10.101/00 · CLT Art. 67 / 386',
     description: sundayDescriptions.length > 0
       ? sundayDescriptions.join(' ')
       : 'Folgas semanais e rodízio dominical em conformidade.',
