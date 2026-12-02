@@ -211,6 +211,129 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     return response({ data: data ?? [] });
   }
 
+  if (req.method === "DELETE" && path === "/org/units") {
+    const unitId = url.searchParams.get("id");
+    const companyIdParam = url.searchParams.get("company_id");
+    if (!unitId) return badRequest("id is required");
+
+    const { data: unit, error: unitError } = await context.client
+      .from("company_units")
+      .select("id, company_id, name")
+      .eq("id", unitId)
+      .maybeSingle();
+    if (unitError) throw unitError;
+    if (!unit || (companyIdParam && unit.company_id !== companyIdParam)) {
+      return response({ error: "Empresa/unidade não encontrada ou sem permissão." }, 404);
+    }
+
+    const { data: memberships, error: memError } = await context.client
+      .from("company_members")
+      .select("role, unit_id")
+      .eq("company_id", unit.company_id)
+      .eq("user_id", context.userId);
+    if (memError) throw memError;
+
+    const canDelete = (memberships ?? []).some(
+      (m) => ["owner", "admin", "manager"].includes(m.role) && (!m.unit_id || m.unit_id === unitId),
+    );
+    if (!canDelete) {
+      return response({ error: "Apenas administradores ou gestores podem excluir uma empresa/unidade." }, 403);
+    }
+
+    const directAttempt = await context.client
+      .from("company_units")
+      .delete()
+      .eq("id", unitId)
+      .eq("company_id", unit.company_id)
+      .select("id")
+      .maybeSingle();
+
+    if (!directAttempt.error && directAttempt.data) {
+      return response({ success: true, deleted_id: unitId });
+    }
+
+    const serviceUrl = Deno.env.get("SUPABASE_URL");
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const adminClient = serviceUrl && serviceKey ? createClient(serviceUrl, serviceKey) : null;
+    if (!adminClient) {
+      if (directAttempt.error?.code === "23503") {
+        return response({ error: "Esta unidade possui registros vinculados que impedem a exclusão direta." }, 409);
+      }
+      if (directAttempt.error) throw directAttempt.error;
+      return response({ error: "Sem permissão no banco para excluir esta unidade." }, 403);
+    }
+
+    // Preserve member accounts and audit history by unlinking unit_id before deletion.
+    await adminClient.from("company_members").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id);
+    await adminClient.from("audit_events").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id);
+    await adminClient.from("organization_invites").delete().eq("unit_id", unitId).eq("company_id", unit.company_id);
+
+    let adminDelete = await adminClient
+      .from("company_units")
+      .delete()
+      .eq("id", unitId)
+      .eq("company_id", unit.company_id)
+      .select("id")
+      .maybeSingle();
+
+    if (adminDelete.error?.code === "23503") {
+      // Explicitly clear unit-scoped scale child tables in dependency order when FK is NO ACTION.
+      const [{ data: empRows }, { data: ruleRows }] = await Promise.all([
+        adminClient.from("scale_employees").select("id").eq("unit_id", unitId).eq("company_id", unit.company_id),
+        adminClient.from("scale_rules").select("id").eq("unit_id", unitId).eq("company_id", unit.company_id),
+      ]);
+      const empIds = (empRows ?? []).map((r) => r.id);
+      const ruleIds = (ruleRows ?? []).map((r) => r.id);
+
+      await adminClient.from("scale_shift_confirmations").delete().eq("unit_id", unitId);
+      await adminClient.from("scale_shift_requests").delete().eq("unit_id", unitId);
+      await adminClient.from("scale_vacations").delete().eq("unit_id", unitId);
+      await adminClient.from("scale_shifts").delete().eq("unit_id", unitId);
+      await adminClient.from("scale_publications").delete().eq("unit_id", unitId);
+      await adminClient.from("scale_weekly_plans").delete().eq("unit_id", unitId);
+      await adminClient.from("scale_schedule_versions").delete().eq("unit_id", unitId);
+      await adminClient.from("scale_employee_availability").delete().eq("unit_id", unitId);
+      if (empIds.length > 0) {
+        await adminClient.from("scale_crm_records").delete().in("employee_id", empIds);
+      }
+      await adminClient.from("scale_employees").delete().eq("unit_id", unitId);
+      await adminClient.from("scale_setup_audit").delete().eq("unit_id", unitId);
+      await adminClient.from("scale_setup_configs").delete().eq("unit_id", unitId);
+      if (ruleIds.length > 0) {
+        await adminClient.from("scale_rule_versions").delete().in("rule_id", ruleIds);
+      }
+      await adminClient.from("scale_rules").delete().eq("unit_id", unitId);
+
+      adminDelete = await adminClient
+        .from("company_units")
+        .delete()
+        .eq("id", unitId)
+        .eq("company_id", unit.company_id)
+        .select("id")
+        .maybeSingle();
+    }
+
+    if (adminDelete.error) throw adminDelete.error;
+    if (!adminDelete.data) {
+      return response({ error: "Empresa/unidade não encontrada." }, 404);
+    }
+
+    await adminClient
+      .from("audit_events")
+      .insert({
+        company_id: unit.company_id,
+        unit_id: null,
+        actor_user_id: context.userId,
+        event_type: "unit_deleted",
+        entity_type: "company_units",
+        entity_id: unitId,
+        details: { name: unit.name },
+      })
+      .catch(() => {});
+
+    return response({ success: true, deleted_id: unitId });
+  }
+
   if (req.method === "GET" && path === "/org/audit") {
     const companyId = url.searchParams.get("company_id");
     if (!companyId) return badRequest("company_id is required");

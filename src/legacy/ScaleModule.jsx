@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import { AlertTriangle, CheckCircle2, ChevronRight, Clock, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiFetch } from './lib/api';
 import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 import { REST_DAY_OPTIONS, restDayLabel } from './lib/scaleRestDays';
@@ -103,10 +105,14 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const [newUnitName, setNewUnitName] = useState('');
   const [creatingUnit, setCreatingUnit] = useState(false);
   const [unitError, setUnitError] = useState('');
+  const [deleteUnitTarget, setDeleteUnitTarget] = useState(null);
+  const [deletingUnit, setDeletingUnit] = useState(false);
+  const [deleteUnitError, setDeleteUnitError] = useState('');
 
   const companyId = activeOrg?.company_id;
   const isManager = activeOrg?.role === 'owner' || activeOrg?.role === 'admin' || activeOrg?.role === 'manager';
   const tabs = isManager ? TABS_MANAGER : TABS_EMPLOYEE;
+  const selectedUnitObj = (units || []).find((u) => u.id === selectedUnit) || null;
 
   const loadUnits = useCallback(async () => {
     if (!companyId) return;
@@ -114,8 +120,13 @@ export default function ScaleModule({ activeOrg, initialSection }) {
       const res = await apiFetch(`/org/units?company_id=${companyId}`);
       if (res.ok) {
         const data = await res.json();
-        setUnits(data.data);
-        if (data.data.length > 0 && !selectedUnit) setSelectedUnit(data.data[0].id);
+        const nextList = data.data || [];
+        setUnits(nextList);
+        if (nextList.length > 0 && !nextList.some((u) => u.id === selectedUnit)) {
+          setSelectedUnit(nextList[0].id);
+        } else if (nextList.length === 0) {
+          setSelectedUnit('');
+        }
       }
     } catch { /* ignore */ }
   }, [companyId, selectedUnit]);
@@ -145,6 +156,29 @@ export default function ScaleModule({ activeOrg, initialSection }) {
       setUnitError(err instanceof Error ? err.message : 'Erro ao criar empresa/unidade.');
     } finally {
       setCreatingUnit(false);
+    }
+  }
+
+  async function handleDeleteUnit() {
+    if (!deleteUnitTarget || !companyId) return;
+    setDeletingUnit(true);
+    setDeleteUnitError('');
+    try {
+      const res = await apiFetch(
+        `/org/units?id=${encodeURIComponent(deleteUnitTarget.id)}&company_id=${encodeURIComponent(companyId)}`,
+        { method: 'DELETE' },
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'Não foi possível excluir a empresa/unidade.');
+      const remaining = (units || []).filter((u) => u.id !== deleteUnitTarget.id);
+      setUnits(remaining);
+      setSelectedUnit(remaining[0]?.id || '');
+      setDeleteUnitTarget(null);
+      refreshData();
+    } catch (err) {
+      setDeleteUnitError(err instanceof Error ? err.message : 'Erro ao excluir empresa/unidade.');
+    } finally {
+      setDeletingUnit(false);
     }
   }
 
@@ -179,11 +213,25 @@ export default function ScaleModule({ activeOrg, initialSection }) {
             variant="outline"
             size="sm"
             type="button"
-            className="w-full sm:w-auto"
+            className="flex-1 sm:flex-initial"
             onClick={() => { setShowAddUnit((v) => !v); setUnitError(''); }}
           >
             + Nova empresa / unidade
           </Button>
+          {selectedUnitObj && (
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              aria-label={`Excluir empresa/unidade ${selectedUnitObj.name}`}
+              title={`Excluir ${selectedUnitObj.name}`}
+              className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+              onClick={() => { setDeleteUnitError(''); setDeleteUnitTarget(selectedUnitObj); }}
+            >
+              <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+              Excluir unidade
+            </Button>
+          )}
         </div>
       </div>
 
@@ -343,6 +391,42 @@ export default function ScaleModule({ activeOrg, initialSection }) {
       {showAddRequest && <AddRequestModal companyId={companyId} unitId={selectedUnit} onClose={() => setShowAddRequest(false)} onSaved={() => { setShowAddRequest(false); refreshData(); }} />}
       {showPublish && <PublishModal unitId={selectedUnit} companyId={companyId} onClose={() => setShowPublish(false)} onSaved={() => { setShowPublish(false); setError(''); refreshData(); }} />}
       {showRules && <RulesModal selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowRules(false)} onSaved={() => { setShowRules(false); refreshData(); }} />}
+      <Dialog open={Boolean(deleteUnitTarget)} onOpenChange={(open) => { if (!open && !deletingUnit) { setDeleteUnitTarget(null); setDeleteUnitError(''); } }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Excluir empresa/unidade?</DialogTitle>
+            <DialogDescription>
+              Você está prestes a excluir permanentemente{' '}
+              <strong className="text-foreground">{deleteUnitTarget?.name}</strong>.
+              Turnos, colaboradores, regras, configurações da escala 5x2 e histórico vinculados a esta unidade serão removidos e não poderão ser recuperados.
+            </DialogDescription>
+          </DialogHeader>
+          {deleteUnitError && (
+            <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
+              {deleteUnitError}
+            </p>
+          )}
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deletingUnit}
+              onClick={() => { setDeleteUnitTarget(null); setDeleteUnitError(''); }}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deletingUnit}
+              onClick={handleDeleteUnit}
+            >
+              <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+              {deletingUnit ? 'Excluindo…' : 'Excluir permanentemente'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -350,6 +434,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
 function ScaleOverviewTab({ selectedUnit, onNavigate, onOpenSetup }) {
   const [data, setData] = useState({ employees: [], shifts: [], requests: [], conflicts: [] });
   const [loading, setLoading] = useState(true);
+  const [showChecklist, setShowChecklist] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -360,13 +445,13 @@ function ScaleOverviewTab({ selectedUnit, onNavigate, onOpenSetup }) {
         apiFetch(`/scale/requests?unit_id=${selectedUnit}`),
         apiFetch(`/scale/conflicts?unit_id=${selectedUnit}`),
       ]);
-      const read = async (res, key) => {
-        if (!res.ok) return key === 'conflicts' ? [] : [];
+      const read = async (res) => {
+        if (!res.ok) return [];
         const body = await res.json();
-        return key === 'conflicts' ? body.data || [] : body.data || [];
+        return body.data || [];
       };
       const [employees, shifts, requests, conflicts] = await Promise.all([
-        read(employeesRes, 'employees'), read(shiftsRes, 'shifts'), read(requestsRes, 'requests'), read(conflictsRes, 'conflicts'),
+        read(employeesRes), read(shiftsRes), read(requestsRes), read(conflictsRes),
       ]);
       setData({ employees, shifts, requests, conflicts });
     } finally { setLoading(false); }
@@ -378,49 +463,224 @@ function ScaleOverviewTab({ selectedUnit, onNavigate, onOpenSetup }) {
   const pendingRequests = data.requests.filter((request) => request.status === 'pending').length;
   const openConflicts = data.conflicts.filter((conflict) => conflict.severity === 'error').length;
   const upcomingShifts = data.shifts.filter((shift) => new Date(shift.starts_at) >= new Date()).length;
+  const isUnitActive = activeEmployees > 0 && upcomingShifts > 0;
+  const hasPriority = pendingRequests > 0 || openConflicts > 0;
 
   if (loading) return <p className="loading-text">Preparando visão da equipe...</p>;
 
   return (
-    <div className="scale-overview">
-      <div className="rounded-xl border border-border bg-card p-4 mb-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span className="module-kicker">Ativação rápida · 5 minutos</span>
-            <h3 className="text-sm font-semibold text-foreground">Checklist para sua 1ª escala 5x2 pronta</h3>
+    <div className="space-y-4">
+      {(!isUnitActive || showChecklist) ? (
+        <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="module-kicker">Ativação rápida · 5 minutos</span>
+              <h3 className="text-sm font-semibold text-foreground">Checklist para sua 1ª escala 5x2 pronta</h3>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                {[activeEmployees > 0, upcomingShifts > 0].filter(Boolean).length + 1}/4 passos
+              </span>
+              {isUnitActive && (
+                <button
+                  type="button"
+                  onClick={() => setShowChecklist(false)}
+                  className="text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Ocultar
+                </button>
+              )}
+            </div>
           </div>
-          <span className="text-xs font-medium text-muted-foreground">
-            {[activeEmployees > 0, upcomingShifts > 0].filter(Boolean).length + 1}/4 passos
-          </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button type="button" onClick={() => onOpenSetup?.()} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2.5 text-left text-xs transition hover:border-primary/50">
+              <span><strong>1.</strong> Configurar turnos 5x2</span>
+              <span className="text-primary font-medium shrink-0">Abrir →</span>
+            </button>
+            <button type="button" onClick={() => onNavigate('crm')} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2.5 text-left text-xs transition hover:border-primary/50">
+              <span><strong>2.</strong> Equipe ({activeEmployees} ativo{activeEmployees === 1 ? '' : 's'})</span>
+              <span className={activeEmployees > 0 ? 'text-emerald-600 dark:text-emerald-400 font-medium shrink-0' : 'text-primary font-medium shrink-0'}>{activeEmployees > 0 ? 'OK ✓' : 'Cadastrar →'}</span>
+            </button>
+            <button type="button" onClick={() => onNavigate('planning')} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2.5 text-left text-xs transition hover:border-primary/50">
+              <span><strong>3.</strong> Gerar 1ª escala CLT</span>
+              <span className={upcomingShifts > 0 ? 'text-emerald-600 dark:text-emerald-400 font-medium shrink-0' : 'text-primary font-medium shrink-0'}>{upcomingShifts > 0 ? 'Ativa ✓' : 'Gerar →'}</span>
+            </button>
+            <button type="button" onClick={() => onNavigate('whatsapp')} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2.5 text-left text-xs transition hover:border-primary/50">
+              <span><strong>4.</strong> Conectar WhatsApp</span>
+              <span className="text-primary font-medium shrink-0">Conectar →</span>
+            </button>
+          </div>
+        </section>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 px-3.5 py-2 text-xs">
+          <span className="text-muted-foreground">Unidade configurada e com escala ativa.</span>
+          <div className="flex items-center gap-3">
+            <button type="button" onClick={() => onOpenSetup?.()} className="font-medium text-primary hover:underline">
+              Reabrir configuração
+            </button>
+            <button type="button" onClick={() => setShowChecklist(true)} className="text-muted-foreground hover:text-foreground">
+              Ver checklist
+            </button>
+          </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <Button variant="outline" type="button" onClick={() => onOpenSetup?.()} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
-            <span><strong>1.</strong> Configurar turnos 5x2</span>
-            <span className="text-primary font-semibold">Abrir →</span>
-          </Button>
-          <Button variant="outline" type="button" onClick={() => onNavigate('crm')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
-            <span><strong>2.</strong> Equipe ({activeEmployees} ativo{activeEmployees === 1 ? '' : 's'})</span>
-            <span className={activeEmployees > 0 ? 'text-emerald-600 font-semibold' : 'text-primary font-semibold'}>{activeEmployees > 0 ? 'OK ✓' : 'Cadastrar →'}</span>
-          </Button>
-          <Button variant="outline" type="button" onClick={() => onNavigate('planning')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
-            <span><strong>3.</strong> Gerar 1ª escala CLT</span>
-            <span className={upcomingShifts > 0 ? 'text-emerald-600 font-semibold' : 'text-primary font-semibold'}>{upcomingShifts > 0 ? 'Ativa ✓' : 'Gerar →'}</span>
-          </Button>
-          <Button variant="outline" type="button" onClick={() => onNavigate('whatsapp')} className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-xs hover:border-primary transition">
-            <span><strong>4.</strong> Conectar WhatsApp</span>
-            <span className="text-primary font-semibold">Conectar →</span>
-          </Button>
-        </div>
+      )}
+
+      {/* KPIs principais */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+        <button
+          type="button"
+          onClick={() => onNavigate('employees')}
+          className="rounded-xl border border-border bg-card p-3.5 sm:p-4 text-left transition hover:border-primary/40"
+        >
+          <span className="block text-[11px] font-medium text-muted-foreground">Equipe ativa</span>
+          <strong className="mt-1.5 block text-2xl font-semibold text-foreground tabular-nums">{activeEmployees}</strong>
+          <small className="mt-0.5 block text-[11px] text-muted-foreground">pessoas na unidade</small>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('agenda')}
+          className="rounded-xl border border-border bg-card p-3.5 sm:p-4 text-left transition hover:border-primary/40"
+        >
+          <span className="block text-[11px] font-medium text-muted-foreground">Próximos turnos</span>
+          <strong className="mt-1.5 block text-2xl font-semibold text-foreground tabular-nums">{upcomingShifts}</strong>
+          <small className="mt-0.5 block text-[11px] text-muted-foreground">programados</small>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('requests')}
+          className={`rounded-xl border bg-card p-3.5 sm:p-4 text-left transition hover:border-primary/40 ${pendingRequests ? 'border-amber-500/40' : 'border-border'}`}
+        >
+          <span className="block text-[11px] font-medium text-muted-foreground">Solicitações</span>
+          <strong className={`mt-1.5 block text-2xl font-semibold tabular-nums ${pendingRequests ? 'text-amber-600 dark:text-amber-400' : 'text-foreground'}`}>
+            {pendingRequests}
+          </strong>
+          <small className="mt-0.5 block text-[11px] text-muted-foreground">
+            {pendingRequests ? 'aguardando decisão' : 'tudo em dia'}
+          </small>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('conflicts')}
+          className={`rounded-xl border bg-card p-3.5 sm:p-4 text-left transition hover:border-primary/40 ${openConflicts ? 'border-destructive/40' : 'border-border'}`}
+        >
+          <span className="block text-[11px] font-medium text-muted-foreground">Alertas críticos</span>
+          <strong className={`mt-1.5 block text-2xl font-semibold tabular-nums ${openConflicts ? 'text-destructive' : 'text-foreground'}`}>
+            {openConflicts}
+          </strong>
+          <small className="mt-0.5 block text-[11px] text-muted-foreground">
+            {openConflicts ? 'resolva antes de publicar' : 'nenhum conflito'}
+          </small>
+        </button>
       </div>
-      <div className="scale-kpi-grid">
-        <Button variant="outline" className="scale-kpi-card" onClick={() => onNavigate('employees')}><span>Equipe ativa</span><strong>{activeEmployees}</strong><small>pessoas na unidade</small></Button>
-        <Button variant="outline" className="scale-kpi-card" onClick={() => onNavigate('agenda')}><span>Próximos turnos</span><strong>{upcomingShifts}</strong><small>programados</small></Button>
-        <Button variant="outline" className={`scale-kpi-card ${pendingRequests ? 'attention' : ''}`} onClick={() => onNavigate('requests')}><span>Solicitações</span><strong>{pendingRequests}</strong><small>{pendingRequests ? 'aguardando sua decisão' : 'tudo em dia'}</small></Button>
-        <Button variant="outline" className={`scale-kpi-card ${openConflicts ? 'danger' : ''}`} onClick={() => onNavigate('conflicts')}><span>Alertas críticos</span><strong>{openConflicts}</strong><small>{openConflicts ? 'resolva antes de publicar' : 'nenhum conflito'}</small></Button>
-      </div>
-      <div className="scale-overview-grid">
-        <div className="scale-overview-panel"><div className="scale-panel-heading"><h3>Próximas decisões</h3><span>Prioridade</span></div><Button variant="outline" className="scale-action-row" onClick={() => onNavigate(pendingRequests ? 'requests' : 'agenda')}><span className="scale-action-dot" /><div><strong>{pendingRequests ? `${pendingRequests} solicitação(ões) aguardando` : 'Sua operação está em dia'}</strong><small>{pendingRequests ? 'Revise folgas, trocas e ajustes da equipe.' : 'Confira a agenda e prepare a próxima publicação.'}</small></div><span>›</span></Button><Button variant="outline" className="scale-action-row" onClick={() => onNavigate(openConflicts ? 'conflicts' : 'employees')}><span className="scale-action-dot blue" /><div><strong>{openConflicts ? 'Resolver conflitos de jornada' : 'Mantenha os dados da equipe atualizados'}</strong><small>{openConflicts ? 'O AtentAI encontrou pontos que merecem revisão.' : 'Cadastre pessoas e deixe a escala pronta para crescer.'}</small></div><span>›</span></Button></div>
-        <div className="scale-overview-panel scale-people-panel"><div className="scale-panel-heading"><h3>Equipe em foco</h3><Button variant="outline" onClick={() => onNavigate('employees')}>Ver equipe</Button></div>{data.employees.slice(0, 4).map((employee) => <div className="scale-person-row" key={employee.id}><span className="scale-person-avatar">{employee.display_name?.slice(0, 1).toUpperCase()}</span><div><strong>{employee.display_name}</strong><small>{employee.active ? 'Disponível para escala' : 'Inativo'}</small></div><span className={`scale-person-status ${employee.active ? 'active' : ''}`} /></div>)}{data.employees.length === 0 && <p className="empty-state">Cadastre a primeira pessoa da equipe.</p>}</div>
+
+      {/* Próximas decisões + Equipe em foco */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.75fr] gap-3">
+        <section className="rounded-xl border border-border bg-card p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-foreground m-0">Próximas decisões</h3>
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                hasPriority
+                  ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                  : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+              }`}
+            >
+              {hasPriority ? 'Prioridade' : 'Em dia'}
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => onNavigate(pendingRequests ? 'requests' : 'agenda')}
+              className="group w-full flex items-center gap-3.5 rounded-xl border border-border/70 bg-background/60 p-3.5 text-left transition hover:border-primary/40 hover:bg-muted/40"
+            >
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                  pendingRequests
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {pendingRequests ? <Clock className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <strong className="block text-sm font-medium text-foreground leading-snug">
+                  {pendingRequests ? `${pendingRequests} solicitação(ões) aguardando` : 'Sua operação está em dia'}
+                </strong>
+                <small className="mt-0.5 block text-xs text-muted-foreground leading-relaxed">
+                  {pendingRequests
+                    ? 'Revise folgas, trocas e ajustes da equipe.'
+                    : 'Confira a agenda e prepare a próxima publicação.'}
+                </small>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate(openConflicts ? 'conflicts' : 'employees')}
+              className="group w-full flex items-center gap-3.5 rounded-xl border border-border/70 bg-background/60 p-3.5 text-left transition hover:border-primary/40 hover:bg-muted/40"
+            >
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                  openConflicts
+                    ? 'bg-destructive/15 text-destructive'
+                    : 'bg-muted text-muted-foreground'
+                }`}
+              >
+                {openConflicts ? <AlertTriangle className="h-4 w-4" /> : <Users className="h-4 w-4" />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <strong className="block text-sm font-medium text-foreground leading-snug">
+                  {openConflicts ? 'Resolver conflitos de jornada' : 'Mantenha os dados da equipe atualizados'}
+                </strong>
+                <small className="mt-0.5 block text-xs text-muted-foreground leading-relaxed">
+                  {openConflicts
+                    ? 'O AtentAI encontrou pontos que merecem revisão.'
+                    : 'Cadastre pessoas e deixe a escala pronta para crescer.'}
+                </small>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+            </button>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-border bg-card p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-foreground m-0">Equipe em foco</h3>
+            <Button variant="ghost" size="sm" type="button" className="h-7 px-2 text-xs" onClick={() => onNavigate('employees')}>
+              Ver equipe
+            </Button>
+          </div>
+
+          {data.employees.length > 0 ? (
+            <div className="divide-y divide-border/70">
+              {data.employees.slice(0, 4).map((employee) => (
+                <div className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0" key={employee.id}>
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-xs font-semibold text-foreground">
+                    {(employee.display_name || '?').slice(0, 1).toUpperCase()}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <strong className="block text-sm font-medium text-foreground truncate">{employee.display_name}</strong>
+                    <small className="block text-[11px] text-muted-foreground truncate">
+                      {employee.active ? 'Disponível para escala' : 'Inativo'}
+                    </small>
+                  </div>
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${employee.active ? 'bg-emerald-500' : 'bg-muted-foreground/30'}`}
+                    title={employee.active ? 'Ativo' : 'Inativo'}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="py-4 text-xs text-muted-foreground">Cadastre a primeira pessoa da equipe.</p>
+          )}
+        </section>
       </div>
     </div>
   );
