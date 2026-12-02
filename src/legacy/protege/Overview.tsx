@@ -86,27 +86,28 @@ export function Overview() {
     <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="min-w-0 space-y-6">
         {/* Live Anti-Scam Analyzer */}
-        <section className="rounded-2xl border border-emerald-200 bg-card p-4 space-y-3 shadow-xs" aria-label="Analisador Antigolpe IA do Atentai Protege">
+        <section className="rounded-xl border border-border bg-card p-4 space-y-3" aria-label="Analisador Antigolpe IA do Atentai Protege">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="protection-eyebrow">Analisador Antigolpe · Ao vivo</span>
               <h3 className="text-base font-semibold text-foreground">Recebeu mensagem, link ou pedido de PIX suspeito?</h3>
             </div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-              <ScanEye className="h-3.5 w-3.5" /> Ativo agora
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-[11px] font-medium text-foreground">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
+              Ativo agora
             </span>
           </div>
           <form onSubmit={handleAnalyze} className="space-y-2.5">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 value={suspectText}
                 onChange={(e) => setSuspectText(e.target.value)}
                 placeholder="Cole aqui a mensagem, link ou pedido suspeito para analisar na hora…"
                 aria-label="Colar mensagem ou link suspeito"
-                className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                className="h-10 w-full sm:flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
               />
-              <Button type="submit" disabled={!suspectText.trim()}>
+              <Button type="submit" size="sm" className="h-10 w-full sm:w-auto px-4" disabled={!suspectText.trim()}>
                 <ScanEye className="h-4 w-4 mr-1.5" /> Analisar golpe
               </Button>
             </div>
@@ -122,7 +123,7 @@ export function Overview() {
                     setSuspectText(example);
                     setAnalysis(analyzeSuspiciousText(example));
                   }}
-                  className="bolso-pill text-[11px]"
+                  className="rounded-full border border-border bg-muted/30 px-3 py-1 text-[11px] text-muted-foreground transition hover:border-primary hover:text-foreground text-left"
                 >
                   Testar exemplo: “{example.slice(0, 38)}…”
                 </button>
@@ -137,12 +138,12 @@ export function Overview() {
                 analysis.level === 'alto'
                   ? 'border-destructive/40 bg-destructive/10 text-destructive'
                   : analysis.level === 'medio'
-                  ? 'border-amber-300 bg-amber-50 text-amber-900'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
               }`}
             >
               <strong className="flex items-center gap-1.5 text-sm">
-                {analysis.level === 'baixo' ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+                {analysis.level === 'baixo' ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <AlertTriangle className="h-4 w-4 shrink-0" />}
                 {analysis.headline}
               </strong>
               <ul className="list-disc pl-4 space-y-0.5">
@@ -258,7 +259,7 @@ export function Overview() {
           </Button>
         </section>
       </div>
-      <WhatsAppPhoneSimulator product="protege" className="xl:sticky xl:top-6" />
+      <WhatsAppPhoneSimulator product="protege" className="hidden xl:block xl:sticky xl:top-6" />
     </div>
   );
 }

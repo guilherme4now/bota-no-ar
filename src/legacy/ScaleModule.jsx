@@ -159,14 +159,13 @@ export default function ScaleModule({ activeOrg, initialSection }) {
           <span className="module-kicker">Gestão multi-empresas · Escala 5x2</span>
           <h2>Atentai Escala 5x2</h2>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
           {units && units.length > 0 && (
             <select
               aria-label="Selecionar empresa ou unidade"
               value={selectedUnit}
               onChange={(e) => setSelectedUnit(e.target.value)}
-              className="admin-select"
-              style={{ minHeight: 38 }}
+              className="admin-select w-full sm:w-auto min-h-9"
             >
               <option value="">Selecione a empresa/unidade...</option>
               {units.map((u) => (
@@ -176,10 +175,11 @@ export default function ScaleModule({ activeOrg, initialSection }) {
               ))}
             </select>
           )}
-          <Button variant="outline"
+          <Button
+            variant="outline"
+            size="sm"
             type="button"
-            className="auth-submit"
-            style={{ width: 'auto', padding: '0 14px', height: 38, fontSize: 12 }}
+            className="w-full sm:w-auto"
             onClick={() => { setShowAddUnit((v) => !v); setUnitError(''); }}
           >
             + Nova empresa / unidade
@@ -191,7 +191,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
       {showAddUnit && (
         <form
           onSubmit={handleCreateUnit}
-          className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3"
+          className="mb-4 rounded-xl border border-border bg-card p-4 space-y-3"
         >
           <div>
             <strong className="block text-sm text-foreground">Cadastrar nova empresa, cliente ou filial</strong>
@@ -200,20 +200,22 @@ export default function ScaleModule({ activeOrg, initialSection }) {
               Para conectar um número extra de WhatsApp em outra empresa, faça upgrade ou conheça o plano Enterprise.
             </span>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
             <input
               required
               value={newUnitName}
               onChange={(e) => setNewUnitName(e.target.value)}
               placeholder="Ex.: Padaria Central, Loja Shopping, Cliente Contabilidade 01..."
-              className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+              className="h-10 w-full sm:flex-1 sm:min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
             />
-            <Button variant="outline" type="submit" className="auth-submit" disabled={creatingUnit} style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
-              {creatingUnit ? 'Criando…' : 'Criar e configurar escala'}
-            </Button>
-            <Button variant="outline" type="button" className="bolso-pill" onClick={() => setShowAddUnit(false)}>
-              Cancelar
-            </Button>
+            <div className="flex gap-2">
+              <Button type="submit" size="sm" className="flex-1 sm:flex-initial h-10" disabled={creatingUnit}>
+                {creatingUnit ? 'Criando…' : 'Criar e configurar escala'}
+              </Button>
+              <Button variant="ghost" size="sm" type="button" className="h-10" onClick={() => setShowAddUnit(false)}>
+                Cancelar
+              </Button>
+            </div>
           </div>
           {unitError && <p className="auth-error" role="alert">{unitError}</p>}
         </form>
@@ -278,7 +280,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
             <div className="min-w-0 space-y-5">
               {/* Central conversational bar for non-technical users */}
               <form
-                className="rounded-2xl border border-border bg-card p-4 space-y-3"
+                className="rounded-xl border border-border bg-card p-4 space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
                   setTab('chat');
@@ -288,16 +290,16 @@ export default function ScaleModule({ activeOrg, initialSection }) {
                   <span className="module-kicker">Assistente 5x2 · Conversa direta</span>
                   <h3 className="text-base font-semibold text-foreground">Prefere só conversar? Peça ao Atentai Escala</h3>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     value={scaleChatPrompt}
                     onChange={(e) => setScaleChatPrompt(e.target.value)}
                     placeholder="Ex.: Monte a escala 5x2 de 40h, analise horas extras CLT ou veja quem folga no domingo..."
                     aria-label="Conversar com o Atentai Escala"
-                    className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                    className="h-10 w-full sm:flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
                   />
-                  <Button variant="outline" type="submit" className="auth-submit" style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
+                  <Button type="submit" size="sm" className="h-10 w-full sm:w-auto px-4">
                     Conversar e analisar
                   </Button>
                 </div>
@@ -307,23 +309,23 @@ export default function ScaleModule({ activeOrg, initialSection }) {
                     'Sugira distribuição de folgas aos domingos',
                     'Explique como configurar jornada de 40h ou 44h',
                   ].map((q) => (
-                    <Button variant="outline"
+                    <button
                       key={q}
                       type="button"
-                      className="bolso-pill text-xs"
+                      className="rounded-full border border-border bg-muted/30 px-3 py-1 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground text-left"
                       onClick={() => {
                         setScaleChatPrompt(q);
                         setTab('chat');
                       }}
                     >
                       {q}
-                    </Button>
+                    </button>
                   ))}
                 </div>
               </form>
               <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} onOpenSetup={() => setSetupOpen(true)} />
             </div>
-            <WhatsAppPhoneSimulator product="escala" className="xl:sticky xl:top-6" />
+            <WhatsAppPhoneSimulator product="escala" className="hidden xl:block xl:sticky xl:top-6" />
           </div>
         )}
         {tab === 'agenda' && <AgendaTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}

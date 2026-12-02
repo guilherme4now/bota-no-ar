@@ -66,6 +66,7 @@ export interface BolsoHomeProps extends ComponentProps<"section"> {
   onExpense: (shortcut: BolsoShortcut) => void;
   onNavigate: (tab: string) => void;
   onChat: (question: string) => void;
+  quickPrompts?: string[];
 }
 export function BolsoHome({
   state,
@@ -75,6 +76,7 @@ export function BolsoHome({
   onExpense,
   onNavigate,
   onChat,
+  quickPrompts,
   className,
   ...props
 }: BolsoHomeProps) {
@@ -127,13 +129,27 @@ export function BolsoHome({
           )}
         </label>
         <div className="bolso-command-footer">
-          <span>Atentai no Bolso</span>
+          <span>Atentai no Bolso · Consultor financeiro</span>
           <Button type="submit" size="sm">
             <MessageCircle />
             <span>{query.trim() ? "Perguntar ao assistente" : "Conversar"}</span>
           </Button>
         </div>
       </form>
+      {!query.trim() && quickPrompts && quickPrompts.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Sugestões rápidas do consultor">
+          {quickPrompts.map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              onClick={() => onChat(prompt)}
+              className="rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground text-left"
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
       {query.trim() && (
         <div className="bolso-search-results" aria-live="polite">
           <h4 className="mb-2 text-sm font-semibold">Lançamentos encontrados ({matches.length})</h4>

@@ -168,31 +168,36 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
       <div className="module-header">
         <div>
           <span className="module-kicker">Atentai no Bolso</span>
-          <h2>Olá, {profile?.data?.display_name || 'você'}</h2>
-          {editingName ? (
-            <form className="bolso-name-form" onSubmit={saveName}>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2>Olá, {profile?.data?.display_name || 'você'}</h2>
+            {!editingName && (
+              <Button variant="ghost" size="sm" type="button" className="h-7 px-2 text-xs text-muted-foreground" onClick={startEditName}>
+                Editar nome
+              </Button>
+            )}
+          </div>
+          {editingName && (
+            <form className="bolso-name-form mt-2" onSubmit={saveName}>
               <input className="bolso-name-input" value={nameDraft} maxLength={120} onChange={(e) => setNameDraft(e.target.value)} placeholder="Como posso te chamar?" aria-label="Seu nome" autoFocus />
-              <Button variant="outline" type="submit" className="bolso-name-save" disabled={savingName}>{savingName ? 'Salvando...' : 'Salvar'}</Button>
-              <Button variant="outline" type="button" className="bolso-name-cancel" onClick={() => setEditingName(false)} disabled={savingName}>Cancelar</Button>
+              <Button variant="default" size="sm" type="submit" disabled={savingName}>{savingName ? 'Salvando...' : 'Salvar'}</Button>
+              <Button variant="ghost" size="sm" type="button" onClick={() => setEditingName(false)} disabled={savingName}>Cancelar</Button>
               {nameError && <span className="bolso-name-error" role="alert">{nameError}</span>}
             </form>
-          ) : (
-            <Button variant="outline" type="button" className="bolso-name-edit" onClick={startEditName}>Editar nome</Button>
           )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <Button type="button" variant="outline" size="sm" onClick={() => setShowSmartImport(true)}>
+        <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" className="flex-1 sm:flex-initial" onClick={() => setShowSmartImport(true)}>
             Importar / CSV
           </Button>
-          <Button variant="outline" type="button" className="auth-submit" style={{ width: 'auto', padding: '8px 16px', fontSize: 13 }} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
+          <Button type="button" size="sm" className="flex-1 sm:flex-initial" onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
             + Novo lançamento
           </Button>
         </div>
-        {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
+        {error && <div className="auth-error mb-3 w-full">{error}</div>}
       </div>
       <ModuleNavigation items={TABS} value={bolsoGroupForTab(tab)} onSelect={setTab} label="Bolso" />
       {bolsoGroupForTab(tab) === 'home' && (
-        <div className="bolso-pills" style={{ marginBottom: 14 }}>
+        <div className="bolso-pills mb-3.5">
           {HOME_SUBTABS.map((sub) => (
             <Button variant="outline" key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
               {sub.label}
@@ -201,7 +206,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
         </div>
       )}
       {bolsoGroupForTab(tab) === 'chat' && (
-        <div className="bolso-pills" style={{ marginBottom: 14 }}>
+        <div className="bolso-pills mb-3.5">
           {ASSISTANT_SUBTABS.map((sub) => (
             <Button variant="outline" key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
               {sub.label}
@@ -212,55 +217,23 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
       {routine.error && <p className="auth-error" role="status">{routine.error}</p>}
       {tab === 'home' && (
         <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="min-w-0 space-y-5">
-            {/* Central conversational bar — Consultor Financeiro & Investimentos */}
-            <form
-              className="rounded-2xl border border-border bg-card p-4 space-y-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setTab('chat');
-              }}
-            >
-              <div>
-                <span className="module-kicker">Consultor Financeiro & Investimentos · Conversa direta</span>
-                <h3 className="text-base font-semibold text-foreground">Bora conversar? Peça conselho ao Atentai no Bolso</h3>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={chatQuestion}
-                  onChange={(e) => setChatQuestion(e.target.value)}
-                  placeholder="Ex.: Onde estou perdendo dinheiro no volume? Ou como investir minha sobra do mês?"
-                  aria-label="Conversar com o consultor financeiro Atentai no Bolso"
-                  className="h-10 flex-1 min-w-[220px] rounded-lg border border-border bg-background px-3 text-sm text-foreground"
-                />
-                <Button variant="outline" type="submit" className="auth-submit" style={{ width: 'auto', padding: '0 18px', height: 40, fontSize: 13 }}>
-                  Conversar agora
-                </Button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  'Onde estou perdendo dinheiro no volume este mês?',
-                  'Qual a melhor forma de investir minha sobra com segurança?',
-                  'Me ajude a montar minha reserva de emergência',
-                ].map((q) => (
-                  <Button variant="outline"
-                    key={q}
-                    type="button"
-                    className="bolso-pill text-xs"
-                    onClick={() => {
-                      setChatQuestion(q);
-                      setTab('chat');
-                    }}
-                  >
-                    {q}
-                  </Button>
-                ))}
-              </div>
-            </form>
-            <BolsoHome state={routine.state} update={routine.update} ready={routine.ready} entries={entries || []} onNavigate={setTab} onExpense={(shortcut) => { setEntryDescription(shortcut.description); setShowAddEntry(true); }} onChat={(question) => { setChatQuestion(question); setTab('chat'); }} />
+          <div className="min-w-0">
+            <BolsoHome
+              state={routine.state}
+              update={routine.update}
+              ready={routine.ready}
+              entries={entries || []}
+              quickPrompts={[
+                'Onde estou perdendo dinheiro no volume este mês?',
+                'Qual a melhor forma de investir minha sobra com segurança?',
+                'Me ajude a montar minha reserva de emergência',
+              ]}
+              onNavigate={setTab}
+              onExpense={(shortcut) => { setEntryDescription(shortcut.description); setShowAddEntry(true); }}
+              onChat={(question) => { setChatQuestion(question); setTab('chat'); }}
+            />
           </div>
-          <WhatsAppPhoneSimulator product="bolso" className="xl:sticky xl:top-6" />
+          <WhatsAppPhoneSimulator product="bolso" className="hidden xl:block xl:sticky xl:top-6" />
         </div>
       )}
       <BolsoSmartImport open={showSmartImport} onOpenChange={setShowSmartImport} existingEntries={entries || []} onImported={loadData} />
@@ -270,16 +243,16 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
 
       {tab === 'dashboard' && summary && (
         <div className="module-content">
-          {summary.is_demo && <div className="bolso-demo-notice" style={{ marginBottom: 16 }}><strong>Dados de demonstração</strong><span>Os valores abaixo são fictícios. Adicione lançamentos reais para ver seu resumo verdadeiro.</span></div>}
+          {summary.is_demo && <div className="bolso-demo-notice mb-4"><strong>Dados de demonstração</strong><span>Os valores abaixo são fictícios. Adicione lançamentos reais para ver seu resumo verdadeiro.</span></div>}
           <div className="stat-cards">
-            <div className="stat-card income"><span className="stat-label">Entradas</span><span className="stat-value">{formatCents(summary.income_cents)}</span></div>
-            <div className="stat-card expense"><span className="stat-label">Despesas</span><span className="stat-value">{formatCents(summary.expense_cents)}</span></div>
-            <div className="stat-card balance"><span className="stat-label">Saldo</span><span className="stat-value">{formatCents(summary.balance_cents)}</span></div>
+            <div className="stat-card income"><span className="stat-label">Entradas</span><span className="stat-value tabular-nums">{formatCents(summary.income_cents)}</span></div>
+            <div className="stat-card expense"><span className="stat-label">Despesas</span><span className="stat-value tabular-nums">{formatCents(summary.expense_cents)}</span></div>
+            <div className="stat-card balance"><span className="stat-label">Saldo</span><span className="stat-value tabular-nums">{formatCents(summary.balance_cents)}</span></div>
           </div>
           <div className="bolso-health-card">
             <div className="bolso-health-copy"><span className="bolso-health-kicker">Radar financeiro</span><strong>{healthLabel}</strong><p>{healthInsight}</p></div>
             <div className="bolso-health-score"><span>{healthScore}</span><small>/ 100</small></div>
-            <Button variant="outline" className="bolso-health-action" onClick={() => setTab('transactions')}>Revisar lançamentos</Button>
+            <Button variant="outline" size="sm" className="bolso-health-action" onClick={() => setTab('transactions')}>Revisar lançamentos</Button>
           </div>
           {(() => {
             // summary.balance_cents já inclui opening_balance_cents + entradas - despesas (evita somar saldo inicial em dobro)
@@ -287,7 +260,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
             const monthsCovered = expense > 0 ? reserveCents / expense : 0;
             const targetCents = expense * 6;
             return (
-              <div className="bolso-health-card" style={{ marginTop: 12 }}>
+              <div className="bolso-health-card mt-3">
                 <div className="bolso-health-copy">
                   <span className="bolso-health-kicker">Reserva de emergência (meta 3 a 6 meses)</span>
                   <strong>{expense > 0 ? `${monthsCovered.toFixed(1)} meses cobertos` : 'Sem despesas no mês'}</strong>
@@ -297,7 +270,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
                       : 'Registre seus gastos mensais para calcular quanto precisa na reserva de emergência.'}
                   </p>
                 </div>
-                <Button variant="outline" className="bolso-health-action" onClick={() => { setChatQuestion('Como montar e investir minha reserva de emergência com base nos meus gastos?'); setTab('chat'); }}>
+                <Button variant="outline" size="sm" className="bolso-health-action" onClick={() => { setChatQuestion('Como montar e investir minha reserva de emergência com base nos meus gastos?'); setTab('chat'); }}>
                   Plano de reserva com IA
                 </Button>
               </div>
@@ -313,7 +286,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
                     <div key={catId} className="admin-row">
                       <div>
                         <span className="row-title">{cat?.name || 'Sem categoria'}</span>
-                        <span className="row-sub">Entradas: {formatCents(vals.income)} · Saídas: {formatCents(vals.expense)}</span>
+                        <span className="row-sub tabular-nums">Entradas: {formatCents(vals.income)} · Saídas: {formatCents(vals.expense)}</span>
                       </div>
                     </div>
                   );
@@ -321,33 +294,43 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
               </div>
             ) : <p className="empty-state">Nenhuma transação categorizada ainda.</p>}
           </div>
-          {(notifs?.paused ?? notifs?.data?.paused) && <div className="auth-message" style={{ marginBottom: 12 }}>Seus alertas estão pausados. Você pode reativar em Preferências.</div>}
+          {(notifs?.paused ?? notifs?.data?.paused) && <div className="auth-message mb-3">Seus alertas estão pausados. Você pode reativar em Preferências.</div>}
         </div>
       )}
 
       {tab === 'transactions' && (
-        <div className="module-content">
-          <Button variant="outline" className="auth-submit" style={{ width: 'auto', padding: '10px 20px', marginBottom: 16 }} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>+ Novo lançamento</Button>
-          <div className="bolso-filters">
-            <select value={filterKind} onChange={(e) => setFilterKind(e.target.value)} className="admin-select" style={{ height: 38 }} aria-label="Filtrar por tipo">
+        <div className="module-content space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button type="button" size="sm" className="w-full sm:w-auto" onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
+              + Novo lançamento
+            </Button>
+            {(filterKind || filterStart || filterEnd) && (
+              <Button variant="ghost" size="sm" type="button" onClick={() => { setFilterKind(''); setFilterStart(''); setFilterEnd(''); }}>
+                Limpar filtros
+              </Button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select value={filterKind} onChange={(e) => setFilterKind(e.target.value)} className="admin-select w-full" aria-label="Filtrar por tipo">
               <option value="">Todos os tipos</option>
               <option value="income">Entradas</option>
               <option value="expense">Despesas</option>
             </select>
-            <input type="date" value={filterStart} onChange={(e) => setFilterStart(e.target.value)} aria-label="Data inicial" />
-            <input type="date" value={filterEnd} onChange={(e) => setFilterEnd(e.target.value)} aria-label="Data final" />
-            {(filterKind || filterStart || filterEnd) && <Button variant="outline" className="bolso-clear-filters" onClick={() => { setFilterKind(''); setFilterStart(''); setFilterEnd(''); }}>Limpar</Button>}
+            <input type="date" value={filterStart} onChange={(e) => setFilterStart(e.target.value)} aria-label="Data inicial" className="h-10 w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground" />
+            <input type="date" value={filterEnd} onChange={(e) => setFilterEnd(e.target.value)} aria-label="Data final" className="h-10 w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground" />
           </div>
-          <div className="admin-list" style={{ marginTop: 12 }}>
+          <div className="admin-list">
             {filteredEntries.map((e) => {
               const cat = categories?.find((c) => c.id === e.category_id);
               return (
                 <div key={e.id} className="admin-row bolso-transaction-row">
-                  <div>
-                    <span className="row-title">{e.description || cat?.name || 'Lançamento'}</span>
+                  <div className="min-w-0">
+                    <span className="row-title block truncate">{e.description || cat?.name || 'Lançamento'}</span>
                     <span className="row-sub">{formatDate(e.entry_date)} · {cat?.name || 'Sem categoria'}</span>
                   </div>
-                  <strong className="bolso-transaction-value">{e.kind === 'income' ? '+' : '−'} {formatCents(e.amount_cents)}</strong>
+                  <strong className={`bolso-transaction-value shrink-0 tabular-nums ${e.kind === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground'}`}>
+                    {e.kind === 'income' ? '+' : '−'} {formatCents(e.amount_cents)}
+                  </strong>
                 </div>
               );
             })}

@@ -100,101 +100,102 @@ export default function ScaleCoverageMatrix({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {hasWeekdays && (
-          <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={copyMondayToWeekdays}>
-            Copiar Seg→Sex
-          </Button>
-        )}
-        {hasWeekend && (
-          <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={boostWeekend}>
-            Reforçar Fim de Semana (+1)
-          </Button>
-        )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">Mínimo / Ideal por dia</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {hasWeekdays && (
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={copyMondayToWeekdays}>
+              Copiar Seg→Sex
+            </Button>
+          )}
+          {hasWeekend && (
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={boostWeekend}>
+              Reforçar Fim de Semana (+1)
+            </Button>
+          )}
+        </div>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-border bg-card">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="bg-muted/50 border-b border-border">
-              <th className="sticky left-0 z-10 bg-muted/95 px-2.5 py-2 text-left font-semibold min-w-36">
-                Turno
-              </th>
+      <div className="space-y-2.5">
+        {shifts.map((s) => (
+          <div key={s.id} className="rounded-xl border border-border bg-card p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <strong className="block text-sm font-semibold text-foreground truncate">{s.name}</strong>
+                <span className="block text-[11px] text-muted-foreground">
+                  {s.sector} · {s.start}–{s.end}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                title={`Igualar todos os dias de ${s.name} pelo primeiro dia`}
+                onClick={() => equalizeRow(s.id)}
+              >
+                Igualar dias
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
               {days.map((day) => {
+                const cell = getCell(s.id, day);
                 const isSunday = day === 6;
                 const isSaturday = day === 5;
                 return (
-                  <th
+                  <div
                     key={day}
                     className={cn(
-                      'px-2 py-2 text-center font-semibold min-w-20',
-                      isSunday && 'bg-red-500/10 text-red-700 dark:text-red-400',
-                      isSaturday && 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+                      'rounded-lg border p-2 space-y-1.5',
+                      isSunday
+                        ? 'border-red-500/25 bg-red-500/5'
+                        : isSaturday
+                        ? 'border-amber-500/25 bg-amber-500/5'
+                        : 'border-border/70 bg-muted/20',
                     )}
                   >
-                    {WEEK_DAYS[day]?.slice(0, 3)}
-                    <span className="block text-[10px] font-normal text-muted-foreground">Mín / Ideal</span>
-                  </th>
+                    <span
+                      className={cn(
+                        'block text-center text-[11px] font-semibold uppercase tracking-wide',
+                        isSunday
+                          ? 'text-red-700 dark:text-red-400'
+                          : isSaturday
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {WEEK_DAYS[day]?.slice(0, 3)}
+                    </span>
+                    <div className="flex items-center justify-center gap-1">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label={`Mínimo ${s.name} ${WEEK_DAYS[day]}`}
+                        title={`Mínimo · ${s.name} (${WEEK_DAYS[day]})`}
+                        className="!w-10 !min-h-8 !px-1 !py-0.5 text-center text-xs tabular-nums"
+                        value={cell.minimum === 0 ? '' : String(cell.minimum)}
+                        placeholder="0"
+                        onChange={(e) => updateCell(s.id, day, 'minimum', e.target.value)}
+                      />
+                      <span className="text-[11px] text-muted-foreground">/</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label={`Ideal ${s.name} ${WEEK_DAYS[day]}`}
+                        title={`Ideal · ${s.name} (${WEEK_DAYS[day]})`}
+                        className="!w-10 !min-h-8 !px-1 !py-0.5 text-center text-xs tabular-nums"
+                        value={cell.ideal === 0 ? '' : String(cell.ideal)}
+                        placeholder="0"
+                        onChange={(e) => updateCell(s.id, day, 'ideal', e.target.value)}
+                      />
+                    </div>
+                  </div>
                 );
               })}
-              <th className="px-2 py-2 text-center font-semibold min-w-20">Ação</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {shifts.map((s) => (
-              <tr key={s.id} className="hover:bg-muted/15">
-                <td className="sticky left-0 z-10 bg-card px-2.5 py-2 align-middle">
-                  <strong className="block text-xs font-semibold">{s.name}</strong>
-                  <span className="text-[10px] text-muted-foreground">
-                    {s.sector} · {s.start}–{s.end}
-                  </span>
-                </td>
-                {days.map((day) => {
-                  const cell = getCell(s.id, day);
-                  return (
-                    <td key={day} className="px-1.5 py-1.5 text-center align-middle">
-                      <div className="flex items-center justify-center gap-1">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          aria-label={`Mínimo ${s.name} ${WEEK_DAYS[day]}`}
-                          title={`Mínimo · ${s.name} (${WEEK_DAYS[day]})`}
-                          className="!w-10 !min-h-7 !px-1 !py-0.5 text-center text-xs"
-                          value={cell.minimum === 0 ? '' : String(cell.minimum)}
-                          placeholder="0"
-                          onChange={(e) => updateCell(s.id, day, 'minimum', e.target.value)}
-                        />
-                        <span className="text-muted-foreground">/</span>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          aria-label={`Ideal ${s.name} ${WEEK_DAYS[day]}`}
-                          title={`Ideal · ${s.name} (${WEEK_DAYS[day]})`}
-                          className="!w-10 !min-h-7 !px-1 !py-0.5 text-center text-xs"
-                          value={cell.ideal === 0 ? '' : String(cell.ideal)}
-                          placeholder="0"
-                          onChange={(e) => updateCell(s.id, day, 'ideal', e.target.value)}
-                        />
-                      </div>
-                    </td>
-                  );
-                })}
-                <td className="px-2 py-1.5 text-center align-middle">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-[11px]"
-                    title={`Igualar todos os dias de ${s.name} pelo primeiro dia`}
-                    onClick={() => equalizeRow(s.id)}
-                  >
-                    Igualar
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

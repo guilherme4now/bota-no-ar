@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, Copy, HelpCircle, Search, Moon, Pencil, Plus, Trash2, Sparkles, Clock, Check, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, Copy, HelpCircle, Search, Moon, Pencil, Plus, Trash2, Sparkles, Clock, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { WEEK_DAYS, defaultPrimaryShiftId, resolveEmployeeShiftIds, shiftDurationDetails, type SetupAnswers } from '@/lib/scale-setup';
@@ -264,9 +264,9 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
           )}
         </div>
 
-        <div className="space-y-2 pt-2 border-t border-border">
-          <label className="block text-sm font-medium">
-            🔥 Horário de Maior Fluxo / Pico da Empresa
+        <div className="space-y-2.5 rounded-xl border border-border bg-muted/20 p-3.5">
+          <label className="block text-sm font-medium text-foreground">
+            Horário de maior fluxo / pico (opcional)
             <HelpTip text="Faixa de horário em que o movimento é mais forte (ex.: almoço em restaurante, manhã em padaria)." />
             <small className="block text-muted-foreground font-normal">
               A escala 5x2 priorizará reforço de equipe nesses horários de maior movimento.
@@ -626,6 +626,7 @@ export function syncCoverageWithDays(a: SetupAnswers, days: number[]): SetupAnsw
 
 export default function ScaleSetupFields({ step, answers: a, employees, onChange, onCrm, onPreference }: ScaleSetupFieldsProps) {
   const [search, setSearch] = useState('');
+  const [expandedEmpIds, setExpandedEmpIds] = useState<Record<string, boolean>>({});
   const [coverageByDay, setCoverageByDay] = useState(() =>
     a.shifts.some((s) => {
       const rows = a.coverage.filter((c) => c.shift_id === s.id);
@@ -1095,11 +1096,25 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
               {chip.label}
             </button>
           ))}
+          {a.employee_ids.length >= 3 && (
+            <button
+              type="button"
+              className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground"
+              onClick={() => {
+                const allExpanded = a.employee_ids.every((id) => expandedEmpIds[id] === true);
+                const next: Record<string, boolean> = {};
+                for (const id of a.employee_ids) next[id] = !allExpanded;
+                setExpandedEmpIds(next);
+              }}
+            >
+              {a.employee_ids.every((id) => expandedEmpIds[id] === true) ? 'Recolher todos' : 'Expandir todos'}
+            </button>
+          )}
           <span className="ml-auto text-xs tabular-nums text-muted-foreground">
             {a.employee_ids.length} de {employees.length} selecionado(s)
           </span>
         </div>
-        <div className="divide-y divide-border rounded-lg border border-border bg-card">
+        <div className="divide-y divide-border rounded-xl border border-border bg-card">
           {employees
             .filter((e) => {
               const crmMeta = extractCrmEmployeeMeta(e);
@@ -1127,6 +1142,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
               };
               const requiredFixedRest = a.rest_mode === 'fixed' ? 2 : a.rest_mode === 'mixed' ? 1 : 0;
               const empFixedRest = a.fixed_rest_days[e.id] || [];
+              const fixedRestPending = requiredFixedRest > 0 && empFixedRest.length !== requiredFixedRest;
               const pref = a.preferences[e.id];
               const prefDays = pref?.days?.length
                 ? pref.days.map((d) => WEEK_DAYS[d]?.slice(0, 3)).join(pref.mode === 'pair' ? ' + ' : ' / ')
@@ -1134,9 +1150,13 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
 
               const assignedShifts = resolveEmployeeShiftIds(a, e.id);
               const primaryShiftId = assignedShifts[0] || '';
+              const primaryShift = a.shifts.find((s) => s.id === primaryShiftId);
               const extraShifts = assignedShifts.slice(1);
               const worksMultipleShifts = assignedShifts.length > 1;
               const remainingShifts = a.shifts.filter((s) => !assignedShifts.includes(s.id));
+
+              const defaultExpanded = a.employee_ids.length <= 2 || fixedRestPending;
+              const isExpanded = isSelected && (expandedEmpIds[e.id] ?? defaultExpanded);
 
               const updateEmployeeShifts = (nextList: string[]) => {
                 const deduped = Array.from(new Set(nextList.filter((id) => a.shifts.some((s) => s.id === id))));
@@ -1156,11 +1176,12 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
               };
 
               return (
-                <div key={e.id} className="px-3 py-2.5">
+                <div key={e.id} className="px-3.5 py-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex gap-3 items-center cursor-pointer flex-1">
+                    <label className="flex gap-3 items-start sm:items-center cursor-pointer min-w-0 flex-1">
                       <input
                         type="checkbox"
+                        className="mt-0.5 sm:mt-0"
                         checked={isSelected}
                         onChange={(v) => {
                           const checked = v.target.checked;
@@ -1169,23 +1190,57 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                           onChange({ ...a, employee_ids: nextIds, employee_shifts: nextShifts });
                         }}
                       />
-                      <span className="font-medium">
-                        {e.display_name} <small className="text-muted-foreground font-normal">({e.job_title || 'Sem cargo'})</small>
+                      <span className="min-w-0">
+                        <span className="font-medium text-sm text-foreground">
+                          {e.display_name}{' '}
+                          <small className="text-muted-foreground font-normal">({e.job_title || 'Sem cargo'})</small>
+                        </span>
+                        {isSelected && !isExpanded && (
+                          <small className="block text-[11px] text-muted-foreground truncate mt-0.5">
+                            {empConfig.sector}
+                            {primaryShift ? ` · ${primaryShift.name} (${primaryShift.start}–${primaryShift.end})` : ''}
+                            {extraShifts.length > 0 ? ` +${extraShifts.length}` : ''}
+                            {` · ${empConfig.weekly_hours}h/sem`}
+                          </small>
+                        )}
                       </span>
                     </label>
                     {isSelected && (
-                      <Button
-                        type="button"
-                        variant={prefDays ? 'default' : 'outline'}
-                        size="sm"
-                        onClick={() => onPreference(e.id)}
-                      >
-                        {prefDays ? `Folga: ${prefDays}` : 'Preferência de folga'}
-                      </Button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          variant={prefDays ? 'default' : 'outline'}
+                          size="sm"
+                          className="h-7 px-2.5 text-xs"
+                          onClick={() => onPreference(e.id)}
+                        >
+                          {prefDays ? `Folga: ${prefDays}` : 'Preferência de folga'}
+                        </Button>
+                        {a.employee_ids.length >= 3 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs text-muted-foreground"
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedEmpIds((prev) => ({ ...prev, [e.id]: !isExpanded }))}
+                          >
+                            {isExpanded ? (
+                              <>
+                                Recolher <ChevronUp className="ml-1 h-3.5 w-3.5" />
+                              </>
+                            ) : (
+                              <>
+                                Configurar <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                              </>
+                            )}
+                          </Button>
+                        )}
+                      </div>
                     )}
                   </div>
-                  {isSelected && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 sm:pl-6">
+                  {isExpanded && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-border/60 sm:pl-6">
                       <label className="text-xs">
                         Setor do Colaborador:
                         <select

@@ -41,6 +41,28 @@ function ProtectionWorkspace({userId,initialSection}:ProtegeModuleProps){
  async function simulate(kind:ProtectionState['mockMessages'][number]['kind'],text:string){await save(simulateMessage(data.state,kind,text));setMessage('Mensagem simulada. Nenhum envio real foi realizado.');}
  const views={overview:<Overview/>,central:<Central initialView={initialSection?.split(':')[1]??'painel'}/>,diagnosis:<Diagnosis/>,assets:<Assets/>,scams:<ScamTest/>,emergency:<Emergency/>,recommendations:<Recommendations/>,whatsapp:<WhatsApp/>};
  const currentGroup=protegeGroupFor(section);const subTabs=subTabsByGroup[currentGroup]??[];
- return <ProtectionContext.Provider value={{data,saving:mutation.isPending,save,refresh,navigate:setSection,notify:setMessage,simulate}}><div className="protege"><header className="protection-heading"><div><ShieldCheck/><h1>Atentai <strong>Protege</strong></h1></div><div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}><Button type="button" variant="outline" size="sm" onClick={()=>setSection('scams')}><ScanEye size={14} style={{marginRight:6}}/>Testar golpe</Button><Button type="button" variant="destructive" size="sm" onClick={()=>setSection('emergency')}><Siren size={14} style={{marginRight:6}}/>Emergência</Button></div></header><ModuleNavigation items={primaryTabs} value={currentGroup} onSelect={key=>{const target=tabs.find(t=>t.id===key);if(target)setSection(target.id);}} label="Protege" />{subTabs.length>0&&<div className="bolso-pills" style={{marginBottom:14}}>{subTabs.map(sub=><button key={sub.key} type="button" className={`bolso-pill ${section===sub.key?'selected':''}`} onClick={()=>setSection(sub.key)}>{sub.label}</button>)}</div>}{message&&<div className="protection-notice" role="status"><span>{message}</span><Button variant="ghost" size="icon" aria-label="Fechar aviso" onClick={()=>setMessage('')}><X/></Button></div>}<main className="protection-content">{views[section]}</main><footer className="protection-footer">Orientação educativa. Não garante proteção absoluta, cobertura de seguro ou recuperação de dinheiro.</footer><nav className="protection-mobile-nav" aria-label="Acesso rápido Protege">{tabs.filter(t=>['overview','central','assets','emergency'].includes(t.id)).map(t=><Button variant="ghost" key={t.id} className={cn(section===t.id&&'is-selected')} onClick={()=>{setSection(t.id);window.scrollTo({top:0,behavior:'instant'});}}><t.icon/><span>{t.label}</span></Button>)}</nav></div></ProtectionContext.Provider>;
+ return (
+  <ProtectionContext.Provider value={{data,saving:mutation.isPending,save,refresh,navigate:setSection,notify:setMessage,simulate}}>
+   <div className="protege">
+    <header className="protection-heading">
+     <div><ShieldCheck/><h1>Atentai <strong>Protege</strong></h1></div>
+     <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" variant="outline" size="sm" onClick={()=>setSection('scams')}><ScanEye className="mr-1.5 h-3.5 w-3.5"/>Testar golpe</Button>
+      <Button type="button" variant="destructive" size="sm" onClick={()=>setSection('emergency')}><Siren className="mr-1.5 h-3.5 w-3.5"/>Emergência</Button>
+     </div>
+    </header>
+    <ModuleNavigation items={primaryTabs} value={currentGroup} onSelect={key=>{const target=tabs.find(t=>t.id===key);if(target)setSection(target.id);}} label="Protege" />
+    {subTabs.length>0&&(
+     <div className="bolso-pills mb-3.5">
+      {subTabs.map(sub=><button key={sub.key} type="button" className={`bolso-pill ${section===sub.key?'selected':''}`} onClick={()=>setSection(sub.key)}>{sub.label}</button>)}
+     </div>
+    )}
+    {message&&<div className="protection-notice" role="status"><span>{message}</span><Button variant="ghost" size="icon" aria-label="Fechar aviso" onClick={()=>setMessage('')}><X/></Button></div>}
+    <main className="protection-content">{views[section]}</main>
+    <footer className="protection-footer">Orientação educativa. Não garante proteção absoluta, cobertura de seguro ou recuperação de dinheiro.</footer>
+    <nav className="protection-mobile-nav" aria-label="Acesso rápido Protege">{tabs.filter(t=>['overview','central','assets','emergency'].includes(t.id)).map(t=><Button variant="ghost" key={t.id} className={cn(section===t.id&&'is-selected')} onClick={()=>{setSection(t.id);window.scrollTo({top:0,behavior:'instant'});}}><t.icon/><span>{t.label}</span></Button>)}</nav>
+   </div>
+  </ProtectionContext.Provider>
+ );
 }
 export default function ProtegeModule(props:ProtegeModuleProps){return <ProtectionBoundary><Suspense fallback={<div className="protege protection-empty" role="status"><ShieldCheck size={36}/><p>Carregando sua proteção…</p></div>}><ProtectionWorkspace {...props}/></Suspense></ProtectionBoundary>;}

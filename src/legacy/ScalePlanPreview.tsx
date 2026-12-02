@@ -185,49 +185,49 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Cards de Métricas Principais */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 py-4 border-y border-border bg-card/40 rounded-lg px-4 no-print">
-        <div>
-          <span className="text-xs text-muted-foreground uppercase font-semibold">Cobertura Mínima</span>
-          <strong className="block text-2xl text-foreground font-bold">{summary.coverage_percent}%</strong>
-          <small className="text-xs text-muted-foreground">Postos garantidos</small>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 no-print">
+        <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
+          <span className="text-[11px] text-muted-foreground font-medium">Cobertura Mínima</span>
+          <strong className="mt-1 block text-xl sm:text-2xl text-foreground font-semibold tabular-nums">{summary.coverage_percent}%</strong>
+          <small className="text-[11px] text-muted-foreground">Postos garantidos</small>
         </div>
 
-        <div>
-          <span className="text-xs text-muted-foreground uppercase font-semibold">Horas Previstas</span>
-          <strong className="block text-2xl text-foreground font-bold">
+        <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
+          <span className="text-[11px] text-muted-foreground font-medium">Horas Previstas</span>
+          <strong className="mt-1 block text-xl sm:text-2xl text-foreground font-semibold tabular-nums">
             {Math.round((summary.total_minutes / 60) * 10) / 10}h
           </strong>
-          <small className="text-xs text-muted-foreground">
+          <small className="text-[11px] text-muted-foreground">
             {isMonthly ? 'Total do mês planejado' : 'Total da semana'}
           </small>
         </div>
 
-        <div>
-          <span className="text-xs text-muted-foreground uppercase font-semibold">Horas Extras (CCT)</span>
-          <strong className={cn('block text-2xl font-bold', unionAudit.totalOvertimeHours > 0 ? 'text-amber-500' : 'text-emerald-500')}>
+        <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
+          <span className="text-[11px] text-muted-foreground font-medium">Horas Extras (CCT)</span>
+          <strong className={cn('mt-1 block text-xl sm:text-2xl font-semibold tabular-nums', unionAudit.totalOvertimeHours > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400')}>
             {unionAudit.totalOvertimeHours}h
           </strong>
-          <small className="text-xs text-muted-foreground">
+          <small className="text-[11px] text-muted-foreground">
             {unionAudit.totalOvertime50Hours}h (50%) · {unionAudit.totalOvertime100Hours}h (100%)
           </small>
         </div>
 
-        <div>
-          <span className="text-xs text-muted-foreground uppercase font-semibold">Conformidade CLT</span>
-          <div className="flex items-center gap-1.5 mt-0.5">
+        <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
+          <span className="text-[11px] text-muted-foreground font-medium">Conformidade CLT</span>
+          <div className="flex items-center gap-1.5 mt-1">
             {unionAudit.isCompliant && summary.issues.length === 0 ? (
-              <span className="inline-flex items-center gap-1 text-primary font-bold text-sm">
-                <ShieldCheck className="size-5" /> Sem conflitos verificados
+              <span className="inline-flex items-center gap-1 text-primary font-semibold text-xs sm:text-sm">
+                <ShieldCheck className="size-4 shrink-0" /> Sem conflitos verificados
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-destructive font-bold text-sm">
-                <AlertTriangle className="size-5" /> Revisão necessária
+              <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs sm:text-sm">
+                <AlertTriangle className="size-4 shrink-0" /> Revisão necessária
               </span>
             )}
           </div>
           <button
             type="button"
-            className="text-xs text-primary underline hover:opacity-80 block mt-0.5 text-left"
+            className="text-[11px] text-primary underline hover:opacity-80 block mt-1 text-left"
             onClick={() => setShowUnionAudit(!showUnionAudit)}
           >
             {showUnionAudit ? 'Ocultar regras' : 'Ver regras de conformidade'}
@@ -236,25 +236,25 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Alerta parametrizado da Transição 5x2 (44h -> 42h -> 40h) conforme data da escala */}
-      <div
+      <details
         role="status"
         className={cn(
-          'rounded-lg border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 no-print',
+          'rounded-xl border px-3.5 py-2.5 text-xs no-print',
           transitionEval.severity === 'legal_review'
             ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
-            : 'border-border bg-muted/30 text-foreground',
+            : 'border-border bg-muted/20 text-foreground',
         )}
       >
-        <div>
-          <strong className="font-semibold">
+        <summary className="flex flex-wrap items-center justify-between gap-2 cursor-pointer list-none">
+          <strong className="font-medium">
             {transitionEval.classification} · Ref. {transitionEval.referenceRule.reference_weekly_hours}h/sem ({transitionEval.referenceRule.stage_label})
           </strong>
-          <p className="mt-0.5 opacity-90">{transitionEval.message}</p>
-        </div>
-        <span className="rounded-full border border-current/20 px-2.5 py-0.5 text-[10px] font-semibold">
-          Escala: {plannedWeeklyHours}h/sem · Início {(rawDates[0] || monday).split('-').reverse().join('/')}
-        </span>
-      </div>
+          <span className="rounded-full border border-current/20 px-2.5 py-0.5 text-[10px] font-medium tabular-nums">
+            Escala: {plannedWeeklyHours}h/sem · Início {(rawDates[0] || monday).split('-').reverse().join('/')}
+          </span>
+        </summary>
+        <p className="mt-2 pt-2 border-t border-current/15 opacity-90">{transitionEval.message}</p>
+      </details>
 
       {/* Painel Expansível de Auditoria de Conformidade */}
       {showUnionAudit && (
@@ -611,7 +611,7 @@ export default function ScalePlanPreview({
                               const vis = shiftVisualMap.get(s.id);
                               return (
                                 <option key={s.id} value={s.id}>
-                                  {vis?.isNight ? '🌙 ' : ''}{s.name} ({s.start}–{s.end})
+                                  {s.name} ({s.start}–{s.end}){vis?.isNight ? ' · Noturno' : ''}
                                 </option>
                               );
                             })}

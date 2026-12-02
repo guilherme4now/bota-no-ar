@@ -283,12 +283,15 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           <span className="module-kicker">Planejamento Inteligente</span>
           <h3 className="text-xl font-bold">Escala 5x2</h3>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" disabled={busy} onClick={() => setCoverage(true)}>
-            <Settings2 className="size-4 mr-1.5" /> Cobertura e equipe
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>
+            <Settings2 className="size-3.5 mr-1.5" /> Cobertura e equipe
           </Button>
-          <Button variant="outline" disabled={busy} onClick={() => setSpecialDates(true)}>
-            <CalendarDays className="size-4 mr-1.5" /> Feriados
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setSpecialDates(true)}>
+            <CalendarDays className="size-3.5 mr-1.5" /> Feriados
+          </Button>
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setCctOpen(true)}>
+            Importar Convenção Coletiva (CCT)
           </Button>
         </div>
       </header>
@@ -296,7 +299,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       {ruleConflicts.length > 0 && (
         <div
           role="alert"
-          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-950 dark:text-amber-200 space-y-1.5"
+          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-950 dark:text-amber-200 space-y-1.5"
         >
           <strong className="flex items-center gap-1.5 font-semibold">
             <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
@@ -311,11 +314,11 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       )}
 
       {/* Seletor de Modo: Mês Inteiro vs Semanal */}
-      <div className="flex border border-border rounded-lg p-1 bg-muted/40 max-w-sm">
+      <div className="flex border border-border rounded-xl p-1 bg-muted/40 w-full sm:max-w-sm">
         <button
           type="button"
-          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-md transition-all flex items-center justify-center gap-1.5 ${
-            planningMode === 'month' ? 'bg-background shadow text-foreground' : 'text-muted-foreground hover:text-foreground'
+          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+            planningMode === 'month' ? 'bg-background shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground'
           }`}
           onClick={() => {
             setPlanningMode('month');
@@ -327,8 +330,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </button>
         <button
           type="button"
-          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-md transition-all flex items-center justify-center gap-1.5 ${
-            planningMode === 'week' ? 'bg-background shadow text-foreground' : 'text-muted-foreground hover:text-foreground'
+          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+            planningMode === 'week' ? 'bg-background shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground'
           }`}
           onClick={() => {
             setPlanningMode('week');
@@ -340,14 +343,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </button>
       </div>
 
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => setCctOpen(true)}>
-          Importar Convenção Coletiva (CCT)
-        </Button>
-      </div>
-
       {/* Controles de Geração */}
-      <div className="flex flex-wrap items-end gap-3 p-4 border border-border rounded-lg bg-card">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3 p-4 border border-border rounded-xl bg-card">
         {planningMode === 'month' ? (
           <>
             <label className="flex-1 min-w-56 text-sm">

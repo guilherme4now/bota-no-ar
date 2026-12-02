@@ -323,10 +323,11 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
       ) : (
         <>
           <nav aria-label="Etapas da configuração" className="mb-6">
-            <div className="flex justify-between text-sm text-muted-foreground mb-2">
-              <span>{`Etapa ${step + 1} de 5 — ${STEP_LABELS[step]}`}</span>
+            <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
+              <span className="font-medium">{`Etapa ${step + 1} de 5 — ${STEP_LABELS[step]}`}</span>
+              <span className="tabular-nums opacity-80">{Math.round(((step + 1) / 5) * 100)}%</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 mb-3">
+            <div className="flex gap-1.5 overflow-x-auto pb-1.5 sm:grid sm:grid-cols-5 sm:overflow-visible sm:pb-0 mb-2.5">
               {STEP_LABELS.map((label, idx) => {
                 const isCurrent = idx === step;
                 const isCompleted = idx < step;
@@ -338,12 +339,12 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
                     aria-current={isCurrent ? 'step' : undefined}
                     onClick={() => void goToStep(idx)}
                     className={cn(
-                      'flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer disabled:opacity-60',
+                      'shrink-0 sm:shrink flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer disabled:opacity-60',
                       isCurrent
-                        ? 'border-primary bg-primary text-primary-foreground font-semibold shadow-xs'
+                        ? 'border-primary bg-primary text-primary-foreground font-semibold'
                         : isCompleted
-                        ? 'border-primary/40 bg-primary/10 text-foreground hover:border-primary'
-                        : 'border-border bg-card text-muted-foreground hover:border-primary/60 hover:text-foreground',
+                        ? 'border-primary/30 bg-primary/5 text-foreground hover:border-primary/60'
+                        : 'border-border bg-card text-muted-foreground hover:border-border/80 hover:text-foreground',
                     )}
                   >
                     <span
@@ -352,13 +353,13 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
                         isCurrent
                           ? 'bg-primary-foreground/20 text-primary-foreground'
                           : isCompleted
-                          ? 'bg-primary/20 text-primary'
+                          ? 'bg-primary/15 text-primary'
                           : 'bg-muted text-muted-foreground',
                       )}
                     >
                       {isCompleted ? <Check className="h-3 w-3" /> : idx + 1}
                     </span>
-                    <span className="truncate">{label}</span>
+                    <span className="whitespace-nowrap sm:truncate">{label}</span>
                   </button>
                 );
               })}
@@ -382,38 +383,38 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
 
           {review ? (
             <div className="space-y-4">
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-border bg-card p-4 text-sm">
                 <div>
-                  <dt className="text-muted-foreground">Empresa e Segmento</dt>
-                  <dd>
+                  <dt className="text-xs text-muted-foreground">Empresa e Segmento</dt>
+                  <dd className="font-medium mt-0.5">
                     {companyName} · {answers.segment || 'geral'}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-muted-foreground">Período e Jornada</dt>
-                  <dd>
+                  <dt className="text-xs text-muted-foreground">Período e Jornada</dt>
+                  <dd className="font-medium mt-0.5">
                     {answers.planning_mode === 'month'
                       ? `Mês inteiro (${answers.planning_month || 'atual'})`
                       : `Semanal (${answers.planning_week || 'próxima semana'})`}{' '}
-                    · {formatMinutesLabel(answers.daily_minutes)}/dia · {answers.weekly_minutes / 60}h/semana
+                    · {formatMinutesLabel(answers.daily_minutes)}/dia · {answers.weekly_minutes / 60}h/sem
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-muted-foreground">Funcionamento</dt>
-                  <dd>
-                    {answers.operating_days.map((d) => WEEK_DAYS[d]).join(', ')}
-                    {answers.holidays ? ' e feriados' : ''}
+                  <dt className="text-xs text-muted-foreground">Funcionamento</dt>
+                  <dd className="mt-0.5">
+                    {answers.operating_days.map((d) => WEEK_DAYS[d]?.slice(0, 3)).join(', ')}
+                    {answers.holidays ? ' · Feriados' : ''}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-muted-foreground">Setores e cargos</dt>
-                  <dd>
+                  <dt className="text-xs text-muted-foreground">Setores e cargos</dt>
+                  <dd className="mt-0.5">
                     {answers.sectors.join(', ')} · {answers.jobs.join(', ') || 'Cargos pendentes'}
                   </dd>
                 </div>
-                <div>
-                  <dt className="text-muted-foreground">Turnos e cobertura</dt>
-                  <dd>
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-muted-foreground">Turnos e cobertura</dt>
+                  <dd className="mt-0.5">
                     {answers.shifts
                       .map((s) => {
                         const d = shiftDurationDetails(s.start, s.end, s.pause);
@@ -425,12 +426,12 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
                     ({answers.coverage.length} regras de cobertura)
                   </dd>
                 </div>
-                <div>
-                  <dt className="text-muted-foreground">Equipe do CRM</dt>
-                  <dd>{answers.employee_ids.length} colaboradores selecionados</dd>
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-muted-foreground">Equipe selecionada</dt>
+                  <dd className="font-medium mt-0.5">{answers.employee_ids.length} colaborador(es) selecionado(s)</dd>
                 </div>
               </dl>
-              <p className="text-muted-foreground">Ao confirmar, você já vai direto para o planejamento para gerar sua escala.</p>
+              <p className="text-xs text-muted-foreground">Ao confirmar, você vai direto para o planejamento para gerar sua escala.</p>
 
               {(() => {
                 const feasibility = diagnoseScaleFeasibility(answers, employees);
@@ -482,14 +483,14 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
               })()}
 
               {issues.map((i) => (
-                <p key={i} className="text-destructive">
+                <p key={i} className="text-destructive text-sm">
                   {i}
                 </p>
               ))}
             </div>
           ) : (
             <>
-              <h2 className="text-xl font-semibold mb-6">{questions[step]}</h2>
+              <h2 className="text-lg sm:text-xl font-semibold tracking-tight mb-5">{questions[step]}</h2>
               <fieldset disabled={saving} className="min-w-0">
                 <ScaleSetupFields
                   step={step}
@@ -503,20 +504,24 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
             </>
           )}
 
-          <footer className="sticky bottom-0 z-20 -mx-3 sm:-mx-6 mt-8 flex flex-wrap items-center gap-3 border-t border-border bg-background/95 px-3 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/90 sm:px-6 shadow-[0_-4px_12px_-6px_rgba(0,0,0,0.12)]">
+          <footer className="sticky bottom-0 z-20 -mx-3 sm:-mx-6 mt-8 flex flex-wrap items-center gap-2 sm:gap-3 border-t border-border bg-background/95 px-3 py-3 sm:py-4 backdrop-blur supports-[backdrop-filter]:bg-background/90 sm:px-6 shadow-[0_-4px_12px_-6px_rgba(0,0,0,0.12)]">
             <Button
               variant="ghost"
+              size="sm"
+              className="sm:h-9"
               disabled={saving || step === 0}
               onClick={() => void goToStep(step - 1)}
             >
-              <ArrowLeft />
+              <ArrowLeft className="h-4 w-4" />
               Voltar
             </Button>
-            <div className="ml-auto flex flex-wrap justify-end gap-2">
-              <Button variant="outline" disabled={saving} onClick={() => void leave()}>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+              <Button variant="outline" size="sm" className="sm:h-9" disabled={saving} onClick={() => void leave()}>
                 Salvar e sair
               </Button>
               <Button
+                size="sm"
+                className="sm:h-9"
                 disabled={saving || (review && issues.length > 0)}
                 onClick={async () => {
                   if (review) {
@@ -526,7 +531,7 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
                   }
                 }}
               >
-                {review ? <Check /> : null}
+                {review ? <Check className="h-4 w-4" /> : null}
                 {review
                   ? 'Confirmar e ir gerar escala'
                   : step === 3
