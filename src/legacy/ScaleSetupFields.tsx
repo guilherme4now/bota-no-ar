@@ -7,6 +7,7 @@ import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { SCALE_REGIMES } from './ScaleCrmEditor';
+import ScaleCoverageMatrix from './ScaleCoverageMatrix';
 
 export interface SetupEmployee {
   id: string;
@@ -625,6 +626,12 @@ export function syncCoverageWithDays(a: SetupAnswers, days: number[]): SetupAnsw
 
 export default function ScaleSetupFields({ step, answers: a, employees, onChange, onCrm, onPreference }: ScaleSetupFieldsProps) {
   const [search, setSearch] = useState('');
+  const [coverageByDay, setCoverageByDay] = useState(() =>
+    a.shifts.some((s) => {
+      const rows = a.coverage.filter((c) => c.shift_id === s.id);
+      return rows.some((r) => r.minimum !== rows[0]?.minimum || r.ideal !== rows[0]?.ideal);
+    }),
+  );
   const set = <K extends keyof SetupAnswers>(key: K, value: SetupAnswers[K]) => onChange({ ...a, [key]: value });
   const monthOptions = getAvailableMonthOptions(6);
 
@@ -942,10 +949,28 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                 </h4>
                 <p className="text-xs text-muted-foreground">Defina quantas pessoas precisam estar em cada turno nos dias de funcionamento.</p>
               </div>
-              <Button type="button" variant="outline" size="sm" onClick={fillDefaultCoverage}>
-                Preencher padrão (1 por turno)
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant={coverageByDay ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => setCoverageByDay((v) => !v)}
+                >
+                  {coverageByDay ? 'Modo simples (todos os dias iguais)' : 'Personalizar por dia (Seg–Dom)'}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={fillDefaultCoverage}>
+                  Preencher padrão (1 por turno)
+                </Button>
+              </div>
             </div>
+            {coverageByDay ? (
+              <ScaleCoverageMatrix
+                shifts={a.shifts}
+                operatingDays={a.operating_days}
+                coverage={a.coverage}
+                onChange={(next) => set('coverage', next)}
+              />
+            ) : (
             <div className="space-y-2">
               {a.shifts.map((s) => {
                 const firstRow = a.coverage.find((c) => c.shift_id === s.id);
@@ -1002,6 +1027,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                 );
               })}
             </div>
+            )}
           </div>
         )}
       </div>

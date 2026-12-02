@@ -1,12 +1,34 @@
 import { useState } from 'react';
-import { ShieldCheck, AlertTriangle, Clock, Users, Calendar, Filter, FileText, ChevronDown, ChevronUp } from 'lucide-react';
+import { ShieldCheck, AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { WEEK_DAYS } from '@/lib/scale-setup';
+import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-setup';
+import { coverageForDate } from '@/lib/scale-special-dates';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { evaluateWeeklyHoursForDate } from '@/lib/scale/scale-transition-rules';
+
+const DAY_SHIFT_THEMES = [
+  { cell: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-950 dark:text-emerald-200 font-medium', dot: 'bg-emerald-600' },
+  { cell: 'bg-sky-500/15 border-sky-500/40 text-sky-950 dark:text-sky-200 font-medium', dot: 'bg-sky-600' },
+  { cell: 'bg-amber-500/15 border-amber-500/40 text-amber-950 dark:text-amber-200 font-medium', dot: 'bg-amber-600' },
+  { cell: 'bg-violet-500/15 border-violet-500/40 text-violet-950 dark:text-violet-200 font-medium', dot: 'bg-violet-600' },
+  { cell: 'bg-rose-500/15 border-rose-500/40 text-rose-950 dark:text-rose-200 font-medium', dot: 'bg-rose-600' },
+] as const;
+
+const NIGHT_SHIFT_THEME = {
+  cell: 'bg-indigo-500/15 border-indigo-500/40 text-indigo-950 dark:text-indigo-200 font-medium',
+  dot: 'bg-indigo-600',
+};
+
+function getShiftVisual(shift: SetupAnswers['shifts'][number], index: number) {
+  const details = shiftDurationDetails(shift.start, shift.end, shift.pause);
+  const palette = details.isNight
+    ? NIGHT_SHIFT_THEME
+    : (DAY_SHIFT_THEMES[index % DAY_SHIFT_THEMES.length] ?? DAY_SHIFT_THEMES[0]);
+  return { ...palette, isNight: details.isNight, details };
+}
 
 export interface ScalePlanPreviewProps {
   summary: PlanResult;
@@ -37,6 +59,7 @@ export default function ScalePlanPreview({
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
   const [showUnionAudit, setShowUnionAudit] = useState(false);
   const [mobileDate, setMobileDate] = useState<string>(() => rawDates[0] || '');
+  const [copiedEmpId, setCopiedEmpId] = useState<string | null>(null);
 
   const specialDateSet = new Set((c.answers.special_dates || []).map((d) => d.date));
   const dates = rawDates.filter((d) => {
@@ -97,14 +120,72 @@ export default function ScalePlanPreview({
   // Cálculo de horas extras (com hora noturna reduzida no fuso da unidade)
   const overtimeReport = calculateOvertime(summary.assignments, allEmployees, employeeRegimes, c.rules, c.timezone);
 
+  // Mapa visual de cada turno (cores distintas + destaque noturno)
+  const shiftVisualMap = new Map(
+    c.answers.shifts.map((sh, idx) => [sh.id, { shift: sh, ...getShiftVisual(sh, idx) }]),
+  );
+
+  // Resumo por colaborador no período exibido (T = trabalho, F = folga, Dom = domingos, h = horas CLT)
+  const rawDateSet = new Set(rawDates);
+  function getEmployeeStats(empId: string) {
+    const empRows = summary.assignments.filter((a) => a.employee_id === empId && rawDateSet.has(a.date));
+    const workedDateSet = new Set(empRows.map((a) => a.date));
+    const workedDays = workedDateSet.size;
+    let vacationDays = 0;
+    let sundaysWorked = 0;
+    for (const d of rawDates) {
+      if (vacationOnDate(c.vacations || [], empId, d)) vacationDays++;
+      if (workedDateSet.has(d) && new Date(`${d}T12:00:00`).getDay() === 0) sundaysWorked++;
+    }
+    const offDays = Math.max(0, rawDates.length - workedDays - vacationDays);
+    const ot = overtimeReport[empId];
+    const workedHours = ot ? Math.round((ot.totalWorkedMinutes / 60) * 10) / 10 : 0;
+    return { workedDays, offDays, vacationDays, sundaysWorked, workedHours };
+  }
+
+  async function copyIndividualWhatsApp(emp: { id: string; display_name: string }) {
+    const title = isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`;
+    const lines = [
+      `Olá ${emp.display_name}! Segue sua Escala 5x2 — ${title}:`,
+      '',
+      ...rawDates.map((d) => {
+        const dayIdx = (new Date(`${d}T12:00:00`).getDay() + 6) % 7;
+        const dayLabel = `${WEEK_DAYS[dayIdx]?.slice(0, 3)} ${d.slice(8)}/${d.slice(5, 7)}`;
+        const vac = vacationOnDate(c.vacations || [], emp.id, d);
+        if (vac) return `• ${dayLabel}: Férias`;
+        const a = summary.assignments.find((x) => x.employee_id === emp.id && x.date === d);
+        if (!a) return `• ${dayLabel}: Folga`;
+        const sh = c.answers.shifts.find((s) => s.id === a.shift_id);
+        return `• ${dayLabel}: ${sh ? `${sh.name} (${sh.start}–${sh.end})` : 'Escalado'}`;
+      }),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedEmpId(emp.id);
+      window.setTimeout(() => setCopiedEmpId((cur) => (cur === emp.id ? null : cur)), 2500);
+    } catch {
+      // ignore clipboard denial
+    }
+  }
+
   // Avaliação parametrizada da transição 44h -> 42h (16/12/2026) -> 40h (16/12/2027)
   const plannedWeeklyHours = Math.round(((c.answers.weekly_minutes || 2640) / 60) * 10) / 10;
   const transitionEval = evaluateWeeklyHoursForDate(plannedWeeklyHours, rawDates[0] || monday);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 scale-print-area">
+      {/* Cabeçalho exclusivo para impressão em paisagem */}
+      <div className="hidden print:block border-b border-black pb-2 mb-3">
+        <h2 className="text-base font-bold">
+          Escala 5x2 — {isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}
+        </h2>
+        <p className="text-xs">
+          {allEmployees.length} colaboradores · Cobertura mínima: {summary.coverage_percent}% · {Math.round((summary.total_minutes / 60) * 10) / 10}h previstas
+        </p>
+      </div>
+
       {/* Cards de Métricas Principais */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 py-4 border-y border-border bg-card/40 rounded-lg px-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 py-4 border-y border-border bg-card/40 rounded-lg px-4 no-print">
         <div>
           <span className="text-xs text-muted-foreground uppercase font-semibold">Cobertura Mínima</span>
           <strong className="block text-2xl text-foreground font-bold">{summary.coverage_percent}%</strong>
@@ -158,7 +239,7 @@ export default function ScalePlanPreview({
       <div
         role="status"
         className={cn(
-          'rounded-lg border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2',
+          'rounded-lg border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 no-print',
           transitionEval.severity === 'legal_review'
             ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
             : 'border-border bg-muted/30 text-foreground',
@@ -177,7 +258,7 @@ export default function ScalePlanPreview({
 
       {/* Painel Expansível de Auditoria de Conformidade */}
       {showUnionAudit && (
-        <div className="border border-border rounded-lg p-4 bg-muted/20 space-y-3">
+        <div className="border border-border rounded-lg p-4 bg-muted/20 space-y-3 no-print">
           <div className="flex items-center justify-between">
             <h4 className="font-semibold text-sm flex items-center gap-2">
               <FileText className="size-4 text-primary" />
@@ -238,7 +319,7 @@ export default function ScalePlanPreview({
       )}
 
       {/* Barra de Filtros: Setor, Turno, Domingos e Feriados */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
         <div className="flex flex-wrap items-center gap-2">
           <Filter className="size-4 text-muted-foreground" />
           <select
@@ -286,13 +367,41 @@ export default function ScalePlanPreview({
         {c.answers.peak_hours_start && c.answers.peak_hours_end && (
           <div className="text-xs text-muted-foreground bg-muted/40 px-3 py-1.5 rounded-md flex items-center gap-1.5">
             <Clock className="size-3.5 text-primary" />
-            <span>Pico da empresa: <strong>{c.answers.peak_hours_start} às {c.answers.peak_hours_end}</strong> (cobertura prioritária)</span>
+            <span>Pico informado: <strong>{c.answers.peak_hours_start} às {c.answers.peak_hours_end}</strong></span>
           </div>
         )}
       </div>
 
+      {/* Legenda de Cores por Turno */}
+      {c.answers.shifts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px]" aria-label="Legenda de turnos">
+          <span className="font-semibold text-muted-foreground">Turnos:</span>
+          {c.answers.shifts.map((sh) => {
+            const vis = shiftVisualMap.get(sh.id);
+            return (
+              <span
+                key={sh.id}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5',
+                  vis?.cell,
+                )}
+              >
+                <span className={cn('h-2 w-2 rounded-full', vis?.dot)} aria-hidden />
+                {vis?.isNight && <Moon className="h-3 w-3" aria-label="Noturno" />}
+                <span>
+                  {sh.name} ({sh.start}–{sh.end})
+                </span>
+              </span>
+            );
+          })}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-muted-foreground">
+            Folga
+          </span>
+        </div>
+      )}
+
       {/* Visão Mobile em Cards por Dia (< 640px) */}
-      <div className="sm:hidden space-y-3">
+      <div className="sm:hidden space-y-3 no-print">
         <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Selecionar dia da escala">
           {dates.map((d) => {
             const activeDay = dates.includes(mobileDate) ? mobileDate : (dates[0] || '');
@@ -321,21 +430,58 @@ export default function ScalePlanPreview({
         {(() => {
           const activeDay = dates.includes(mobileDate) ? mobileDate : (dates[0] || '');
           if (!activeDay) return <p className="text-xs text-muted-foreground">Nenhuma data para o filtro selecionado.</p>;
+          const dayCoverageRows = coverageForDate(c.answers, activeDay);
           return (
             <div className="space-y-2">
+              {dayCoverageRows.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 rounded-lg border border-border bg-muted/30 p-2 text-[11px]">
+                  {dayCoverageRows.map((row) => {
+                    const actual = summary.assignments.filter((a) => a.date === activeDay && a.shift_id === row.shift_id).length;
+                    const shiftName = c.answers.shifts.find((s) => s.id === row.shift_id)?.name || 'Turno';
+                    const ok = actual >= row.minimum;
+                    return (
+                      <span
+                        key={row.shift_id}
+                        className={cn(
+                          'rounded-full px-2 py-0.5 font-semibold',
+                          ok ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' : 'bg-destructive/15 text-destructive',
+                        )}
+                      >
+                        {shiftName}: {actual}/{row.minimum}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
               {employees.map((e) => {
                 const a = summary.assignments.find((x) => x.employee_id === e.id && x.date === activeDay);
                 const vacation = vacationOnDate(c.vacations || [], e.id, activeDay);
+                const stats = getEmployeeStats(e.id);
+                const shiftVis = a ? shiftVisualMap.get(a.shift_id) : undefined;
                 return (
                   <div key={e.id} className="rounded-lg border border-border bg-card p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <strong className="block text-sm font-medium text-foreground">{e.display_name}</strong>
-                        <span className="text-[11px] text-muted-foreground">{getEmpSector(e.id)}</span>
+                      <div className="min-w-0">
+                        <strong className="block text-sm font-medium text-foreground truncate">{e.display_name}</strong>
+                        <span className="block text-[11px] text-muted-foreground">
+                          {getEmpSector(e.id)} · {stats.workedDays}T · {stats.offDays}F
+                          {stats.sundaysWorked > 0 ? ` · ${stats.sundaysWorked} Dom` : ''} · {stats.workedHours}h
+                        </span>
                       </div>
-                      <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold', vacation ? 'bg-amber-500/15 text-amber-600' : a ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground')}>
-                        {vacation ? 'Férias' : a ? 'Escalado' : 'Folga'}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void copyIndividualWhatsApp(e)}
+                          title={`Copiar escala individual de ${e.display_name}`}
+                          aria-label={`Copiar escala de ${e.display_name}`}
+                          className="rounded border border-border p-1 text-muted-foreground hover:text-foreground"
+                        >
+                          {copiedEmpId === e.id ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        </button>
+                        <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold', vacation ? 'bg-amber-500/15 text-amber-600' : shiftVis ? shiftVis.cell : 'bg-muted text-muted-foreground')}>
+                          {vacation ? 'Férias' : a ? (shiftVis?.isNight ? 'Noturno' : 'Escalado') : 'Folga'}
+                        </span>
+                      </div>
                     </div>
                     <select
                       disabled={locked || Boolean(vacation)}
@@ -365,13 +511,13 @@ export default function ScalePlanPreview({
         })()}
       </div>
 
-      {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem) */}
-      <div className="hidden sm:block scale-crm-table overflow-x-auto border border-border rounded-lg">
+      {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem e impressão paisagem) */}
+      <div className="hidden sm:block print:block scale-crm-table overflow-x-auto border border-border rounded-lg">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-muted/40">
-              <th className="sticky left-0 bg-muted/90 backdrop-blur z-10 min-w-44 px-3 py-2 text-left font-semibold">
-                Colaborador / Setor
+              <th className="sticky left-0 bg-muted/90 backdrop-blur z-10 min-w-52 px-3 py-2 text-left font-semibold">
+                Colaborador / Resumo
               </th>
               {dates.map((d) => {
                 const dayIndex = (new Date(d + 'T12:00:00').getDay() + 6) % 7;
@@ -396,26 +542,57 @@ export default function ScalePlanPreview({
           <tbody>
             {employees.map((e) => {
               const sector = getEmpSector(e.id);
+              const stats = getEmployeeStats(e.id);
               return (
                 <tr key={e.id} className="hover:bg-muted/20 border-b border-border">
                   <td className="sticky left-0 bg-background/95 backdrop-blur z-10 px-3 py-2">
-                    <strong className="block font-medium">{e.display_name}</strong>
-                    <span className="text-[11px] text-muted-foreground">{sector}</span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="min-w-0">
+                        <strong className="block font-medium truncate">{e.display_name}</strong>
+                        <span className="block text-[11px] text-muted-foreground">{sector}</span>
+                        <span className="block text-[10px] font-mono text-muted-foreground mt-0.5">
+                          {stats.workedDays}T · {stats.offDays}F
+                          {stats.sundaysWorked > 0 ? ` · ${stats.sundaysWorked} Dom` : ''} · {stats.workedHours}h
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void copyIndividualWhatsApp(e)}
+                        title={`Copiar escala individual de ${e.display_name} para WhatsApp`}
+                        aria-label={`Copiar escala de ${e.display_name}`}
+                        className="no-print shrink-0 rounded border border-border/70 p-1 text-muted-foreground transition hover:border-primary hover:text-foreground"
+                      >
+                        {copiedEmpId === e.id ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
                   </td>
                   {dates.map((date) => {
                     const a = summary.assignments.find((x) => x.employee_id === e.id && x.date === date);
                     const vacation = vacationOnDate(c.vacations || [], e.id, date);
                     const isOff = !a && !vacation;
+                    const shiftVis = a ? shiftVisualMap.get(a.shift_id) : undefined;
+                    const assignedShift = shiftVis?.shift;
 
                     return (
                       <td key={date} className="p-1 text-center">
+                        <span className="hidden print:block text-[9px] leading-tight font-medium">
+                          {vacation
+                            ? 'Férias'
+                            : assignedShift
+                            ? `${assignedShift.name} (${assignedShift.start}–${assignedShift.end})`
+                            : 'Folga'}
+                        </span>
                         <select
                           disabled={locked || Boolean(vacation)}
                           aria-label={`${e.display_name} em ${date}`}
                           className={cn(
                             'text-xs w-full rounded border px-1.5 py-1 transition-colors',
                             isOff && 'bg-muted/50 text-muted-foreground border-transparent',
-                            a && 'bg-primary/10 border-primary/30 text-primary font-medium',
+                            a && (shiftVis?.cell || 'bg-primary/10 border-primary/30 text-primary font-medium'),
                             vacation && 'bg-amber-500/10 border-amber-500/30 text-amber-600'
                           )}
                           value={a?.shift_id || ''}
@@ -430,11 +607,14 @@ export default function ScalePlanPreview({
                           <option value="">{vacation ? 'Férias' : 'Folga'}</option>
                           {c.answers.shifts
                             .filter((s) => !c.answers.employee_shifts[e.id]?.length || c.answers.employee_shifts[e.id]?.includes(s.id))
-                            .map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name} ({s.start}–{s.end})
-                              </option>
-                            ))}
+                            .map((s) => {
+                              const vis = shiftVisualMap.get(s.id);
+                              return (
+                                <option key={s.id} value={s.id}>
+                                  {vis?.isNight ? '🌙 ' : ''}{s.name} ({s.start}–{s.end})
+                                </option>
+                              );
+                            })}
                         </select>
                       </td>
                     );
@@ -443,6 +623,50 @@ export default function ScalePlanPreview({
               );
             })}
           </tbody>
+          <tfoot aria-label="Cobertura por dia e turno">
+            <tr className="bg-muted/40 border-t-2 border-border">
+              <th className="sticky left-0 bg-muted/95 backdrop-blur z-10 px-3 py-2 text-left text-xs font-semibold">
+                Cobertura (real / mín.)
+              </th>
+              {dates.map((date) => {
+                const dayIdx = (new Date(`${date}T12:00:00`).getDay() + 6) % 7;
+                const isOpen = c.answers.operating_days.includes(dayIdx);
+                const covRows = isOpen ? coverageForDate(c.answers, date) : [];
+                return (
+                  <td key={date} className="px-1.5 py-1.5 align-top">
+                    {!isOpen || covRows.length === 0 ? (
+                      <span className="block text-center text-[10px] text-muted-foreground">Fechado</span>
+                    ) : (
+                      <div className="space-y-1">
+                        {covRows.map((row) => {
+                          const actual = summary.assignments.filter(
+                            (a) => a.date === date && a.shift_id === row.shift_id,
+                          ).length;
+                          const sh = c.answers.shifts.find((s) => s.id === row.shift_id);
+                          const shortName = (sh?.name || 'Turno').slice(0, 10);
+                          const met = actual >= row.minimum;
+                          return (
+                            <div
+                              key={row.shift_id}
+                              title={`${sh?.name || 'Turno'}: ${actual} escalado(s) / mínimo ${row.minimum}`}
+                              className={cn(
+                                'rounded px-1.5 py-0.5 text-[10px] font-mono text-center truncate',
+                                met
+                                  ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-destructive/15 text-destructive font-bold',
+                              )}
+                            >
+                              {shortName} {actual}/{row.minimum}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          </tfoot>
         </table>
       </div>
 
