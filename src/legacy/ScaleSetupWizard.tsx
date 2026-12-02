@@ -1,11 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, LayoutGrid, MessageCircle, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { completionIssues, setupAnswersSchema, WEEK_DAYS, type SetupAnswers, type SetupConfig } from '@/lib/scale-setup';
-import { getSegmentPreset } from '@/lib/scale-segments';
-import { readLatestScaleOnboardingSeed } from '@/lib/onboarding/onboarding-modules';
+import {
+  completionIssues,
+  defaultPrimaryShiftId,
+  setupAnswersSchema,
+  shiftDurationDetails,
+  WEEK_DAYS,
+  type SetupAnswers,
+  type SetupConfig,
+} from '@/lib/scale-setup';
 import { apiFetch } from './lib/api';
 import ScaleSetupFields, { type SetupEmployee } from './ScaleSetupFields';
 import ScalePreferenceEditor from './ScalePreferenceEditor';
@@ -20,7 +26,14 @@ export interface ScaleSetupWizardProps {
   onComplete: () => void;
 }
 
-const STEP_LABELS = ['Segmento e Horários', 'Período, Dias e Folgas', 'Setores, Turnos e Cobertura', 'Equipe e Preferências'] as const;
+const STEP_LABELS = [
+  'Segmento e Horários',
+  'Período, Dias e Folgas',
+  'Setores, Turnos e Cobertura',
+  'Equipe e Preferências',
+  'Revisar e Gerar',
+] as const;
+
 const questions = [
   'Qual o segmento e horários da sua empresa?',
   'Qual período deseja planejar e como funcionam as folgas?',
@@ -33,6 +46,28 @@ async function read<T>(path: string): Promise<T> {
   const body = await res.json();
   if (!res.ok) throw new Error(body.error || 'Não foi possível carregar.');
   return body.data;
+}
+
+function normalizeSelectedEmployeeShifts(a: SetupAnswers): SetupAnswers {
+  if (!a.shifts.length) return a;
+  const validIds = new Set(a.shifts.map((s) => s.id));
+  let changed = false;
+  const nextEmployeeShifts: SetupAnswers['employee_shifts'] = {};
+  for (const [empId, list] of Object.entries(a.employee_shifts)) {
+    const cleaned = Array.from(new Set(list.filter((id) => validIds.has(id))));
+    if (cleaned.length !== list.length) changed = true;
+    if (cleaned.length > 0) nextEmployeeShifts[empId] = cleaned;
+  }
+  for (const empId of a.employee_ids) {
+    if (!nextEmployeeShifts[empId] || nextEmployeeShifts[empId].length === 0) {
+      const primary = defaultPrimaryShiftId(a, empId);
+      if (primary) {
+        nextEmployeeShifts[empId] = [primary];
+        changed = true;
+      }
+    }
+  }
+  return changed ? { ...a, employee_shifts: nextEmployeeShifts } : a;
 }
 
 export default function ScaleSetupWizard(props: ScaleSetupWizardProps) {
@@ -50,11 +85,11 @@ export default function ScaleSetupWizard(props: ScaleSetupWizardProps) {
     queryFn: () => read<SetupEmployee[]>(`/scale/crm?company_id=${companyId}&unit_id=${unitId}`),
   });
   return (
-    <section className="scale-crm text-foreground max-w-3xl mx-auto py-6 px-3 sm:px-6">
+    <section className="scale-crm text-foreground max-w-3xl mx-auto pt-6 pb-0 px-3 sm:px-6">
       {query.isPending || team.isPending ? (
-        <p role="status">Preparando sua configuração…</p>
+        <p role="status" className="pb-6">Preparando sua configuração…</p>
       ) : query.error || team.error ? (
-        <div role="alert">
+        <div role="alert" className="pb-6">
           <p>Não foi possível carregar a configuração.</p>
           <p className="text-xs text-muted-foreground mb-3">{(query.error ?? team.error)?.message}</p>
           <Button
@@ -92,35 +127,58 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
   const qc = useQueryClient();
   const [mode, setMode] = useState<'visual' | 'chat'>('visual');
   const [answers, setAnswers] = useState(() => buildInitialAnswers(initial));
-  const [step, setStep] = useState(Math.min(initial?.step || 0, 3));
+  const [step, setStep] = useState(() => Math.max(0, Math.min(initial?.step ?? 0, 4)));
   const [version, setVersion] = useState(initial?.version || 0);
+  const versionRef = useRef(initial?.version || 0);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [review, setReview] = useState(false);
   const [preference, setPreference] = useState<string | null>(null);
   const [crm, setCrm] = useState(false);
 
-  async function save(a: SetupAnswers = answers, next = step, confirmed = false, preferenceConfirmed = false) {
+  const review = step === 4;
+
+  function clearAutosaveTimer() {
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+  }
+
+  function scrollDialogToTop() {
+    const dialog = headerRef.current?.closest('.scale-setup-dialog');
+    if (dialog && typeof dialog.scrollTo === 'function') {
+      dialog.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  async function save(a: SetupAnswers = answers, nextStep = step, confirmed = false, preferenceConfirmed = false) {
+    clearAutosaveTimer();
     setSaving(true);
     setError('');
     try {
-      const parsed = setupAnswersSchema.parse(a);
+      const normalized = normalizeSelectedEmployeeShifts(a);
+      const parsed = setupAnswersSchema.parse(normalized);
       const res = await apiFetch('/scale/setup', {
         method: 'POST',
         body: JSON.stringify({
           company_id: companyId,
           unit_id: unitId,
           answers: parsed,
-          step: next,
-          version,
+          step: nextStep,
+          version: versionRef.current,
           confirmed,
           preference_confirmed: preferenceConfirmed,
         }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || 'Não foi possível salvar.');
-      setVersion(body.data.version);
+      const nextVersion = typeof body?.data?.version === 'number' ? body.data.version : versionRef.current + 1;
+      versionRef.current = nextVersion;
+      setVersion(nextVersion);
+      if (normalized !== a) setAnswers(parsed);
       setDirty(false);
       await qc.invalidateQueries({ queryKey: ['scale-setup', companyId, unitId] });
       return true;
@@ -134,11 +192,12 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
 
   useEffect(() => {
     if (!dirty || saving || preference || crm || error) return;
-    const timer = setTimeout(() => {
+    autosaveTimerRef.current = setTimeout(() => {
+      autosaveTimerRef.current = null;
       void save();
     }, 1000);
-    return () => clearTimeout(timer);
-  }, [answers, dirty, saving, preference, crm, error]);
+    return clearAutosaveTimer;
+  }, [answers, dirty, saving, preference, crm, error, step, version]);
 
   const change = (a: SetupAnswers) => {
     setAnswers(a);
@@ -177,24 +236,32 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
   }
 
   const selected = employees.find((e) => e.id === preference);
+
   async function leave() {
     if (!dirty || (await save())) onClose();
   }
-  async function next() {
-    const nextStep = Math.min(step + 1, 3);
-    if (await save(answers, nextStep)) {
-      if (step === 3) setReview(true);
-      else setStep(nextStep);
+
+  async function goToStep(targetStep: number) {
+    const clamped = Math.max(0, Math.min(targetStep, 4));
+    if (clamped === step) return;
+    if (await save(answers, clamped, false)) {
+      setStep(clamped);
+      scrollDialogToTop();
     }
   }
+
+  async function next() {
+    await goToStep(step + 1);
+  }
+
   const issues = completionIssues(answers);
 
   return (
     <>
-      <header className="flex items-center justify-between gap-4 mb-4">
+      <header ref={headerRef} className="flex items-center justify-between gap-4 mb-4">
         <div>
           <span className="module-kicker">{companyName}</span>
-          <h3>{review && mode === 'visual' ? 'Revisar configuração' : 'Vamos configurar sua escala 5x2'}</h3>
+          <h3>{review && mode === 'visual' ? 'Revisar e Gerar escala 5x2' : 'Vamos configurar sua escala 5x2'}</h3>
         </div>
         <Button variant="ghost" size="icon" aria-label="Salvar e sair" disabled={saving} onClick={() => void leave()}>
           <X />
@@ -237,26 +304,79 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
       )}
 
       {mode === 'chat' ? (
-        <ScaleSetupChatMode
-          companyName={companyName}
-          answers={answers}
-          employees={employees}
-          saving={saving}
-          onChange={change}
-          onSaveNow={(a, st, conf) => save(a, st, Boolean(conf))}
-          onCreateEmployees={createEmployeesBatch}
-          onOpenCrmModal={() => setCrm(true)}
-          onSwitchToVisual={() => setMode('visual')}
-          onComplete={onComplete}
-        />
+        <div className="pb-6">
+          <ScaleSetupChatMode
+            companyName={companyName}
+            answers={answers}
+            employees={employees}
+            saving={saving}
+            onChange={change}
+            onSaveNow={(a, st, conf) => save(a, st, Boolean(conf))}
+            onCreateEmployees={createEmployeesBatch}
+            onOpenCrmModal={() => setCrm(true)}
+            onSwitchToVisual={() => setMode('visual')}
+            onComplete={onComplete}
+          />
+        </div>
       ) : (
         <>
-          <div className="flex justify-between text-sm text-muted-foreground mb-2">
-            <span>{review ? 'Etapa 5 de 5 — Revisão final' : `Etapa ${step + 1} de 5 — ${STEP_LABELS[step]}`}</span>
-          </div>
-          <div className="mb-8 h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={5} aria-valuenow={review ? 5 : step + 1} aria-label="Progresso da configuração">
-            <div className={cn('h-1 rounded-full bg-primary transition-all motion-reduce:transition-none', review ? 'w-full' : ['w-1/5', 'w-2/5', 'w-3/5', 'w-4/5'][step])} />
-          </div>
+          <nav aria-label="Etapas da configuração" className="mb-6">
+            <div className="flex justify-between text-sm text-muted-foreground mb-2">
+              <span>{`Etapa ${step + 1} de 5 — ${STEP_LABELS[step]}`}</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 mb-3">
+              {STEP_LABELS.map((label, idx) => {
+                const isCurrent = idx === step;
+                const isCompleted = idx < step;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    disabled={saving}
+                    aria-current={isCurrent ? 'step' : undefined}
+                    onClick={() => void goToStep(idx)}
+                    className={cn(
+                      'flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer disabled:opacity-60',
+                      isCurrent
+                        ? 'border-primary bg-primary text-primary-foreground font-semibold shadow-xs'
+                        : isCompleted
+                        ? 'border-primary/40 bg-primary/10 text-foreground hover:border-primary'
+                        : 'border-border bg-card text-muted-foreground hover:border-primary/60 hover:text-foreground',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold',
+                        isCurrent
+                          ? 'bg-primary-foreground/20 text-primary-foreground'
+                          : isCompleted
+                          ? 'bg-primary/20 text-primary'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {isCompleted ? <Check className="h-3 w-3" /> : idx + 1}
+                    </span>
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div
+              className="h-1 overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={5}
+              aria-valuenow={step + 1}
+              aria-label="Progresso da configuração"
+            >
+              <div
+                className={cn(
+                  'h-1 rounded-full bg-primary transition-all motion-reduce:transition-none',
+                  ['w-1/5', 'w-2/5', 'w-3/5', 'w-4/5', 'w-full'][step],
+                )}
+              />
+            </div>
+          </nav>
 
           {review ? (
             <div className="space-y-4">
@@ -292,7 +412,15 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
                 <div>
                   <dt className="text-muted-foreground">Turnos e cobertura</dt>
                   <dd>
-                    {answers.shifts.map((s) => `${s.name}: ${s.start}–${s.end}`).join('; ')} ({answers.coverage.length} regras de cobertura)
+                    {answers.shifts
+                      .map((s) => {
+                        const d = shiftDurationDetails(s.start, s.end, s.pause);
+                        return d.isNight
+                          ? `${s.name}: ${s.start}–${s.end} (${formatMinutesLabel(d.clockMinutes)} relógio / ${formatMinutesLabel(d.cltEquivalentMinutes)} CLT)`
+                          : `${s.name}: ${s.start}–${s.end}`;
+                      })
+                      .join('; ')}{' '}
+                    ({answers.coverage.length} regras de cobertura)
                   </dd>
                 </div>
                 <div>
@@ -323,37 +451,36 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
             </>
           )}
 
-          <footer className="flex flex-wrap items-center gap-3 mt-8 pt-5 border-t border-border">
+          <footer className="sticky bottom-0 z-20 -mx-3 sm:-mx-6 mt-8 flex flex-wrap items-center gap-3 border-t border-border bg-background/95 px-3 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/90 sm:px-6 shadow-[0_-4px_12px_-6px_rgba(0,0,0,0.12)]">
             <Button
               variant="ghost"
-              disabled={saving || (!review && step === 0)}
-              onClick={async () => {
-                if (review) {
-                  setReview(false);
-                  return;
-                }
-                const prev = Math.max(0, step - 1);
-                if (await save(answers, prev)) setStep(prev);
-              }}
+              disabled={saving || step === 0}
+              onClick={() => void goToStep(step - 1)}
             >
               <ArrowLeft />
               Voltar
             </Button>
             <div className="ml-auto flex flex-wrap justify-end gap-2">
-            <Button variant="outline" disabled={saving} onClick={() => void leave()}>
-              Salvar e sair
-            </Button>
-            <Button
-              disabled={saving || (review && issues.length > 0)}
-              onClick={async () => {
-                if (review) {
-                  if (await save(answers, 3, true)) onComplete();
-                } else await next();
-              }}
-            >
-              {review ? <Check /> : null}
-              {review ? 'Confirmar e planejar escala' : step === 3 ? 'Revisar configuração' : 'Confirmar e continuar'}
-            </Button>
+              <Button variant="outline" disabled={saving} onClick={() => void leave()}>
+                Salvar e sair
+              </Button>
+              <Button
+                disabled={saving || (review && issues.length > 0)}
+                onClick={async () => {
+                  if (review) {
+                    if (await save(answers, 4, true)) onComplete();
+                  } else {
+                    await next();
+                  }
+                }}
+              >
+                {review ? <Check /> : null}
+                {review
+                  ? 'Confirmar e ir gerar escala'
+                  : step === 3
+                  ? 'Ir para Etapa 5: Revisar'
+                  : 'Confirmar e continuar'}
+              </Button>
             </div>
           </footer>
         </>
@@ -386,10 +513,11 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
               });
               const body = await res.json();
               if (!res.ok) throw new Error(body.error);
-              // Auto-select the newly created employee and link available shifts
+              // Auto-select the newly created employee and link primary shift
               const newId = typeof body?.data === 'string' ? body.data : body?.data?.id;
               if (newId) {
-                const defaultShiftIds = answers.shifts.map((s) => s.id);
+                const primaryShift = defaultPrimaryShiftId(answers, newId);
+                const defaultShiftIds = primaryShift ? [primaryShift] : [];
                 const nextAnswers = {
                   ...answers,
                   employee_ids: Array.from(new Set([...answers.employee_ids, newId])),

@@ -73,23 +73,41 @@ export const DEFAULT_REGIMES: Record<string, EmployeeContractRegime> = {
 };
 
 /**
- * Calcula minutos trabalhados em janela noturna urbana (22h às 05h) e aplica a hora noturna reduzida CLT Art. 73 §1º (52m30s = fator 60/52.5).
+ * Calcula minutos trabalhados em janela noturna urbana (22h às 05h) e aplica a hora noturna reduzida CLT Art. 73 §1º (52m30s = fator 60/52.5),
+ * descontando o intervalo intrajornada (breakMinutes) centralizado no turno.
  */
-export function calculateNightReducedMinutes(startsAtIso: string, endsAtIso: string, timezone = 'America/Sao_Paulo'): { rawNightMinutes: number; reducedNightMinutes: number } {
+export function calculateNightReducedMinutes(
+  startsAtIso: string,
+  endsAtIso: string,
+  timezone = 'America/Sao_Paulo',
+  breakMinutes = 0,
+): { rawNightMinutes: number; reducedNightMinutes: number } {
   const startMs = Date.parse(startsAtIso);
   const endMs = Date.parse(endsAtIso);
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
     return { rawNightMinutes: 0, reducedNightMinutes: 0 };
   }
+  const totalGrossMinutes = (endMs - startMs) / 60_000;
+  const safeBreakMinutes = Math.max(0, Math.min(breakMinutes, totalGrossMinutes));
+  const breakStartMs = startMs + ((totalGrossMinutes - safeBreakMinutes) / 2) * 60_000;
+  const breakEndMs = breakStartMs + safeBreakMinutes * 60_000;
+
   let rawNightMinutes = 0;
-  // Split at exact minute boundaries, including partial first/last minutes.
+  // Split at exact minute boundaries and break boundaries, including partial first/last minutes.
   // Local night-window boundaries are whole minutes; never classify a bucket crossing them.
   for (let t = startMs; t < endMs;) {
-    const next = Math.min(endMs, (Math.floor(t / 60_000) + 1) * 60_000);
-    // Unit-local hour, independent of the server or browser timezone.
-    const h = Number(formatInTimeZone(t, timezone, 'H'));
-    if (h >= 22 || h < 5) {
-      rawNightMinutes += (next - t) / 60_000;
+    let next = Math.min(endMs, (Math.floor(t / 60_000) + 1) * 60_000);
+    if (safeBreakMinutes > 0) {
+      if (t < breakStartMs && breakStartMs < next) next = breakStartMs;
+      else if (t < breakEndMs && breakEndMs < next) next = breakEndMs;
+    }
+    const isBreakSlice = safeBreakMinutes > 0 && t >= breakStartMs && next <= breakEndMs;
+    if (!isBreakSlice) {
+      // Unit-local hour, independent of the server or browser timezone.
+      const h = Number(formatInTimeZone(t, timezone, 'H'));
+      if (h >= 22 || h < 5) {
+        rawNightMinutes += (next - t) / 60_000;
+      }
     }
     t = next;
   }
@@ -292,11 +310,18 @@ export function auditUnionCompliance(
   });
 
   // 3.5. Hora Noturna Reduzida (CLT Art. 73 §1º — 22h às 05h, 52m30s)
+  const formatHM = (mins: number) => {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `${h}h ${String(m).padStart(2, '0')}min` : `${h}h`;
+  };
   const nightWorkers: string[] = [];
+  let totalRawNightMin = 0;
   let totalReducedNightMin = 0;
   for (const a of assignments) {
-    const night = calculateNightReducedMinutes(a.starts_at, a.ends_at, timezone);
+    const night = calculateNightReducedMinutes(a.starts_at, a.ends_at, timezone, a.break_minutes);
     if (night.rawNightMinutes > 0) {
+      totalRawNightMin += night.rawNightMinutes;
       totalReducedNightMin += night.reducedNightMinutes;
       const emp = employees.find((e) => e.id === a.employee_id);
       if (emp && !nightWorkers.includes(emp.display_name)) {
@@ -311,7 +336,7 @@ export function auditUnionCompliance(
       title: 'Hora Noturna Reduzida (22h–05h · 52m30s)',
       status: 'warning',
       lawArticle: 'CLT Art. 73 §1º',
-      description: `${nightWorkers.length} colaborador(es) em horário noturno (${(totalReducedNightMin / 60).toFixed(1)}h fictas reduzidas). Aplicar adicional noturno (mín. 20% urbano) e conferir CCT.`,
+      description: `${nightWorkers.length} colaborador(es) em horário noturno (${formatHM(totalRawNightMin)} no relógio → ${formatHM(totalReducedNightMin)} equiv. CLT, intervalo descontado). Aplicar adicional noturno (mín. 20% urbano) e conferir CCT.`,
       affectedEmployees: nightWorkers,
     });
   }

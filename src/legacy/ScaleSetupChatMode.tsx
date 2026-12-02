@@ -523,7 +523,7 @@ export default function ScaleSetupChatMode({
               type="button"
               disabled={saving || issues.length > 0}
               onClick={async () => {
-                if (await onSaveNow(answers, 3, true)) onComplete();
+                if (await onSaveNow(answers, 4, true)) onComplete();
               }}
             >
               <Check className="h-4 w-4 mr-1" /> Confirmar e gerar escala 5x2

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Copy, HelpCircle, Search, Moon, Pencil, Plus, Trash2, Sparkles, Clock, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { WEEK_DAYS, shiftMinutes, type SetupAnswers } from '@/lib/scale-setup';
+import { WEEK_DAYS, defaultPrimaryShiftId, resolveEmployeeShiftIds, shiftDurationDetails, type SetupAnswers } from '@/lib/scale-setup';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
@@ -321,7 +321,8 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
 
   const effectiveSector = answers.sectors.includes(draft.sector) ? draft.sector : answers.sectors[0] || '';
   const pauseNum = Math.max(0, Math.min(240, parseInt(draft.pauseStr, 10) || 0));
-  const minutes = shiftMinutes(draft.start, draft.end, pauseNum);
+  const draftDetails = shiftDurationDetails(draft.start, draft.end, pauseNum);
+  const minutes = draftDetails.clockMinutes;
 
   function startEdit(s: SetupAnswers['shifts'][number]) {
     setEditingId(s.id);
@@ -375,7 +376,7 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
   return (
     <div className="space-y-4">
       {answers.shifts.map((s) => {
-        const isNight = s.end < s.start || s.start >= '22:00' || s.end <= '05:00';
+        const details = shiftDurationDetails(s.start, s.end, s.pause);
         const isEditingThis = editingId === s.id;
         return (
           <div
@@ -387,14 +388,25 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
           >
             <span>
               <strong>{s.name}</strong> · {s.sector}
-              {isNight && (
+              {details.isNight && (
                 <span className="ml-2 inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
                   <Moon className="h-3 w-3" />
-                  Noturno{s.end < s.start ? ' · Meia-noite' : ''}
+                  Noturno{details.crossesMidnight ? ' · Meia-noite' : ''}
                 </span>
               )}
               <small className="block text-muted-foreground">
-                {s.start}–{s.end} · {s.pause} min de intervalo ({formatHoursMinutes(shiftMinutes(s.start, s.end, s.pause))} de trabalho)
+                {s.start}–{s.end}
+                {details.crossesMidnight ? ' (dia seguinte)' : ''} · {s.pause} min de intervalo ·{' '}
+                {details.isNight ? (
+                  <>
+                    {formatHoursMinutes(details.clockMinutes)} no relógio ·{' '}
+                    <strong className="font-medium text-foreground">
+                      {formatHoursMinutes(details.cltEquivalentMinutes)} equiv. CLT Art. 73 §1º (52m30s)
+                    </strong>
+                  </>
+                ) : (
+                  `${formatHoursMinutes(details.clockMinutes)} de trabalho`
+                )}
               </small>
             </span>
             <div className="flex items-center gap-1">
@@ -434,10 +446,16 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
                 aria-label={`Remover turno ${s.name}`}
                 onClick={() => {
                   if (editingId === s.id) cancelEdit();
+                  const nextEmployeeShifts: SetupAnswers['employee_shifts'] = {};
+                  for (const [empId, shiftIds] of Object.entries(answers.employee_shifts)) {
+                    const remaining = shiftIds.filter((id) => id !== s.id);
+                    if (remaining.length > 0) nextEmployeeShifts[empId] = remaining;
+                  }
                   onChange({
                     ...answers,
                     shifts: answers.shifts.filter((x) => x.id !== s.id),
                     coverage: answers.coverage.filter((c) => c.shift_id !== s.id),
+                    employee_shifts: nextEmployeeShifts,
                   });
                 }}
               >
@@ -503,9 +521,21 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
           </label>
         </div>
         <p className="text-sm text-muted-foreground">
-          {minutes > 0
-            ? `${formatHoursMinutes(minutes)} de trabalho${draft.end < draft.start ? ' · saída no dia seguinte' : ''}`
-            : 'Confira os horários e o intervalo.'}
+          {draftDetails.clockMinutes > 0 ? (
+            draftDetails.isNight ? (
+              <>
+                {formatHoursMinutes(draftDetails.clockMinutes)} no relógio
+                {draftDetails.crossesMidnight ? ' · atravessa meia-noite' : ''} ·{' '}
+                <strong className="font-medium text-foreground">
+                  {formatHoursMinutes(draftDetails.cltEquivalentMinutes)} equiv. CLT Art. 73 §1º (hora noturna reduzida 52m30s)
+                </strong>
+              </>
+            ) : (
+              `${formatHoursMinutes(draftDetails.clockMinutes)} de trabalho`
+            )
+          ) : (
+            'Confira os horários e o intervalo.'
+          )}
         </p>
         <Button type="button" variant={editingId ? 'default' : 'outline'} disabled={!draft.name.trim() || !effectiveSector || minutes <= 0} onClick={saveDraft}>
           {editingId ? <Check className="h-4 w-4 mr-1" /> : <Plus className="h-4 w-4 mr-1" />}
@@ -896,21 +926,28 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
   if (step === 3) {
     const linkShiftsFor = (ids: string[], configs = a.employees_config) => {
       const nextShifts = { ...a.employee_shifts };
+      const validIds = new Set(a.shifts.map((s) => s.id));
       for (const id of ids) {
-        if (nextShifts[id] && nextShifts[id].length > 0) continue;
-        const firstShift = a.shifts[0];
-        if (!firstShift) continue;
-        const sector = configs[id]?.sector || a.sectors[0] || 'Geral';
-        const sectorMatches = a.shifts.filter((s) => s.sector === sector).map((s) => s.id);
-        nextShifts[id] = sectorMatches.length > 0 ? sectorMatches : [firstShift.id];
+        const currentValid = (nextShifts[id] || []).filter((shiftId) => validIds.has(shiftId));
+        if (currentValid.length > 0) {
+          nextShifts[id] = currentValid;
+          continue;
+        }
+        const primary = defaultPrimaryShiftId({ shifts: a.shifts, sectors: a.sectors, employees_config: configs }, id);
+        if (primary) nextShifts[id] = [primary];
       }
       return nextShifts;
+    };
+
+    const formatShiftOption = (s: SetupAnswers['shifts'][number]) => {
+      const details = shiftDurationDetails(s.start, s.end, s.pause);
+      return `${s.name} (${s.start}–${s.end} · ${s.sector}${details.isNight ? ' · Noturno' : ''})`;
     };
 
     return (
       <div className="space-y-4">
         <p className="text-muted-foreground">
-          Selecione os colaboradores, defina setor, regime e clique em "Preferência de folga" apenas se alguém tiver preferência (é totalmente opcional):
+          Selecione os colaboradores, defina setor, regime, turno principal e clique em "Preferência de folga" apenas se alguém tiver preferência (é totalmente opcional):
           <HelpTip text="Você NÃO precisa preencher preferência de folga para ninguém. Só clique no botão se algum colaborador pedir um dia específico." />
         </p>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -969,6 +1006,29 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                 ? pref.days.map((d) => WEEK_DAYS[d]?.slice(0, 3)).join(pref.mode === 'pair' ? ' + ' : ' / ')
                 : '';
 
+              const assignedShifts = resolveEmployeeShiftIds(a, e.id);
+              const primaryShiftId = assignedShifts[0] || '';
+              const extraShifts = assignedShifts.slice(1);
+              const worksMultipleShifts = assignedShifts.length > 1;
+              const remainingShifts = a.shifts.filter((s) => !assignedShifts.includes(s.id));
+
+              const updateEmployeeShifts = (nextList: string[]) => {
+                const deduped = Array.from(new Set(nextList.filter((id) => a.shifts.some((s) => s.id === id))));
+                onChange({
+                  ...a,
+                  employee_shifts: {
+                    ...a.employee_shifts,
+                    [e.id]: deduped,
+                  },
+                });
+              };
+
+              const pickNextShiftId = (currentIds: string[]) => {
+                const candidates = a.shifts.filter((s) => !currentIds.includes(s.id));
+                const sameSector = candidates.find((s) => s.sector === empConfig.sector);
+                return sameSector?.id ?? candidates[0]?.id ?? null;
+              };
+
               return (
                 <div key={e.id} className="px-3 py-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1008,9 +1068,13 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                           onChange={(ev) => {
                             const sector = ev.target.value;
                             const nextConfigs = { ...a.employees_config, [e.id]: { ...empConfig, sector } };
-                            const sectorMatches = a.shifts.filter((s) => s.sector === sector).map((s) => s.id);
-                            const nextShifts =
-                              sectorMatches.length > 0 ? { ...a.employee_shifts, [e.id]: sectorMatches } : a.employee_shifts;
+                            const firstSectorShift = a.shifts.find((s) => s.sector === sector);
+                            const currentPrimaryShift = a.shifts.find((s) => s.id === primaryShiftId);
+                            let nextShifts = a.employee_shifts;
+                            if (firstSectorShift && currentPrimaryShift?.sector !== sector) {
+                              const deduped = Array.from(new Set([firstSectorShift.id, ...extraShifts.filter((id) => id !== firstSectorShift.id)]));
+                              nextShifts = { ...a.employee_shifts, [e.id]: deduped };
+                            }
                             onChange({ ...a, employees_config: nextConfigs, employee_shifts: nextShifts });
                           }}
                         >
@@ -1049,6 +1113,146 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                           ))}
                         </select>
                       </label>
+
+                      <label className="text-xs sm:col-span-2">
+                        Turno principal:
+                        <select
+                          aria-label={`Turno principal de ${e.display_name}`}
+                          className="admin-select w-full mt-1 text-xs"
+                          value={primaryShiftId}
+                          disabled={a.shifts.length === 0}
+                          onChange={(ev) => {
+                            const nextPrimary = ev.target.value;
+                            if (!nextPrimary) return;
+                            const existingIdx = assignedShifts.indexOf(nextPrimary);
+                            if (existingIdx > 0 && primaryShiftId) {
+                              const nextList = [...assignedShifts];
+                              nextList[0] = nextPrimary;
+                              nextList[existingIdx] = primaryShiftId;
+                              updateEmployeeShifts(nextList);
+                            } else {
+                              updateEmployeeShifts([nextPrimary, ...extraShifts.filter((id) => id !== nextPrimary)]);
+                            }
+                          }}
+                        >
+                          {a.shifts.length === 0 ? (
+                            <option value="">Cadastre turnos na Etapa 3</option>
+                          ) : (
+                            a.shifts.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {formatShiftOption(s)}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </label>
+
+                      <div className="sm:col-span-2 rounded-md border border-border/70 bg-muted/20 p-2.5 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-foreground">
+                            Trabalha em mais de um turno?
+                          </span>
+                          <div className="inline-flex gap-1" role="group" aria-label={`Trabalha em mais de um turno — ${e.display_name}`}>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={!worksMultipleShifts ? 'default' : 'outline'}
+                              aria-pressed={!worksMultipleShifts}
+                              className="h-7 px-2.5 text-xs"
+                              onClick={() => {
+                                if (primaryShiftId) updateEmployeeShifts([primaryShiftId]);
+                              }}
+                            >
+                              Não
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={worksMultipleShifts ? 'default' : 'outline'}
+                              aria-pressed={worksMultipleShifts}
+                              disabled={a.shifts.length < 2}
+                              className="h-7 px-2.5 text-xs"
+                              onClick={() => {
+                                if (worksMultipleShifts) return;
+                                const base = primaryShiftId ? [primaryShiftId] : [];
+                                const nextId = pickNextShiftId(base);
+                                if (nextId) updateEmployeeShifts([...base, nextId]);
+                              }}
+                            >
+                              Sim
+                            </Button>
+                          </div>
+                        </div>
+
+                        {a.shifts.length < 2 && (
+                          <p className="text-[11px] text-muted-foreground">
+                            Cadastre pelo menos 2 turnos na Etapa 3 para vincular turnos extras.
+                          </p>
+                        )}
+
+                        {worksMultipleShifts && (
+                          <div className="space-y-2 pt-1">
+                            {extraShifts.map((shiftId, extraIdx) => {
+                              const slotNumber = extraIdx + 2;
+                              const usedByOtherSlots = new Set(assignedShifts.filter((_, idx) => idx !== extraIdx + 1));
+                              const slotOptions = a.shifts.filter((s) => s.id === shiftId || !usedByOtherSlots.has(s.id));
+                              return (
+                                <div key={`${e.id}-extra-${slotNumber}`} className="flex items-end gap-2">
+                                  <label className="text-xs flex-1">
+                                    {slotNumber}º turno:
+                                    <select
+                                      aria-label={`${slotNumber}º turno de ${e.display_name}`}
+                                      className="admin-select w-full mt-1 text-xs"
+                                      value={shiftId}
+                                      onChange={(ev) => {
+                                        const chosen = ev.target.value;
+                                        if (!chosen) return;
+                                        const nextList = [...assignedShifts];
+                                        nextList[extraIdx + 1] = chosen;
+                                        updateEmployeeShifts(nextList);
+                                      }}
+                                    >
+                                      {slotOptions.map((s) => (
+                                        <option key={s.id} value={s.id}>
+                                          {formatShiftOption(s)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                  <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-8 w-8 shrink-0"
+                                    title={`Remover ${slotNumber}º turno`}
+                                    aria-label={`Remover ${slotNumber}º turno de ${e.display_name}`}
+                                    onClick={() => {
+                                      const nextList = assignedShifts.filter((_, idx) => idx !== extraIdx + 1);
+                                      updateEmployeeShifts(nextList);
+                                    }}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                                  </Button>
+                                </div>
+                              );
+                            })}
+                            {remainingShifts.length > 0 && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={() => {
+                                  const nextId = pickNextShiftId(assignedShifts);
+                                  if (nextId) updateEmployeeShifts([...assignedShifts, nextId]);
+                                }}
+                              >
+                                + Adicionar outro turno
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

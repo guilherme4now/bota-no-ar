@@ -84,4 +84,22 @@ describe('Scale audit regressions', () => {
     expect(employeeEffectiveLimits(employee, weekDates('2026-11-23'), c, 0).requiredWorkdays).toBe(6);
     expect(employeeEffectiveLimits(employee, weekDates('2026-11-30'), c, 1).requiredWorkdays).toBe(4);
   });
+  it('discounts break_minutes in calculateNightReducedMinutes and night compliance audit for Portaria 22:36–05:00', () => {
+    const c = context();
+    const portaria = { id: shift, name: 'Portaria', sector: 'Operação', start: '22:36', end: '05:00', pause: 60 };
+    const assignment = makeAssignment(employee, portaria, '2026-11-23', c.timezone);
+    const night = calculateNightReducedMinutes(assignment.starts_at, assignment.ends_at, c.timezone, assignment.break_minutes);
+    expect(night.rawNightMinutes).toBe(324);
+    expect(night.reducedNightMinutes).toBe(370);
+
+    // Daytime shift ending 30 min after 22h keeps its 30 night minutes when break occurs in daytime
+    const evening = makeAssignment(employee, { id: shift, name: 'Tarde', sector: 'Operação', start: '14:00', end: '22:30', pause: 60 }, '2026-11-23', c.timezone);
+    expect(calculateNightReducedMinutes(evening.starts_at, evening.ends_at, c.timezone, evening.break_minutes).rawNightMinutes).toBe(30);
+
+    const report = auditUnionCompliance([assignment], weekDates('2026-11-23'), c.employees, {}, c.rules, { timezone: c.timezone });
+    const nightCheck = report.checks.find((chk) => chk.id === 'night_reduced_hour');
+    expect(nightCheck).toBeDefined();
+    expect(nightCheck?.description).toContain('5h 24min no relógio');
+    expect(nightCheck?.description).toContain('6h 10min equiv. CLT');
+  });
 });

@@ -21,6 +21,53 @@ export function shiftMinutes(start: string, end: string, pause: number): number 
  const duration = (minute(end)-minute(start)+1440)%1440;
  return duration-pause;
 }
+export interface ShiftDurationDetails {
+ grossMinutes: number;
+ clockMinutes: number;
+ rawNightMinutes: number;
+ reducedNightMinutes: number;
+ cltEquivalentMinutes: number;
+ crossesMidnight: boolean;
+ isNight: boolean;
+}
+/**
+ * Calcula duração líquida no relógio e equivalente CLT Art. 73 §1º (hora noturna urbana 22h–05h de 52m30s),
+ * descontando o intervalo intrajornada (pause) centralizado no turno.
+ */
+export function shiftDurationDetails(start: string, end: string, pause: number): ShiftDurationDetails {
+ const parse = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+ const startMin = parse(start);
+ const endMin = parse(end);
+ if (!Number.isFinite(startMin) || !Number.isFinite(endMin)) {
+  return { grossMinutes: 0, clockMinutes: 0, rawNightMinutes: 0, reducedNightMinutes: 0, cltEquivalentMinutes: 0, crossesMidnight: false, isNight: false };
+ }
+ const crossesMidnight = endMin < startMin;
+ const grossMinutes = (endMin - startMin + 1440) % 1440;
+ const safePause = Math.max(0, pause);
+ const clockMinutes = grossMinutes - safePause;
+ if (grossMinutes <= 0 || clockMinutes <= 0) {
+  return { grossMinutes, clockMinutes, rawNightMinutes: 0, reducedNightMinutes: 0, cltEquivalentMinutes: Math.max(0, clockMinutes), crossesMidnight, isNight: false };
+ }
+ const breakStart = startMin + (grossMinutes - safePause) / 2;
+ const breakEnd = breakStart + safePause;
+ const workedSegments: Array<[number, number]> = safePause > 0
+  ? [[startMin, breakStart], [breakEnd, startMin + grossMinutes]]
+  : [[startMin, startMin + grossMinutes]];
+ // Janelas noturnas urbanas (22h–05h) ao longo de 48h para cobrir turnos que atravessam a meia-noite.
+ const nightWindows: Array<[number, number]> = [[0, 300], [1320, 1740], [2760, 3180]];
+ let rawNightExact = 0;
+ for (const [segStart, segEnd] of workedSegments) {
+  for (const [winStart, winEnd] of nightWindows) {
+   const overlapStart = Math.max(segStart, winStart);
+   const overlapEnd = Math.min(segEnd, winEnd);
+   if (overlapEnd > overlapStart) rawNightExact += overlapEnd - overlapStart;
+  }
+ }
+ const rawNightMinutes = Math.round(rawNightExact);
+ const reducedNightMinutes = Math.round(rawNightExact * (60 / 52.5));
+ const cltEquivalentMinutes = (clockMinutes - rawNightMinutes) + reducedNightMinutes;
+ return { grossMinutes, clockMinutes, rawNightMinutes, reducedNightMinutes, cltEquivalentMinutes, crossesMidnight, isNight: rawNightMinutes > 0 };
+}
 export const setupAnswersSchema = z.object({
  model: z.enum(['5x2','unsure','other']).default('5x2'), operating_days: days.default([0,1,2,3,4]), holidays: z.boolean().default(false),
  planning_mode: z.enum(['month','week']).default('month'),
@@ -71,4 +118,22 @@ export function completionIssues(a: SetupAnswers): string[] {
  if(!a.shifts.length) issues.push('Inclua pelo menos um turno.');
  if(a.shifts.some(s=>!a.sectors.includes(s.sector))) issues.push('Vincule cada turno a um setor selecionado.');
  return issues;
+}
+export function defaultPrimaryShiftId(a: Pick<SetupAnswers, 'shifts' | 'sectors' | 'employees_config'>, employeeId: string): string | null {
+ if (!a.shifts.length) return null;
+ const sector = a.employees_config?.[employeeId]?.sector || a.sectors[0] || '';
+ const match = a.shifts.find((s) => s.sector === sector);
+ return match?.id ?? a.shifts[0]?.id ?? null;
+}
+export function resolveEmployeeShiftIds(a: Pick<SetupAnswers, 'shifts' | 'sectors' | 'employees_config' | 'employee_shifts'>, employeeId: string): string[] {
+ const validIds = new Set(a.shifts.map((s) => s.id));
+ const seen = new Set<string>();
+ const existing = (a.employee_shifts?.[employeeId] || []).filter((id) => {
+  if (!validIds.has(id) || seen.has(id)) return false;
+  seen.add(id);
+  return true;
+ });
+ if (existing.length > 0) return existing;
+ const fallback = defaultPrimaryShiftId(a, employeeId);
+ return fallback ? [fallback] : [];
 }

@@ -1,0 +1,223 @@
+import { useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { setupAnswersSchema, type SetupAnswers } from '../lib/scale-setup';
+import ScaleSetupFields, { type SetupEmployee } from '../legacy/ScaleSetupFields';
+import ScaleSetupWizard from '../legacy/ScaleSetupWizard';
+
+const mockApiFetch = vi.fn();
+vi.mock('../legacy/lib/api', () => ({
+  apiFetch: (...args: unknown[]) => mockApiFetch(...args),
+}));
+
+const companyId = '11111111-1111-4111-8111-111111111111';
+const unitId = '22222222-2222-4222-8222-222222222222';
+const empId = '33333333-3333-4333-8333-333333333333';
+const shift1 = '44444444-4444-4444-8444-444444444444';
+const shift2 = '55555555-5555-4555-8555-555555555555';
+const shift3 = '66666666-6666-4666-8666-666666666666';
+
+const sampleEmployees: SetupEmployee[] = [
+  { id: empId, display_name: 'Carlos Porteiro', job_title: 'Porteiro', active: true, phone: null, sector: 'Portaria' },
+];
+
+function buildSampleAnswers(): SetupAnswers {
+  return setupAnswersSchema.parse({
+    model: '5x2',
+    sectors: ['Portaria', 'Recepção'],
+    jobs: ['Porteiro'],
+    operating_days: [0, 1, 2, 3, 4],
+    shifts: [
+      { id: shift1, name: 'Portaria Noite', sector: 'Portaria', start: '22:36', end: '05:00', pause: 60 },
+      { id: shift2, name: 'Portaria Manhã', sector: 'Portaria', start: '07:00', end: '16:00', pause: 60 },
+      { id: shift3, name: 'Recepção Tarde', sector: 'Recepção', start: '13:00', end: '22:00', pause: 60 },
+    ],
+    coverage: [0, 1, 2, 3, 4].flatMap((day) => [
+      { day, shift_id: shift1, minimum: 1, ideal: 1 },
+      { day, shift_id: shift2, minimum: 1, ideal: 1 },
+      { day, shift_id: shift3, minimum: 1, ideal: 1 },
+    ]),
+    employee_ids: [empId],
+    employee_shifts: { [empId]: [shift1] },
+    employees_config: { [empId]: { sector: 'Portaria', regime: '5x2_8h', daily_hours: 8, weekly_hours: 40 } },
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  mockApiFetch.mockReset();
+});
+
+describe('ScaleSetupFields — night shift CLT display and Step 4 multi-shift assignment', () => {
+  it('shows clock duration and CLT Art. 73 §1º reduced night hour for Portaria 22:36–05:00', () => {
+    const answers = buildSampleAnswers();
+    render(
+      <ScaleSetupFields
+        step={2}
+        answers={answers}
+        employees={sampleEmployees}
+        onChange={vi.fn()}
+        onCrm={vi.fn()}
+        onPreference={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/5h 24min no relógio/)).toBeInTheDocument();
+    expect(screen.getByText(/6h 10min equiv\. CLT Art\. 73 §1º \(52m30s\)/)).toBeInTheDocument();
+  });
+
+  it('allows choosing primary shift, toggling multi-shift (Não/Sim), adding 2º and 3º shifts, and collapsing back to single shift', () => {
+    let latest = buildSampleAnswers();
+    function Harness() {
+      const [answers, setAnswers] = useState(latest);
+      return (
+        <ScaleSetupFields
+          step={3}
+          answers={answers}
+          employees={sampleEmployees}
+          onChange={(next) => {
+            latest = next;
+            setAnswers(next);
+          }}
+          onCrm={vi.fn()}
+          onPreference={vi.fn()}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    const primarySelect = screen.getByLabelText('Turno principal de Carlos Porteiro');
+    expect(primarySelect).toHaveValue(shift1);
+    expect(screen.getByText('Trabalha em mais de um turno?')).toBeInTheDocument();
+    expect(screen.queryByLabelText('2º turno de Carlos Porteiro')).not.toBeInTheDocument();
+
+    // Toggle "Sim" -> opens 2º turno and updates employee_shifts
+    fireEvent.click(screen.getByRole('button', { name: 'Sim' }));
+    expect(screen.getByLabelText('2º turno de Carlos Porteiro')).toHaveValue(shift2);
+    expect(latest.employee_shifts[empId]).toEqual([shift1, shift2]);
+
+    // Click "+ Adicionar outro turno" -> opens 3º turno
+    fireEvent.click(screen.getByRole('button', { name: '+ Adicionar outro turno' }));
+    expect(screen.getByLabelText('3º turno de Carlos Porteiro')).toHaveValue(shift3);
+    expect(latest.employee_shifts[empId]).toEqual([shift1, shift2, shift3]);
+
+    // Change primary shift to shift2 -> swaps with 2º turno without duplicates
+    fireEvent.change(primarySelect, { target: { value: shift2 } });
+    expect(latest.employee_shifts[empId]).toEqual([shift2, shift1, shift3]);
+
+    // Toggle "Não" -> collapses back to primary shift only
+    fireEvent.click(screen.getByRole('button', { name: 'Não' }));
+    expect(screen.queryByLabelText('2º turno de Carlos Porteiro')).not.toBeInTheDocument();
+    expect(latest.employee_shifts[empId]).toEqual([shift2]);
+  });
+});
+
+describe('ScaleSetupWizard — Step 4 to Step 5 navigation, top 5-step bar, and sticky footer', () => {
+  function setupApiMocks(initialStep: number) {
+    const savedBodies: Array<{ step?: number; confirmed?: boolean }> = [];
+    let version = 1;
+    mockApiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/scale/setup') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: '99999999-9999-4999-8999-999999999999',
+              company_id: companyId,
+              unit_id: unitId,
+              status: 'draft',
+              step: initialStep,
+              version,
+              answers: buildSampleAnswers(),
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (path.startsWith('/scale/crm')) {
+        return new Response(JSON.stringify({ data: sampleEmployees }), { status: 200 });
+      }
+      if (path === '/scale/setup' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { step?: number; confirmed?: boolean };
+        savedBodies.push(body);
+        version += 1;
+        return new Response(JSON.stringify({ data: { version } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: 'Unexpected path' }), { status: 404 });
+    });
+    return savedBodies;
+  }
+
+  it('saves step=4 when moving from Step 4 to Step 5 via sticky footer button and confirms with step=4', async () => {
+    const savedBodies = setupApiMocks(3);
+    const onComplete = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ScaleSetupWizard
+          companyId={companyId}
+          unitId={unitId}
+          companyName="Condomínio Central"
+          onClose={vi.fn()}
+          onComplete={onComplete}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Top 5-step clickable bar is visible
+    const nav = await screen.findByRole('navigation', { name: 'Etapas da configuração' });
+    expect(nav.querySelectorAll('button')).toHaveLength(5);
+    expect(screen.getByText('Etapa 4 de 5 — Equipe e Preferências')).toBeInTheDocument();
+
+    // Footer is sticky and shows "Ir para Etapa 5: Revisar"
+    const nextBtn = screen.getByRole('button', { name: 'Ir para Etapa 5: Revisar' });
+    expect(nextBtn.closest('footer')?.className).toContain('sticky');
+
+    fireEvent.click(nextBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Etapa 5 de 5 — Revisar e Gerar')).toBeInTheDocument();
+    });
+    expect(savedBodies[0]?.step).toBe(4);
+    expect(savedBodies[0]?.confirmed).toBe(false);
+
+    // Step 5 sticky footer button says "Confirmar e ir gerar escala"
+    const confirmBtn = screen.getByRole('button', { name: 'Confirmar e ir gerar escala' });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+    expect(savedBodies[1]?.step).toBe(4);
+    expect(savedBodies[1]?.confirmed).toBe(true);
+  });
+
+  it('opens directly on Step 5 when draft has step=4 and lets user jump across steps via top bar', async () => {
+    const savedBodies = setupApiMocks(4);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ScaleSetupWizard
+          companyId={companyId}
+          unitId={unitId}
+          companyName="Condomínio Central"
+          onClose={vi.fn()}
+          onComplete={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Etapa 5 de 5 — Revisar e Gerar')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirmar e ir gerar escala' })).toBeInTheDocument();
+
+    // Jump directly to Step 3 via top bar
+    fireEvent.click(screen.getByRole('button', { name: /Setores, Turnos e Cobertura/ }));
+    await waitFor(() => {
+      expect(screen.getByText('Etapa 3 de 5 — Setores, Turnos e Cobertura')).toBeInTheDocument();
+    });
+    expect(savedBodies[0]?.step).toBe(2);
+  });
+});
