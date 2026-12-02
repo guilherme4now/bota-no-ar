@@ -1,4 +1,6 @@
+import { formatInTimeZone } from 'date-fns-tz';
 import type { PlanAssignment } from './scale-planning';
+import { shiftDurationDetails } from './scale-setup';
 
 export type HolidayScope = 'nacional' | 'estadual' | 'municipal' | 'comemorativa' | 'empresa';
 
@@ -22,18 +24,54 @@ export function getNationalHolidaysBR(year: number): HolidayItem[] {
   ];
 }
 
+function formatHM(totalMinutes: number): string {
+  const safe = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return m > 0 ? `${h}h ${String(m).padStart(2, '0')}min` : `${h}h`;
+}
+
+export interface CsvExportOptions {
+  shiftNames?: Map<string, string>;
+  timezone?: string;
+}
+
+export function buildScaleAssignmentsCsv(
+  assignments: PlanAssignment[],
+  employeeNames: Map<string, string>,
+  options: CsvExportOptions = {},
+): string {
+  const timezone = options.timezone || 'America/Sao_Paulo';
+  const shiftNames = options.shiftNames;
+  const header = 'Data;Colaborador;Turno;Entrada;Saida;Intervalo_min;Duracao_Relogio;Equiv_CLT_Noturno';
+  const sorted = [...assignments].sort((a, b) =>
+    a.date.localeCompare(b.date) ||
+    a.starts_at.localeCompare(b.starts_at) ||
+    (employeeNames.get(a.employee_id) || a.employee_id).localeCompare(employeeNames.get(b.employee_id) || b.employee_id),
+  );
+  const rows = sorted.map((a) => {
+    const dateBr = /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date.split('-').reverse().join('/') : a.date;
+    const name = (employeeNames.get(a.employee_id) || a.employee_id).replace(/[;\r\n]+/g, ' ');
+    const shiftLabel = (shiftNames?.get(a.shift_id) || a.shift_id || 'Turno').replace(/[;\r\n]+/g, ' ');
+    const startLocal = formatInTimeZone(a.starts_at, timezone, 'HH:mm');
+    const endLocal = formatInTimeZone(a.ends_at, timezone, 'HH:mm');
+    const pause = a.break_minutes ?? 0;
+    const details = shiftDurationDetails(startLocal, endLocal, pause);
+    const clockLabel = formatHM(details.clockMinutes);
+    const cltLabel = details.isNight ? formatHM(details.cltEquivalentMinutes) : '-';
+    return `${dateBr};${name};${shiftLabel};${startLocal};${endLocal};${pause};${clockLabel};${cltLabel}`;
+  });
+  return `\uFEFF${[header, ...rows].join('\r\n')}`;
+}
+
 export function exportScaleAssignmentsCsv(
   assignments: PlanAssignment[],
   employeeNames: Map<string, string>,
   filenamePrefix = 'atentai-escala-5x2',
+  options: CsvExportOptions = {},
 ) {
-  const header = 'Data;Colaborador;Inicio;Fim;Intervalo_min;Turno';
-  const rows = assignments.map((a) => {
-    const name = (employeeNames.get(a.employee_id) || a.employee_id).replace(/;/g, ' ');
-    const shiftLabel = (a.shift_id || 'Turno').replace(/;/g, ' ');
-    return `${a.date};${name};${a.starts_at};${a.ends_at};${a.break_minutes ?? 0};${shiftLabel}`;
-  });
-  const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const csv = buildScaleAssignmentsCsv(assignments, employeeNames, options);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

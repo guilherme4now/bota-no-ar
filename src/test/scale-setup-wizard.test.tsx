@@ -220,4 +220,97 @@ describe('ScaleSetupWizard — Step 4 to Step 5 navigation, top 5-step bar, and 
     });
     expect(savedBodies[0]?.step).toBe(2);
   });
+
+  it('shows feasibility diagnostic on Step 5 when minimum coverage exceeds team capacity', async () => {
+    setupApiMocks(4);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ScaleSetupWizard
+          companyId={companyId}
+          unitId={unitId}
+          companyName="Condomínio Central"
+          onClose={vi.fn()}
+          onComplete={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Diagnóstico 5x2: pontos para ajustar antes de gerar')).toBeInTheDocument();
+    expect(screen.getByText(/Demanda: 15 posto\(s\)\/sem · Equipe: 5 posto\(s\)\/sem/)).toBeInTheDocument();
+  });
+});
+
+describe('Onda 1 UX guards in ScaleSetupFields', () => {
+  it('asks for confirmation before overwriting existing sectors/shifts when picking another segment in Step 1', () => {
+    const onChange = vi.fn();
+    render(
+      <ScaleSetupFields
+        step={0}
+        answers={buildSampleAnswers()}
+        employees={sampleEmployees}
+        onChange={onChange}
+        onCrm={vi.fn()}
+        onPreference={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Padaria/ }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText(/substituirá os 2 setor\(es\) e 3 turno\(s\) configurados atualmente/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Manter minha configuração atual' }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByText(/substituirá os 2 setor/i)).not.toBeInTheDocument();
+  });
+
+  it('shows immediate CLT Art. 71 warning in Step 3 when draft shift >6h has break <60min', () => {
+    render(
+      <ScaleSetupFields
+        step={2}
+        answers={buildSampleAnswers()}
+        employees={sampleEmployees}
+        onChange={vi.fn()}
+        onCrm={vi.fn()}
+        onPreference={vi.fn()}
+      />,
+    );
+
+    const pauseInput = screen.getByPlaceholderText('60');
+    fireEvent.change(pauseInput, { target: { value: '30' } });
+    expect(screen.getByText(/Atenção \(CLT Art\. 71\): jornadas acima de 6h líquidas exigem no mínimo 60 min/i)).toBeInTheDocument();
+  });
+
+  it('allows setting approved fixed rest days directly in Step 4 when rest_mode is fixed', () => {
+    let latest: SetupAnswers = { ...buildSampleAnswers(), rest_mode: 'fixed' };
+    function Harness() {
+      const [answers, setAnswers] = useState<SetupAnswers>(latest);
+      return (
+        <ScaleSetupFields
+          step={3}
+          answers={answers}
+          employees={sampleEmployees}
+          onChange={(next) => {
+            latest = next;
+            setAnswers(next);
+          }}
+          onCrm={vi.fn()}
+          onPreference={vi.fn()}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    expect(screen.getByText('Folgas fixas aprovadas (escolha 2 dias):')).toBeInTheDocument();
+    expect(screen.getByText('0/2 pendente')).toBeInTheDocument();
+
+    const group = screen.getByRole('group', { name: 'Folgas fixas de Carlos Porteiro' });
+    fireEvent.click(group.querySelectorAll('button')[5]!); // Sáb
+    fireEvent.click(group.querySelectorAll('button')[6]!); // Dom
+
+    expect(screen.getByText('2/2 definida(s)')).toBeInTheDocument();
+    expect(latest.fixed_rest_days[empId]).toEqual([5, 6]);
+  });
 });

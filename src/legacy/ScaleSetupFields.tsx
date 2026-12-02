@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, HelpCircle, Search, Moon, Pencil, Plus, Trash2, Sparkles, Clock, Check, X } from 'lucide-react';
+import { AlertTriangle, Copy, HelpCircle, Search, Moon, Pencil, Plus, Trash2, Sparkles, Clock, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { WEEK_DAYS, defaultPrimaryShiftId, resolveEmployeeShiftIds, shiftDurationDetails, type SetupAnswers } from '@/lib/scale-setup';
@@ -16,6 +16,19 @@ export interface SetupEmployee {
   phone: string | null;
   sector?: string;
   regime?: string;
+  scale_crm_records?: { stage: string; notes: string; follow_up_at: string | null }[];
+}
+
+function extractCrmEmployeeMeta(e: SetupEmployee): { sector?: string; regime?: string } {
+  const notes = e.scale_crm_records?.[0]?.notes || '';
+  const sectorMatch = notes.match(/\[Setor:\s*([^\]]+)\]/i);
+  const regimeMatch = notes.match(/\[Escala:\s*([^\]]+)\]/i);
+  const sector = e.sector || sectorMatch?.[1]?.trim();
+  const regime = e.regime || regimeMatch?.[1]?.trim();
+  return {
+    ...(sector ? { sector } : {}),
+    ...(regime ? { regime } : {}),
+  };
 }
 
 export interface ScaleSetupFieldsProps {
@@ -77,6 +90,7 @@ function formatHoursMinutes(totalMinutes: number): string {
 function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
   const hasConfiguredSegment = a.sectors.length > 0 || a.shifts.length > 0;
   const currentSegment = hasConfiguredSegment ? a.segment || 'geral' : '';
+  const [pendingSegment, setPendingSegment] = useState<string | null>(null);
 
   function applySegment(segmentId: string) {
     const preset = getSegmentPreset(segmentId);
@@ -98,6 +112,7 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
       })),
     );
 
+    setPendingSegment(null);
     onChange({
       ...a,
       segment: segmentId,
@@ -119,6 +134,14 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
     });
   }
 
+  function requestApplySegment(segmentId: string) {
+    if (hasConfiguredSegment) {
+      setPendingSegment(segmentId);
+      return;
+    }
+    applySegment(segmentId);
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -138,7 +161,7 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
                 type="button"
                 variant={isSelected ? 'default' : 'outline'}
                 className={cn('h-auto p-4 flex flex-col items-start text-left whitespace-normal', isSelected && 'ring-2 ring-primary')}
-                onClick={() => applySegment(seg.id)}
+                onClick={() => requestApplySegment(seg.id)}
               >
                 <span className="text-2xl mb-1">{seg.icon}</span>
                 <strong className="text-sm">{seg.name}</strong>
@@ -149,6 +172,27 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
             );
           })}
         </div>
+
+        {pendingSegment && (
+          <div
+            role="alert"
+            className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2"
+          >
+            <p className="font-medium text-foreground flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+              Aplicar o modelo <strong>{getSegmentPreset(pendingSegment).name}</strong> substituirá os{' '}
+              {a.sectors.length} setor(es) e {a.shifts.length} turno(s) configurados atualmente.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" onClick={() => applySegment(pendingSegment)}>
+                Substituir com este modelo
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setPendingSegment(null)}>
+                Manter minha configuração atual
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="border border-border rounded-lg p-4 bg-muted/30 space-y-4">
@@ -266,7 +310,7 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
 
         {a.segment && (
           <div className="pt-2">
-            <Button type="button" className="w-full sm:w-auto" onClick={() => applySegment(a.segment)}>
+            <Button type="button" className="w-full sm:w-auto" onClick={() => requestApplySegment(a.segment)}>
               <Sparkles className="size-4 mr-2" />
               Sincronizar Sugestões de {getSegmentPreset(a.segment).name} com IA
             </Button>
@@ -537,6 +581,18 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
             'Confira os horários e o intervalo.'
           )}
         </p>
+        {draftDetails.clockMinutes > 360 && pauseNum < 60 && (
+          <p role="alert" className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            Atenção (CLT Art. 71): jornadas acima de 6h líquidas exigem no mínimo 60 min de intervalo.
+          </p>
+        )}
+        {draftDetails.clockMinutes > 240 && draftDetails.clockMinutes <= 360 && pauseNum < 15 && (
+          <p role="alert" className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            Atenção (CLT Art. 71): jornadas de 4h a 6h exigem no mínimo 15 min de intervalo.
+          </p>
+        )}
         <Button type="button" variant={editingId ? 'default' : 'outline'} disabled={!draft.name.trim() || !effectiveSector || minutes <= 0} onClick={saveDraft}>
           {editingId ? <Check className="h-4 w-4 mr-1" /> : <Plus className="h-4 w-4 mr-1" />}
           {editingId ? 'Salvar alterações do turno' : 'Adicionar turno'}
@@ -990,17 +1046,32 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
         </div>
         <div className="divide-y divide-border rounded-lg border border-border bg-card">
           {employees
-            .filter((e) => `${e.display_name} ${e.job_title} ${e.sector || ''}`.toLowerCase().includes(search.toLowerCase()))
+            .filter((e) => {
+              const crmMeta = extractCrmEmployeeMeta(e);
+              return `${e.display_name} ${e.job_title} ${crmMeta.sector || ''}`.toLowerCase().includes(search.toLowerCase());
+            })
             .map((e) => {
               const isSelected = a.employee_ids.includes(e.id);
-              const defaultRegime = DEFAULT_REGIMES[defaultRegimeFor(a)];
-              if (!defaultRegime) return null;
+              const crmMeta = extractCrmEmployeeMeta(e);
+              const unitDefaultRegimeKey = defaultRegimeFor(a);
+              const crmRegimeKey =
+                crmMeta.regime && Object.prototype.hasOwnProperty.call(DEFAULT_REGIMES, crmMeta.regime)
+                  ? (crmMeta.regime as EmployeeRegime)
+                  : unitDefaultRegimeKey;
+              const fallbackRegime = DEFAULT_REGIMES[crmRegimeKey] ?? DEFAULT_REGIMES[unitDefaultRegimeKey];
+              if (!fallbackRegime) return null;
+              const fallbackSector =
+                crmMeta.sector && a.sectors.includes(crmMeta.sector)
+                  ? crmMeta.sector
+                  : a.sectors[0] || 'Geral';
               const empConfig = a.employees_config[e.id] || {
-                sector: a.sectors[0] || 'Geral',
-                regime: defaultRegimeFor(a),
-                daily_hours: defaultRegime.dailyHours,
-                weekly_hours: defaultRegime.weeklyHours,
+                sector: fallbackSector,
+                regime: crmRegimeKey,
+                daily_hours: fallbackRegime.dailyHours,
+                weekly_hours: fallbackRegime.weeklyHours,
               };
+              const requiredFixedRest = a.rest_mode === 'fixed' ? 2 : a.rest_mode === 'mixed' ? 1 : 0;
+              const empFixedRest = a.fixed_rest_days[e.id] || [];
               const pref = a.preferences[e.id];
               const prefDays = pref?.days?.length
                 ? pref.days.map((d) => WEEK_DAYS[d]?.slice(0, 3)).join(pref.mode === 'pair' ? ' + ' : ' / ')
@@ -1253,6 +1324,67 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                           </div>
                         )}
                       </div>
+
+                      {requiredFixedRest > 0 && (
+                        <div
+                          className={cn(
+                            'sm:col-span-2 rounded-md border p-2.5 space-y-2',
+                            empFixedRest.length === requiredFixedRest
+                              ? 'border-border/70 bg-muted/20'
+                              : 'border-amber-500/50 bg-amber-500/10',
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-foreground">
+                              {requiredFixedRest === 2
+                                ? 'Folgas fixas aprovadas (escolha 2 dias):'
+                                : 'Folga fixa aprovada (escolha 1 dia):'}
+                            </span>
+                            <span
+                              className={cn(
+                                'text-[11px] font-semibold',
+                                empFixedRest.length === requiredFixedRest ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300',
+                              )}
+                            >
+                              {empFixedRest.length}/{requiredFixedRest} {empFixedRest.length === requiredFixedRest ? 'definida(s)' : 'pendente'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Folgas fixas de ${e.display_name}`}>
+                            {WEEK_DAYS.map((dayName, dayIdx) => {
+                              const picked = empFixedRest.includes(dayIdx);
+                              const atLimit = !picked && empFixedRest.length >= requiredFixedRest;
+                              return (
+                                <button
+                                  key={dayName}
+                                  type="button"
+                                  disabled={atLimit}
+                                  aria-pressed={picked}
+                                  onClick={() => {
+                                    const nextDays = picked
+                                      ? empFixedRest.filter((d) => d !== dayIdx)
+                                      : [...empFixedRest, dayIdx].sort((x, y) => x - y);
+                                    onChange({
+                                      ...a,
+                                      fixed_rest_days: {
+                                        ...a.fixed_rest_days,
+                                        [e.id]: nextDays,
+                                      },
+                                    });
+                                  }}
+                                  className={cn(
+                                    'rounded-md border px-2 py-1 text-xs font-medium transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
+                                    picked
+                                      ? 'border-primary bg-primary text-primary-foreground'
+                                      : 'border-border bg-card text-foreground hover:border-primary/60',
+                                  )}
+                                >
+                                  {dayName.slice(0, 3)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

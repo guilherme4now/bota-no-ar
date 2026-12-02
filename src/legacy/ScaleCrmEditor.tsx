@@ -29,29 +29,43 @@ export const COMMON_SECTORS = [
 ] as const;
 
 export interface CrmContact { id: string; display_name: string; phone: string | null; job_title: string; active: boolean; scale_crm_records: { stage: string; notes: string; follow_up_at: string | null }[] }
-export interface ScaleCrmEditorProps { contact: CrmContact | null; saving: boolean; onClose: () => void; onSave: (data: Record<string, unknown>) => Promise<void> }
+export interface ScaleCrmEditorProps {
+  contact: CrmContact | null;
+  saving: boolean;
+  unitSectors?: string[];
+  defaultRegime?: string;
+  onClose: () => void;
+  onSave: (data: Record<string, unknown>) => Promise<void>;
+}
 
 function extractMeta(notes: string) {
   const sectorMatch = notes.match(/\[Setor:\s*([^\]]+)\]/i);
   const regimeMatch = notes.match(/\[Escala:\s*([^\]]+)\]/i);
   const clean = notes.replace(/\[Setor:\s*[^\]]+\]\s*/gi, '').replace(/\[Escala:\s*[^\]]+\]\s*/gi, '').trim();
   return {
-    sector: sectorMatch ? sectorMatch[1]?.trim() : 'Geral',
-    regime: regimeMatch ? regimeMatch[1]?.trim() : '5x2_8h48',
+    sector: sectorMatch ? sectorMatch[1]?.trim() : '',
+    regime: regimeMatch ? regimeMatch[1]?.trim() : '',
     cleanNotes: clean,
   };
 }
 
-export default function ScaleCrmEditor({ contact, saving, onClose, onSave }: ScaleCrmEditorProps) {
+export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRegime, onClose, onSave }: ScaleCrmEditorProps) {
   const record = contact?.scale_crm_records?.[0];
   const meta = extractMeta(record?.notes || '');
+  const sectorOptions = Array.from(
+    new Set([
+      ...(unitSectors || []).filter(Boolean),
+      ...(meta.sector ? [meta.sector] : []),
+      ...COMMON_SECTORS,
+    ]),
+  );
   const [form, setForm] = useState({
     display_name: contact?.display_name || '',
     phone: contact?.phone || '',
     job_title: contact?.job_title || '',
     stage: record?.stage || (contact?.active === false ? 'inactive' : 'active'),
-    sector: meta.sector || 'Geral',
-    regime: meta.regime || '5x2_8h48',
+    sector: meta.sector || unitSectors?.[0] || 'Geral',
+    regime: meta.regime || defaultRegime || '5x2_8h48',
     notes: meta.cleanNotes || '',
     follow_up_at: record?.follow_up_at || '',
   });
@@ -91,7 +105,7 @@ export default function ScaleCrmEditor({ contact, saving, onClose, onSave }: Sca
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label>Setor de Atuação
           <select className="admin-select w-full" value={form.sector} onChange={(e) => update('sector', e.target.value)}>
-            {COMMON_SECTORS.map((s) => <option key={s} value={s}>{s}</option>)}
+            {sectorOptions.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </label>
         <label>Tipo de Escala / Jornada

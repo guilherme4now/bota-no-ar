@@ -101,6 +101,44 @@ export function getMonthDays(monthKey: string): string[] {
 }
 
 /**
+ * Revalida edições manuais em um planejamento mensal encadeando cada semana com o histórico
+ * das semanas anteriores, evitando esconder violações de descanso (11h) ou sequência (>5 dias) nas viradas de semana.
+ */
+export function analyzeMonthlyPlan(
+  mondays: string[],
+  assignments: PlanAssignment[],
+  baseContext: PlanningContext,
+): PlanResult[] {
+  const accumulatedExisting = [...baseContext.existing];
+  const results: PlanResult[] = [];
+  for (let idx = 0; idx < mondays.length; idx++) {
+    const weekMonday = mondays[idx];
+    if (!weekMonday) continue;
+    const weekDateSet = new Set(
+      Array.from({ length: 7 }, (_, d) => format(addDays(parseISO(weekMonday), d), 'yyyy-MM-dd')),
+    );
+    const weekAssignments = assignments.filter((a) => weekDateSet.has(a.date));
+    const summary = analyzePlan(
+      weekAssignments,
+      weekMonday,
+      { ...baseContext, existing: accumulatedExisting },
+      idx,
+    );
+    results.push(summary);
+    for (const a of weekAssignments) {
+      accumulatedExisting.push({
+        employee_id: a.employee_id,
+        starts_at: a.starts_at,
+        ends_at: a.ends_at,
+        break_minutes: a.break_minutes,
+        status: 'confirmed',
+      });
+    }
+  }
+  return results;
+}
+
+/**
  * Gera a escala para o mês todo de forma encadeada.
  * Cada semana é resolvida com o LP-Solver e alimenta a semana seguinte como histórico,
  * garantindo que a regra dos 5 dias consecutivos e descansos não sejam violados nas viradas de semana.
@@ -130,8 +168,19 @@ export function generateMonthlyPlan(
       existing: accumulatedExisting,
     };
 
-    try {
-      const summary = generatePlan(monday, chainedContext, (variation + i) % 20, i);
+    let summary: PlanResult | null = null;
+    let lastError: unknown = null;
+    // Tenta até 3 variações caso uma semana colida com a borda da semana anterior
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        summary = generatePlan(monday, chainedContext, (variation + i + attempt * 3) % 20, i);
+        break;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (summary) {
       weeklySummaries[monday] = summary;
 
       for (const a of summary.assignments) {
@@ -148,8 +197,8 @@ export function generateMonthlyPlan(
 
       totalMinutes += summary.total_minutes;
       issues.push(...summary.issues);
-    } catch (e) {
-      issues.push(`Semana de ${monday}: ${e instanceof Error ? e.message : 'Erro na solução da semana.'}`);
+    } else {
+      issues.push(`Semana de ${monday}: ${lastError instanceof Error ? lastError.message : 'Erro na solução da semana.'}`);
     }
   }
 

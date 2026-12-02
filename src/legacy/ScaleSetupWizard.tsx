@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, LayoutGrid, MessageCircle, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, LayoutGrid, MessageCircle, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
@@ -12,8 +12,10 @@ import {
   type SetupAnswers,
   type SetupConfig,
 } from '@/lib/scale-setup';
+import { diagnoseScaleFeasibility } from '@/lib/scale-feasibility';
+import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { apiFetch } from './lib/api';
-import ScaleSetupFields, { type SetupEmployee } from './ScaleSetupFields';
+import ScaleSetupFields, { defaultRegimeFor, type SetupEmployee } from './ScaleSetupFields';
 import ScalePreferenceEditor from './ScalePreferenceEditor';
 import ScaleCrmEditor from './ScaleCrmEditor';
 import ScaleSetupChatMode, { formatMinutesLabel } from './ScaleSetupChatMode';
@@ -429,6 +431,56 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
                 </div>
               </dl>
               <p className="text-muted-foreground">Ao confirmar, você já vai direto para o planejamento para gerar sua escala.</p>
+
+              {(() => {
+                const feasibility = diagnoseScaleFeasibility(answers, employees);
+                const ok = feasibility.isLikelyFeasible && issues.length === 0;
+                return (
+                  <div
+                    role="status"
+                    className={cn(
+                      'rounded-xl border p-4 space-y-2 text-xs',
+                      ok
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-950 dark:text-emerald-200'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-950 dark:text-amber-200',
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="flex items-center gap-1.5 text-sm">
+                        {ok ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                        )}
+                        {ok
+                          ? 'Diagnóstico 5x2: pronto para gerar a escala'
+                          : 'Diagnóstico 5x2: pontos para ajustar antes de gerar'}
+                      </strong>
+                      <span className="font-mono text-[11px] opacity-90">
+                        Demanda: {feasibility.weeklyDemandSlots} posto(s)/sem · Equipe: {feasibility.weeklyCapacitySlots} posto(s)/sem
+                      </span>
+                    </div>
+                    {feasibility.findings.length > 0 && (
+                      <ul className="space-y-1 pl-4 list-disc">
+                        {feasibility.findings.map((f) => (
+                          <li key={f.code}>{f.message}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {!ok && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => void goToStep(2)}>
+                          Ajustar Turnos e Cobertura (Etapa 3)
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => void goToStep(3)}>
+                          Ajustar Equipe e Folgas (Etapa 4)
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {issues.map((i) => (
                 <p key={i} className="text-destructive">
                   {i}
@@ -503,6 +555,8 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
         <ScaleCrmEditor
           contact={null}
           saving={saving}
+          unitSectors={answers.sectors}
+          defaultRegime={defaultRegimeFor(answers)}
           onClose={() => setCrm(false)}
           onSave={async (values) => {
             setSaving(true);
@@ -513,14 +567,36 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
               });
               const body = await res.json();
               if (!res.ok) throw new Error(body.error);
-              // Auto-select the newly created employee and link primary shift
+              // Auto-select the newly created employee, sync sector/regime, and link primary shift
               const newId = typeof body?.data === 'string' ? body.data : body?.data?.id;
               if (newId) {
-                const primaryShift = defaultPrimaryShiftId(answers, newId);
+                const chosenSector =
+                  typeof values['sector'] === 'string' && values['sector']
+                    ? values['sector']
+                    : answers.sectors[0] || 'Geral';
+                const chosenRegimeKey =
+                  typeof values['regime'] === 'string' && Object.prototype.hasOwnProperty.call(DEFAULT_REGIMES, values['regime'])
+                    ? (values['regime'] as SetupAnswers['employees_config'][string]['regime'])
+                    : defaultRegimeFor(answers);
+                const regimePreset = DEFAULT_REGIMES[chosenRegimeKey] ?? DEFAULT_REGIMES['5x2_8h48'];
+                const nextEmployeesConfig: SetupAnswers['employees_config'] = {
+                  ...answers.employees_config,
+                  [newId]: {
+                    sector: chosenSector,
+                    regime: chosenRegimeKey,
+                    daily_hours: regimePreset?.dailyHours ?? 8.8,
+                    weekly_hours: regimePreset?.weeklyHours ?? 44,
+                  },
+                };
+                const primaryShift = defaultPrimaryShiftId(
+                  { shifts: answers.shifts, sectors: answers.sectors, employees_config: nextEmployeesConfig },
+                  newId,
+                );
                 const defaultShiftIds = primaryShift ? [primaryShift] : [];
-                const nextAnswers = {
+                const nextAnswers: SetupAnswers = {
                   ...answers,
                   employee_ids: Array.from(new Set([...answers.employee_ids, newId])),
+                  employees_config: nextEmployeesConfig,
                   employee_shifts: {
                     ...answers.employee_shifts,
                     [newId]: answers.employee_shifts[newId]?.length ? answers.employee_shifts[newId] : defaultShiftIds,

@@ -76,7 +76,7 @@ export function assignmentAllowed(a:PlanAssignment,c:PlanningContext):boolean {
 export function analyzePlan(assignments:PlanAssignment[],monday:string,c:PlanningContext,weekIndex=0):PlanResult {
  const dates=weekDates(monday);const issues:string[]=[];if(!completeCoverage(c.answers))issues.push('Complete a cobertura de todos os dias e turnos.');
  const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
- issues.push(...restConfigurationIssues(c.answers,employees.map(e=>e.id)));
+ issues.push(...restConfigurationIssues(c.answers,employees.map(e=>e.id),new Map(employees.map(e=>[e.id,e.display_name]))));
  issues.push(...specialDateIssues(c.answers));
  for(const a of assignments){const shift=c.answers.shifts.find(s=>s.id===a.shift_id);if(!shift||!dates.includes(a.date)||!employees.some(e=>e.id===a.employee_id)||!c.answers.employee_shifts[a.employee_id]?.includes(a.shift_id)||!c.answers.operating_days.includes(dates.indexOf(a.date))){issues.push('Turno, data ou colaborador não pertence à configuração.');continue;}const expected=makeAssignment(a.employee_id,shift,a.date,c.timezone);if(expected.starts_at!==a.starts_at||expected.ends_at!==a.ends_at||expected.break_minutes!==a.break_minutes)issues.push('Horários diferentes do turno configurado.');if(!assignmentAllowed(a,c))issues.push(`${employees.find(e=>e.id===a.employee_id)?.display_name}: conflito de disponibilidade, jornada ou descanso.`);}
  const preferences:PlanResult['preferences']=[];

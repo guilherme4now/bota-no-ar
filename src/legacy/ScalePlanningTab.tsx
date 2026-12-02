@@ -5,7 +5,7 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { CalendarDays, Check, Copy, Download, Printer, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { analyzePlan, weekDates, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
-import { generateMonthlyPlan, getAvailableMonthOptions, type MonthlyPlanResult } from '@/lib/scale-monthly';
+import { analyzeMonthlyPlan, generateMonthlyPlan, getAvailableMonthOptions, type MonthlyPlanResult } from '@/lib/scale-monthly';
 import { exportScaleAssignmentsCsv } from '@/lib/scale-holidays';
 import { apiFetch } from './lib/api';
 import ScaleCoverageEditor from './ScaleCoverageEditor';
@@ -414,23 +414,26 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             onChange={(assignments) => {
               const activeCtx = previewContext || c;
               if (monthlyPreview) {
-                const weeklyResults = monthlyPreview.mondays.map((weekMonday, idx) => {
-                  const weekDateSet = new Set(weekDates(weekMonday));
-                  const weekAssignments = assignments.filter((a) => weekDateSet.has(a.date));
-                  return analyzePlan(weekAssignments, weekMonday, activeCtx, idx);
-                });
-                const combinedCoverage = weeklyResults.flatMap((r) => r.coverage);
+                const weeklyResults = analyzeMonthlyPlan(monthlyPreview.mondays, assignments, activeCtx);
+                const monthDaySet = new Set(monthlyPreview.dates);
+                const combinedCoverage = weeklyResults.flatMap((r) => r.coverage).filter((row) => monthDaySet.has(row.date));
                 const minTotal = combinedCoverage.reduce((n, r) => n + r.minimum, 0);
                 const coveragePercent = minTotal
                   ? Math.round((100 * combinedCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
                   : 100;
+                const monthOnlyMinutes = assignments
+                  .filter((a) => monthDaySet.has(a.date))
+                  .reduce((acc, a) => {
+                    const dur = (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - (a.break_minutes || 0);
+                    return acc + Math.max(0, Math.round(dur));
+                  }, 0);
                 setPreview({
                   ...preview,
                   assignments,
                   issues: [...new Set(weeklyResults.flatMap((r) => r.issues))],
                   coverage: combinedCoverage,
                   preferences: weeklyResults.flatMap((r) => r.preferences),
-                  total_minutes: weeklyResults.reduce((acc, r) => acc + r.total_minutes, 0),
+                  total_minutes: monthOnlyMinutes,
                   coverage_percent: coveragePercent,
                 });
               } else {
@@ -463,7 +466,14 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
               disabled={busy || preview.assignments.length === 0}
               onClick={() => {
                 const map = new Map((activeCtx.employees || []).map((e) => [e.id, e.display_name]));
-                exportScaleAssignmentsCsv(preview.assignments, map);
+                const shiftMap = new Map((activeCtx.answers.shifts || []).map((s) => [s.id, s.name]));
+                const rowsToExport = planningMode === 'month' && monthlyPreview
+                  ? preview.assignments.filter((a) => monthlyPreview.dates.includes(a.date))
+                  : preview.assignments;
+                exportScaleAssignmentsCsv(rowsToExport, map, 'atentai-escala-5x2', {
+                  shiftNames: shiftMap,
+                  timezone: activeCtx.timezone,
+                });
               }}
             >
               <Download className="size-4 mr-2" /> Exportar Excel (CSV)
