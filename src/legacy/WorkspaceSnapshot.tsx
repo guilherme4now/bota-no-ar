@@ -109,41 +109,54 @@ export default function WorkspaceSnapshot({
     },
   });
   return (
-    <section className="workspace-snapshot" aria-label={`Resumo ${moduleKey}`}>
-      <header>
-        <strong>{query.data?.scope ?? "Visão dos seus registros"}</strong>
+    <section
+      className="rounded-xl border border-border bg-card p-4 space-y-3"
+      aria-label={`Resumo ${moduleKey}`}
+    >
+      <header className="flex items-center justify-between gap-2">
+        <strong className="text-xs font-semibold text-foreground">
+          {query.data?.scope ?? "Visão dos seus registros"}
+        </strong>
         <Button
           variant="ghost"
           size="icon"
+          className="h-7 w-7 text-muted-foreground hover:text-foreground"
           aria-label="Atualizar resumo"
           title="Atualizar resumo"
           disabled={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          <RefreshCw size={14} />
+          <RefreshCw size={13} className={query.isFetching ? "animate-spin" : undefined} />
         </Button>
       </header>
       {query.isPending ? (
-        <p role="status">Consultando seus registros…</p>
+        <p className="text-xs text-muted-foreground m-0" role="status">
+          Consultando seus registros…
+        </p>
       ) : query.isError ? (
-        <p role="alert">
+        <p className="text-xs text-destructive m-0" role="alert">
           Não foi possível atualizar este resumo. Tente novamente; não mostramos valores estimados.
         </p>
       ) : (
         <>
-          <p>{query.data.message}</p>
-          <dl>
+          <dl className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 m-0">
             {query.data.metrics.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
+              <div
+                key={label}
+                className="rounded-lg border border-border/70 bg-background/70 px-3 py-2.5"
+              >
+                <dt className="text-[11px] font-medium text-muted-foreground">{label}</dt>
+                <dd className="mt-1 text-base font-semibold text-foreground tabular-nums m-0 break-words">
+                  {value}
+                </dd>
               </div>
             ))}
           </dl>
+          <p className="text-xs text-muted-foreground leading-relaxed m-0">{query.data.message}</p>
         </>
       )}
-      <small>
-        Resumo dos registros, sem consumo de IA. A conversa com o assistente usa tokens.
+      <small className="block text-[11px] text-muted-foreground/80">
+        Resumo factual dos seus registros · sem consumo de tokens.
       </small>
     </section>
   );
