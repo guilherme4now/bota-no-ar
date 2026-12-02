@@ -48,7 +48,16 @@ export function stripScaleActionTags(reply: string): { cleanReply: string; rawAc
   return { cleanReply, rawActions };
 }
 
-async function resolveCompanyAndUnit(admin: any, companyId: string) {
+async function resolveCompanyAndUnit(admin: any, companyId: string, preferredUnitId?: string | null) {
+  if (preferredUnitId) {
+    const { data: unit } = await admin
+      .from('company_units')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('id', preferredUnitId)
+      .maybeSingle();
+    if (unit?.id) return unit.id;
+  }
   const { data: units } = await admin
     .from('company_units')
     .select('id, name')
@@ -58,7 +67,7 @@ async function resolveCompanyAndUnit(admin: any, companyId: string) {
   return units?.[0]?.id ?? null;
 }
 
-async function executeOneAction(admin: any, companyId: string, rawJson: string): Promise<string> {
+async function executeOneAction(admin: any, companyId: string, rawJson: string, preferredUnitId?: string | null): Promise<string> {
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(rawJson);
@@ -70,7 +79,7 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string):
     return 'Dados incompletos ou inválidos para gravar no sistema.';
   }
 
-  const unitId = await resolveCompanyAndUnit(admin, companyId);
+  const unitId = await resolveCompanyAndUnit(admin, companyId, preferredUnitId);
   if (!unitId) return 'Nenhuma unidade encontrada para esta organização.';
 
   const act = parsed.data;
@@ -132,7 +141,12 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string):
     if ((existing ?? []).some((e: any) => e.display_name.trim().toLocaleLowerCase('pt-BR') === target)) {
       return `Colaborador ${act.display_name} já está cadastrado nesta unidade.`;
     }
-    const phone = normalizeEmployeePhone(act.phone || '');
+    let phone: string | null = null;
+    try {
+      phone = normalizeEmployeePhone(act.phone || '');
+    } catch {
+      return 'Informe um WhatsApp válido com DDD (ex.: 11999999999) ou deixe em branco.';
+    }
     const { error: crmErr } = await admin.rpc('save_scale_crm_contact', {
       p_company_id: companyId,
       p_unit_id: unitId,
@@ -140,7 +154,7 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string):
       p_name: act.display_name,
       p_phone: phone,
       p_job: act.job_title || '',
-      p_stage: 'ativo',
+      p_stage: 'active',
       p_notes: 'Cadastrado via Assistente IA',
       p_follow_up: null,
     });
@@ -166,6 +180,9 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string):
       end: s.end,
       pause: s.pause,
     }));
+    const generatedCoverage = generatedShifts.flatMap((s) =>
+      preset.defaultOperatingDays.map((day) => ({ day, shift_id: s.id, minimum: 1, ideal: 1 })),
+    );
 
     const nextAnswers = setupAnswersSchema.parse({
       ...baseAnswers,
@@ -182,6 +199,7 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string):
       sectors: preset.sectors,
       jobs: preset.jobs,
       shifts: generatedShifts,
+      coverage: generatedCoverage,
       daily_minutes: Math.round(preset.cctGuidelines.dailyHours * 60),
       weekly_minutes: Math.round(preset.cctGuidelines.weeklyHours * 60),
     });
@@ -228,10 +246,17 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string):
       end: act.end,
       pause: act.pause,
     };
+    const newCoverage = baseAnswers.operating_days.map((day) => ({
+      day,
+      shift_id: newShift.id,
+      minimum: 1,
+      ideal: 1,
+    }));
     const nextAnswers = setupAnswersSchema.parse({
       ...baseAnswers,
       sectors,
       shifts: [...baseAnswers.shifts, newShift],
+      coverage: [...baseAnswers.coverage, ...newCoverage],
     });
 
     if (current) {
@@ -244,7 +269,7 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string):
     } else {
       const { error: insErr } = await admin
         .from('scale_setup_configs')
-        .insert({ company_id: companyId, unit_id: unitId, answers: nextAnswers, step: 8, status: 'draft' });
+        .insert({ company_id: companyId, unit_id: unitId, answers: nextAnswers, step: 2, status: 'draft' });
       if (insErr) return 'Não foi possível criar a configuração com o turno.';
     }
     return `Turno "${act.name}" (${act.sector}: ${act.start}–${act.end}) salvo na configuração.`;
@@ -304,7 +329,8 @@ export async function processScaleAgentActions(
   admin: any,
   companyId: string | null,
   isManager: boolean,
-  rawReply: string
+  rawReply: string,
+  preferredUnitId?: string | null,
 ): Promise<string> {
   const { cleanReply, rawActions } = stripScaleActionTags(rawReply);
   if (rawActions.length === 0) return cleanReply;
@@ -314,7 +340,7 @@ export async function processScaleAgentActions(
 
   const results: string[] = [];
   for (const raw of rawActions) {
-    results.push(await executeOneAction(admin, companyId, raw));
+    results.push(await executeOneAction(admin, companyId, raw, preferredUnitId));
   }
   return `${cleanReply}\n\n${results.join('\n')}`.trim();
 }

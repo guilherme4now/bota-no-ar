@@ -504,40 +504,54 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
             </>
           )}
 
-          <footer className="sticky bottom-0 z-20 -mx-3 sm:-mx-6 mt-8 flex flex-wrap items-center gap-2 sm:gap-3 border-t border-border bg-background/95 px-3 py-3 sm:py-4 backdrop-blur supports-[backdrop-filter]:bg-background/90 sm:px-6 shadow-[0_-4px_12px_-6px_rgba(0,0,0,0.12)]">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="sm:h-9"
-              disabled={saving || step === 0}
-              onClick={() => void goToStep(step - 1)}
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Voltar
-            </Button>
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-              <Button variant="outline" size="sm" className="sm:h-9" disabled={saving} onClick={() => void leave()}>
-                Salvar e sair
-              </Button>
+          <footer className="sticky bottom-0 z-20 -mx-3 sm:-mx-6 mt-8 border-t border-border bg-background/95 px-3 py-3 sm:py-4 backdrop-blur supports-[backdrop-filter]:bg-background/90 sm:px-6 shadow-[0_-4px_12px_-6px_rgba(0,0,0,0.12)] space-y-2">
+            {error && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-destructive">
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="underline font-medium text-muted-foreground hover:text-foreground shrink-0"
+                >
+                  Fechar sem salvar
+                </button>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <Button
+                variant="ghost"
                 size="sm"
                 className="sm:h-9"
-                disabled={saving || (review && issues.length > 0)}
-                onClick={async () => {
-                  if (review) {
-                    if (await save(answers, 4, true)) onComplete();
-                  } else {
-                    await next();
-                  }
-                }}
+                disabled={saving || step === 0}
+                onClick={() => void goToStep(step - 1)}
               >
-                {review ? <Check className="h-4 w-4" /> : null}
-                {review
-                  ? 'Confirmar e ir gerar escala'
-                  : step === 3
-                  ? 'Ir para Etapa 5: Revisar'
-                  : 'Confirmar e continuar'}
+                <ArrowLeft className="h-4 w-4" />
+                Voltar
               </Button>
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                <Button variant="outline" size="sm" className="sm:h-9" disabled={saving} onClick={() => void leave()}>
+                  Salvar e sair
+                </Button>
+                <Button
+                  size="sm"
+                  className="sm:h-9"
+                  disabled={saving || (review && issues.length > 0)}
+                  onClick={async () => {
+                    if (review) {
+                      if (await save(answers, 4, true)) onComplete();
+                    } else {
+                      await next();
+                    }
+                  }}
+                >
+                  {review ? <Check className="h-4 w-4" /> : null}
+                  {review
+                    ? 'Confirmar e ir gerar escala'
+                    : step === 3
+                    ? 'Ir para Etapa 5: Revisar'
+                    : 'Confirmar e continuar'}
+                </Button>
+              </div>
             </div>
           </footer>
         </>

@@ -34,7 +34,7 @@ function formatMinutes(min: number): string {
   return m > 0 ? `${h}h${m}min` : `${h}h`;
 }
 
-async function buildScaleContext(client: any, userId: string): Promise<{ text: string; companyId: string | null; isManager: boolean }> {
+async function buildScaleContext(client: any, userId: string, requestedUnitId?: string | null): Promise<{ text: string; companyId: string | null; unitId: string | null; isManager: boolean }> {
   // Find the user's company memberships
   const { data: memberships, error: mbrError } = await client
     .from("company_members")
@@ -45,6 +45,7 @@ async function buildScaleContext(client: any, userId: string): Promise<{ text: s
     return {
       text: "DADOS DE ESCALA: não foi possível identificar a organização do usuário. Não invente turnos nem funcionários; diga que não há dados de escala disponíveis no momento.\n\n",
       companyId: null,
+      unitId: null,
       isManager: false,
     };
   }
@@ -54,13 +55,17 @@ async function buildScaleContext(client: any, userId: string): Promise<{ text: s
   const isManager = ["owner", "admin", "manager"].includes(membership.role);
   const companyName = membership.companies?.name ?? "Organização";
   const units = relationRows(membership.company_units);
+  const matchedUnit = requestedUnitId ? units.find((u: any) => u.id === requestedUnitId) : null;
+  const activeUnitId: string | null = matchedUnit?.id ?? units[0]?.id ?? null;
 
-  // Fetch employees for this company
-  const { data: employees, error: empError } = await client
+  // Fetch employees for this company/unit
+  let empQuery = client
     .from("scale_employees")
     .select("display_name, active, unit_id")
     .eq("company_id", companyId)
     .limit(50);
+  if (activeUnitId) empQuery = empQuery.eq("unit_id", activeUnitId);
+  const { data: employees } = await empQuery;
 
   const employeeList = (employees ?? []).map((e: any) =>
     `- ${e.display_name}${e.active ? "" : " (inativo)"}`
@@ -70,7 +75,7 @@ async function buildScaleContext(client: any, userId: string): Promise<{ text: s
   const now = new Date();
   const weekEnd = new Date(now);
   weekEnd.setDate(now.getDate() + 7);
-  const { data: shifts, error: shiftError } = await client
+  let shiftQuery = client
     .from("scale_shifts")
     .select("starts_at, ends_at, status, break_minutes, scale_employees(display_name)")
     .eq("company_id", companyId)
@@ -78,6 +83,8 @@ async function buildScaleContext(client: any, userId: string): Promise<{ text: s
     .lte("starts_at", weekEnd.toISOString())
     .order("starts_at", { ascending: true })
     .limit(30);
+  if (activeUnitId) shiftQuery = shiftQuery.eq("unit_id", activeUnitId);
+  const { data: shifts } = await shiftQuery;
 
   const shiftList = (shifts ?? []).map((s: any) => {
     const start = new Date(s.starts_at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -87,28 +94,35 @@ async function buildScaleContext(client: any, userId: string): Promise<{ text: s
   }).join("\n") || "- nenhum turno agendado para os próximos 7 dias";
 
   // Fetch current journey rules, setup config, and vacations
+  let rulesQuery = client
+    .from("scale_rules")
+    .select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, min_coverage, effective_from")
+    .eq("company_id", companyId)
+    .order("effective_from", { ascending: false })
+    .limit(1);
+  if (activeUnitId) rulesQuery = rulesQuery.eq("unit_id", activeUnitId);
+
+  let setupQuery = client
+    .from("scale_setup_configs")
+    .select("status, answers")
+    .eq("company_id", companyId)
+    .is("deleted_at", null)
+    .limit(1);
+  if (activeUnitId) setupQuery = setupQuery.eq("unit_id", activeUnitId);
+
+  let vacQuery = client
+    .from("scale_vacations")
+    .select("start_date, end_date, status, scale_employees(display_name)")
+    .eq("company_id", companyId)
+    .in("status", ["approved", "pending"])
+    .order("start_date", { ascending: true })
+    .limit(20);
+  if (activeUnitId) vacQuery = vacQuery.eq("unit_id", activeUnitId);
+
   const [{ data: rules }, { data: setupConfig }, { data: vacations }] = await Promise.all([
-    client
-      .from("scale_rules")
-      .select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, min_coverage, effective_from")
-      .eq("company_id", companyId)
-      .order("effective_from", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-    client
-      .from("scale_setup_configs")
-      .select("status, answers")
-      .eq("company_id", companyId)
-      .is("deleted_at", null)
-      .limit(1)
-      .maybeSingle(),
-    client
-      .from("scale_vacations")
-      .select("start_date, end_date, status, scale_employees(display_name)")
-      .eq("company_id", companyId)
-      .in("status", ["approved", "pending"])
-      .order("start_date", { ascending: true })
-      .limit(20),
+    rulesQuery.maybeSingle(),
+    setupQuery.maybeSingle(),
+    vacQuery,
   ]);
 
   const rulesText = rules
@@ -128,12 +142,14 @@ async function buildScaleContext(client: any, userId: string): Promise<{ text: s
   ).join("\n") || "- nenhuma férias registrada";
 
   const unitsText = units.map((u: any) => u.name).join(", ") || "sem unidades";
+  const activeUnitLabel = matchedUnit?.name ?? units[0]?.name ?? "";
 
   return {
     companyId,
+    unitId: activeUnitId,
     isManager,
     text: `DADOS REAIS DA ESCALA DO USUÁRIO (PAPEL: ${isManager ? "GESTOR" : "FUNCIONÁRIO"}):\n` +
-      `Organização: ${companyName} · Unidades: ${unitsText}\n` +
+      `Organização: ${companyName} · Unidades: ${unitsText}${activeUnitLabel ? ` · Unidade ativa: ${activeUnitLabel}` : ""}\n` +
       `${setupText}\n` +
       `Funcionários:\n${employeeList}\n` +
       `Férias:\n${vacationList}\n` +
@@ -219,6 +235,9 @@ export const handler = (async (req: Request) => {
     const body = await req.json();
     const agentSlug = typeof body.agent_slug === "string" ? body.agent_slug.trim() : "";
     const moduleContext = body.module_context === "bolso" || body.module_context === "escala" ? body.module_context : "";
+    const requestedUnitId = typeof body.unit_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.unit_id.trim())
+      ? body.unit_id.trim()
+      : null;
     const message = typeof body.message === "string" ? body.message.trim() : "";
     const conversationHistory = Array.isArray(body.history) ? body.history : [];
     const requestId = typeof body.request_id === "string" ? body.request_id.trim() : "";
@@ -289,7 +308,7 @@ export const handler = (async (req: Request) => {
       .replace(/\{DATA_DE_REFERENCIA\}/g, nowBr.slice(0, 10))
       .replace(/\{DATA_DA_BASE_LEGAL\}/g, LEGAL_BASE_UPDATED_AT);
     const financeContext = moduleContext === "bolso" ? await buildMonthlyFinanceContext(client) : "";
-    const scaleInfo = moduleContext === "escala" ? await buildScaleContext(client, userId) : { text: "", companyId: null, isManager: false };
+    const scaleInfo = moduleContext === "escala" ? await buildScaleContext(client, userId, requestedUnitId) : { text: "", companyId: null, unitId: null, isManager: false };
     const systemPrompt = `${userNameLine}Especialidade auxiliar: ${agent.display_name}.\nDATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${financeContext}${scaleInfo.text}\nLicense: ${agent.license_notice}`;
     const messages = [
       { role: "system", content: systemPrompt },
@@ -349,7 +368,7 @@ export const handler = (async (req: Request) => {
       .map((c: any) => c.text)
       .join("") || aiData?.output_text || "";
     const reply = moduleContext === "escala"
-      ? await processScaleAgentActions(serviceClient(), scaleInfo.companyId, scaleInfo.isManager, rawReply)
+      ? await processScaleAgentActions(client, scaleInfo.companyId, scaleInfo.isManager, rawReply, scaleInfo.unitId)
       : await processBolsoAgentActions(serviceClient(), userId, rawReply);
     const promptTokens = aiData?.usage?.input_tokens ?? 0;
     const completionTokens = aiData?.usage?.output_tokens ?? 0;

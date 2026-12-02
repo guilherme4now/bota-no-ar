@@ -1,8 +1,31 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { completionIssues, setupAnswersSchema } from '../../../lib/scale-setup';
+import { completionIssues, preferenceSchema, setupAnswersSchema } from '../../../lib/scale-setup';
 const scope = z.object({ company_id: z.string().uuid(), unit_id: z.string().uuid() });
 const write = scope.extend({ answers: setupAnswersSchema, step: z.number().int().min(0).max(10), version: z.number().int().min(0), confirmed: z.boolean().default(false), preference_confirmed: z.boolean().default(false) });
+
+/** Postgres jsonb reorders object keys by length then lexicographically; canonicalize before diffing. */
+function canonicalizePreferences(raw: unknown): string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '[]';
+  const entries = Object.entries(raw as Record<string, unknown>)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([employeeId, value]) => {
+      const parsed = preferenceSchema.safeParse(value);
+      if (parsed.success) {
+        const { days, mode, start, end } = parsed.data;
+        return [employeeId, { days, mode, start, end }];
+      }
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const sorted = Object.fromEntries(
+          Object.entries(value as Record<string, unknown>).sort(([k1], [k2]) => k1.localeCompare(k2)),
+        );
+        return [employeeId, sorted];
+      }
+      return [employeeId, value];
+    });
+  return JSON.stringify(entries);
+}
+
 export async function handleScaleSetup(req: Request, client: SupabaseClient): Promise<Response> {
  try {
   const url = new URL(req.url);
@@ -19,7 +42,7 @@ export async function handleScaleSetup(req: Request, client: SupabaseClient): Pr
   const body=write.parse(input);
   const {data:previous,error:previousError}=await client.from('scale_setup_configs').select('answers').eq('unit_id',body.unit_id).maybeSingle();
   if(previousError) throw previousError;
-  if(JSON.stringify(previous?.answers?.preferences||{})!==JSON.stringify(body.answers.preferences)&&!body.preference_confirmed) return Response.json({error:'Confirme a preferência antes de salvar.'},{status:400});
+  if(canonicalizePreferences(previous?.answers?.preferences)!==canonicalizePreferences(body.answers.preferences)&&!body.preference_confirmed) return Response.json({error:'Confirme a preferência antes de salvar.'},{status:400});
   if(body.confirmed) { const issues=completionIssues(body.answers); if(issues.length) return Response.json({error:issues.join(' ')},{status:400}); }
   const allIds=[...new Set([...body.answers.employee_ids,...Object.keys(body.answers.preferences)])];
   if(allIds.length) {

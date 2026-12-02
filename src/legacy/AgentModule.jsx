@@ -21,7 +21,7 @@ function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-export default function AgentModule({ activeOrg, walletOnly = false, scaleOnly = false, initialInput = '', compact = false, initialContext = 'bolso', onNavigate, onReply }) {
+export default function AgentModule({ activeOrg, unitId = '', walletOnly = false, scaleOnly = false, initialInput = '', compact = false, initialContext = 'bolso', onNavigate, onReply }) {
   const [status, setStatus] = useState('loading');
   const [agents, setAgents] = useState(null);
   const [selectedAgent, setSelectedAgent] = useState(null);
@@ -95,7 +95,7 @@ export default function AgentModule({ activeOrg, walletOnly = false, scaleOnly =
       const res = await fetch(`/api/public/fn/run-agent`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ request_id: crypto.randomUUID(), agent_slug: selectedAgent.slug, module_context: moduleContext, message: userMsg.content, history: messages }),
+        body: JSON.stringify({ request_id: crypto.randomUUID(), agent_slug: selectedAgent.slug, module_context: moduleContext, unit_id: unitId || undefined, message: userMsg.content, history: messages }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Erro ao processar');

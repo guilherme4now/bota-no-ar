@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, CheckCheck, MessageCircle, Send, Sparkles, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
+import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { completionIssues, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-setup';
-import type { SetupEmployee } from './ScaleSetupFields';
+import { syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
 
 interface ChatMessage {
   id: string;
@@ -138,17 +139,26 @@ export default function ScaleSetupChatMode({
   onSwitchToVisual,
   onComplete,
 }: ScaleSetupChatModeProps) {
-  const [stage, setStage] = useState<Stage>(() => (answers.segment && answers.segment !== 'geral' && answers.shifts.length > 0 ? 'schedule' : 'segment'));
+  const initialStage: Stage = answers.segment && answers.segment !== 'geral' && answers.shifts.length > 0 ? 'schedule' : 'segment';
+  const [stage, setStage] = useState<Stage>(initialStage);
   const [input, setInput] = useState('');
   const [creatingTeam, setCreatingTeam] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>(() => [
-    {
-      id: 'welcome',
-      role: 'agent',
-      time: nowTime(),
-      text: `Olá! Eu sou a Tina, sua especialista em Escala 5x2 da ${companyName}. Vamos configurar tudo por aqui em menos de 2 minutos — conforme você responde, eu já gravo tudo automaticamente no sistema!\n\n1️⃣ Qual é o segmento da sua empresa? (Clique numa opção abaixo ou digite livremente)`,
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    const daysText = answers.operating_days.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ');
+    const presetName = answers.segment ? getSegmentPreset(answers.segment).name : 'sua empresa';
+    const welcomeText =
+      initialStage === 'schedule'
+        ? `Olá! Eu sou a Tina, sua especialista em Escala 5x2 da ${companyName}. Vi que já existe configuração salva (${presetName}, ${answers.shifts.length} turno(s)) — tudo o que você responder aqui será gravado automaticamente no sistema!\n\n2️⃣ Hoje o funcionamento está em ${daysText || 'Seg a Sex'}, das ${answers.opening_time} às ${answers.closing_time}. Quer manter assim ou ajustar dias e horários?`
+        : `Olá! Eu sou a Tina, sua especialista em Escala 5x2 da ${companyName}. Vamos configurar tudo por aqui em menos de 2 minutos — conforme você responde, eu já gravo tudo automaticamente no sistema!\n\n1️⃣ Qual é o segmento da sua empresa? (Clique numa opção abaixo ou digite livremente)`;
+    return [
+      {
+        id: 'welcome',
+        role: 'agent',
+        time: nowTime(),
+        text: welcomeText,
+      },
+    ];
+  });
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -177,9 +187,7 @@ export default function ScaleSetupChatMode({
   }
 
   async function applySchedule(label: string, days: number[], open: string, close: string, holidays: boolean) {
-    const coverage = answers.shifts.flatMap((s) =>
-      days.map((day) => ({ day, shift_id: s.id, minimum: 1, ideal: 1 })),
-    );
+    const coverage = syncCoverageWithDays(answers, days);
     const updated: SetupAnswers = {
       ...answers,
       operating_days: days,
@@ -215,7 +223,12 @@ export default function ScaleSetupChatMode({
   }
 
   async function applyPeriod(mode: 'month' | 'week') {
-    const updated: SetupAnswers = { ...answers, planning_mode: mode };
+    const defaultMonth = getAvailableMonthOptions(1)[0]?.value || '';
+    const updated: SetupAnswers = {
+      ...answers,
+      planning_mode: mode,
+      planning_month: mode === 'month' ? (answers.planning_month || defaultMonth) : answers.planning_month,
+    };
     onChange(updated);
     if (!(await onSaveNow(updated, 3))) return;
     const existingCount = employees.length;

@@ -1275,7 +1275,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                         Setor do Colaborador:
                         <select
                           className="admin-select w-full mt-1 text-xs"
-                          value={empConfig.sector}
+                          value={a.sectors.length && !a.sectors.includes(empConfig.sector) ? a.sectors[0] : empConfig.sector}
                           onChange={(ev) => {
                             const sector = ev.target.value;
                             const nextConfigs = { ...a.employees_config, [e.id]: { ...empConfig, sector } };
