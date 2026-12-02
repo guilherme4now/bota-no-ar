@@ -237,6 +237,8 @@ export function generateMonthlyPlan(
       timezone: baseContext.timezone,
       alternating: baseContext.answers.rest_mode === 'alternating_6x1_4x3',
       sundayRotationMaxWeeks: baseContext.answers.union_cct?.sunday_rotation_max_weeks ?? 3,
+      specialDates: baseContext.answers.special_dates,
+      includeNightExtension: baseContext.answers.union_cct?.apply_night_extension_sumula_60 === true,
     },
   );
 

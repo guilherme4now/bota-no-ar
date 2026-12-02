@@ -104,6 +104,7 @@ export default function ScalePlanPreview({
   }
 
   // Auditoria de Conformidade CLT / Regras (sempre sobre todas as datas do período)
+  const includeNightExtension = c.answers.union_cct?.apply_night_extension_sumula_60 === true;
   const unionAudit = auditUnionCompliance(
     summary.assignments,
     rawDates,
@@ -114,11 +115,17 @@ export default function ScalePlanPreview({
       timezone: c.timezone,
       alternating: c.answers.rest_mode === 'alternating_6x1_4x3',
       sundayRotationMaxWeeks: c.answers.union_cct?.sunday_rotation_max_weeks ?? 3,
+      specialDates: c.answers.special_dates,
+      includeNightExtension,
     },
   );
 
-  // Cálculo de horas extras (com hora noturna reduzida no fuso da unidade)
-  const overtimeReport = calculateOvertime(summary.assignments, allEmployees, employeeRegimes, c.rules, c.timezone);
+  // Cálculo de horas extras (com hora noturna reduzida, feriados 100% e domingos sem folga 100%)
+  const overtimeReport = calculateOvertime(summary.assignments, allEmployees, employeeRegimes, c.rules, c.timezone, {
+    specialDates: c.answers.special_dates,
+    includeNightExtension,
+    alternating: c.answers.rest_mode === 'alternating_6x1_4x3',
+  });
 
   // Mapa visual de cada turno (cores distintas + destaque noturno)
   const shiftVisualMap = new Map(
@@ -291,29 +298,45 @@ export default function ScalePlanPreview({
             ))}
           </div>
 
-          {/* Extrato de Horas Extras por Funcionário */}
-          <div className="pt-3 border-t border-border">
-            <h5 className="text-xs font-semibold uppercase text-muted-foreground mb-2">Cálculo de Horas Normais & Extras por Colaborador</h5>
-            <div className="max-h-48 overflow-y-auto space-y-1 text-xs">
+          {/* Extrato de Horas Normais, Noturnas & Extras por Colaborador (Conferência Contábil/DP) */}
+          <div className="pt-3 border-t border-border space-y-2">
+            <h5 className="text-xs font-semibold uppercase text-muted-foreground">
+              Extrato de Conferência (Contabilidade / DP)
+            </h5>
+            <div className="max-h-56 overflow-y-auto divide-y divide-border/50 text-xs">
               {allEmployees.map((e) => {
                 const ot = overtimeReport[e.id];
-                const workedHours = ot ? Math.round((ot.totalWorkedMinutes / 60) * 10) / 10 : 0;
-                const otHours = ot ? Math.round((ot.totalOvertimeMinutes / 60) * 10) / 10 : 0;
+                const regH = ot ? Math.round((ot.regularMinutes / 60) * 10) / 10 : 0;
+                const ot50H = ot ? Math.round((ot.overtimeWeekdayMinutes / 60) * 10) / 10 : 0;
+                const ot100H = ot ? Math.round((ot.overtimeSundayMinutes / 60) * 10) / 10 : 0;
+                const nightRawH = ot ? Math.round((ot.rawNightMinutes / 60) * 10) / 10 : 0;
+                const nightRedH = ot ? Math.round((ot.reducedNightMinutes / 60) * 10) / 10 : 0;
                 return (
-                  <div key={e.id} className="flex justify-between py-1 border-b border-border/40">
-                    <span>{e.display_name} <small className="text-muted-foreground">({getEmpSector(e.id)})</small></span>
+                  <div key={e.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                     <span>
-                      {workedHours}h trabalhadas
-                      {otHours > 0 ? (
-                        <strong className="text-amber-500 ml-2">+{otHours}h extras</strong>
-                      ) : (
-                        <span className="text-muted-foreground ml-2">sem horas extras</span>
+                      <strong className="font-medium">{e.display_name}</strong>{' '}
+                      <small className="text-muted-foreground">({getEmpSector(e.id)})</small>
+                    </span>
+                    <span className="flex flex-wrap items-center gap-2 tabular-nums">
+                      <span>Normais: {regH}h</span>
+                      {nightRawH > 0 && (
+                        <span className="text-indigo-700 dark:text-indigo-300">
+                          Noturna: {nightRawH}h → {nightRedH}h CLT
+                        </span>
+                      )}
+                      {ot50H > 0 && <strong className="text-amber-600 dark:text-amber-400">+{ot50H}h (50%)</strong>}
+                      {ot100H > 0 && <strong className="text-destructive">+{ot100H}h (100%)</strong>}
+                      {ot50H === 0 && ot100H === 0 && (
+                        <span className="text-muted-foreground">sem extras</span>
                       )}
                     </span>
                   </div>
                 );
               })}
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              Apuração de jornada prevista (escala 5x2). Não substitui ponto eletrônico (Portaria 671/2021 MTP) nem folha de pagamento/eSocial.
+            </p>
           </div>
         </div>
       )}

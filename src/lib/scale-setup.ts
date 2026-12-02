@@ -105,6 +105,7 @@ export const setupAnswersSchema = z.object({
   sunday_rotation_max_weeks: z.number().default(3),
   min_interjourney_hours: z.number().default(11),
   min_intrajourney_minutes: z.number().default(60),
+  apply_night_extension_sumula_60: z.boolean().default(false),
  }).default({}),
 });
 export type SetupAnswers = z.infer<typeof setupAnswersSchema>;

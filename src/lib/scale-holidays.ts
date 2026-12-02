@@ -79,3 +79,90 @@ export function exportScaleAssignmentsCsv(
   link.click();
   URL.revokeObjectURL(url);
 }
+
+export interface AccountingSummaryRow {
+  employeeName: string;
+  sector: string;
+  regime: string;
+  workedDays: number;
+  offDays: number;
+  vacationDays: number;
+  sundaysWorked: number;
+  holidaysWorked: number;
+  regularMinutes: number;
+  rawNightMinutes: number;
+  reducedNightMinutes: number;
+  nightExtensionRawMinutes: number;
+  overtime50Minutes: number;
+  overtime100Minutes: number;
+  totalWorkedMinutes: number;
+}
+
+export function buildAccountingSummaryCsv(rows: AccountingSummaryRow[], periodLabel: string): string {
+  const clean = (v: string) => v.replace(/[;\r\n]+/g, ' ').trim();
+  const fmtHM = (mins: number) => {
+    const safe = Math.max(0, Math.round(mins));
+    const h = Math.floor(safe / 60);
+    const m = safe % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  };
+  const header = [
+    'Periodo',
+    'Colaborador',
+    'Setor',
+    'Regime',
+    'Dias Trabalhados',
+    'Folgas',
+    'Ferias',
+    'Domingos Trabalhados',
+    'Feriados Trabalhados',
+    'Horas Normais (CLT)',
+    'Horas Noturnas Relogio (22h-05h)',
+    'Horas Noturnas Reduzidas (52m30s)',
+    'Prorrogacao Pos-05h (Sumula 60 II)',
+    'HE 50%',
+    'HE 100% (Dom/Feriado)',
+    'Total Horas Previstas (CLT)',
+  ].join(';');
+
+  const lines = rows.map((r) =>
+    [
+      clean(periodLabel),
+      clean(r.employeeName),
+      clean(r.sector),
+      clean(r.regime),
+      String(r.workedDays),
+      String(r.offDays),
+      String(r.vacationDays),
+      String(r.sundaysWorked),
+      String(r.holidaysWorked),
+      fmtHM(r.regularMinutes),
+      fmtHM(r.rawNightMinutes),
+      fmtHM(r.reducedNightMinutes),
+      fmtHM(r.nightExtensionRawMinutes),
+      fmtHM(r.overtime50Minutes),
+      fmtHM(r.overtime100Minutes),
+      fmtHM(r.totalWorkedMinutes),
+    ].join(';'),
+  );
+
+  const note =
+    'OBSERVACAO;Apuracao de jornada prevista (Escala 5x2). Nao substitui registro de ponto eletronico (Portaria 671/2021 MTP) nem folha de pagamento/eSocial. Conferir CCT aplicavel.';
+
+  return `\uFEFF${[header, ...lines, '', note].join('\r\n')}`;
+}
+
+export function exportAccountingSummaryCsv(
+  rows: AccountingSummaryRow[],
+  periodLabel: string,
+  filenamePrefix = 'atentai-resumo-contabil-5x2',
+) {
+  const csv = buildAccountingSummaryCsv(rows, periodLabel);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${filenamePrefix}-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}

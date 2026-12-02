@@ -796,8 +796,38 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                   <option value="0">Sem rodízio automático (somente folgas semanais)</option>
                 </select>
               </label>
+              {(a.union_cct?.sunday_rotation_max_weeks ?? 3) !== 2 && (
+                <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                  <strong>CLT Art. 386 (STF Tema 1222):</strong> colaboradoras mulheres têm direito a folga aos domingos no mínimo a cada 2 semanas (1×1). Se houver mulheres na escala de domingo, selecione “1 a cada 2 semanas” ou revise individualmente.
+                </p>
+              )}
             </div>
           )}
+
+          <label className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/20 p-3 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={a.union_cct?.apply_night_extension_sumula_60 === true}
+              onChange={(ev) =>
+                onChange({
+                  ...a,
+                  union_cct: {
+                    ...a.union_cct,
+                    apply_night_extension_sumula_60: ev.target.checked,
+                  },
+                })
+              }
+            />
+            <span>
+              <strong className="font-medium text-foreground">
+                Aplicar Súmula 60, II do TST (prorrogação noturna após 05h)
+              </strong>
+              <small className="block text-muted-foreground mt-0.5">
+                Quando marcado, turnos noturnos integrais que continuam após as 05h também recebem hora reduzida (52m30s) no cálculo de horas previstas/extras.
+              </small>
+            </span>
+          </label>
 
           <div className="pt-2 space-y-2">
             <span className="text-xs font-semibold text-muted-foreground block">

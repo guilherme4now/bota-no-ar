@@ -252,21 +252,31 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
       return response({ success: true, deleted_id: unitId });
     }
 
-    const serviceUrl = Deno.env.get("SUPABASE_URL");
+    const serviceUrl = Deno.env.get("SUPABASE_URL") || Deno.env.get("VITE_SUPABASE_URL");
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const adminClient = serviceUrl && serviceKey ? createClient(serviceUrl, serviceKey) : null;
     if (!adminClient) {
       if (directAttempt.error?.code === "23503") {
         return response({ error: "Esta unidade possui registros vinculados que impedem a exclusão direta." }, 409);
       }
-      if (directAttempt.error) throw directAttempt.error;
+      if (directAttempt.error) {
+        return response({ error: `Não foi possível excluir a unidade (${directAttempt.error.message || directAttempt.error.code || "erro de permissão"}).` }, 409);
+      }
       return response({ error: "Sem permissão no banco para excluir esta unidade." }, 403);
     }
 
-    // Preserve member accounts and audit history by unlinking unit_id before deletion.
-    await adminClient.from("company_members").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id);
-    await adminClient.from("audit_events").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id);
-    await adminClient.from("organization_invites").delete().eq("unit_id", unitId).eq("company_id", unit.company_id);
+    // Best-effort cleanup of nullable references so member accounts and audit history are preserved.
+    const safeRun = async (op: () => PromiseLike<unknown>) => {
+      try {
+        await op();
+      } catch {
+        // Non-fatal; Postgres FK cascade or subsequent cleanup handles remaining references.
+      }
+    };
+
+    await safeRun(() => adminClient.from("company_members").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id));
+    await safeRun(() => adminClient.from("audit_events").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id));
+    await safeRun(() => adminClient.from("organization_invites").delete().eq("unit_id", unitId).eq("company_id", unit.company_id));
 
     let adminDelete = await adminClient
       .from("company_units")
@@ -285,24 +295,24 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
       const empIds = (empRows ?? []).map((r) => r.id);
       const ruleIds = (ruleRows ?? []).map((r) => r.id);
 
-      await adminClient.from("scale_shift_confirmations").delete().eq("unit_id", unitId);
-      await adminClient.from("scale_shift_requests").delete().eq("unit_id", unitId);
-      await adminClient.from("scale_vacations").delete().eq("unit_id", unitId);
-      await adminClient.from("scale_shifts").delete().eq("unit_id", unitId);
-      await adminClient.from("scale_publications").delete().eq("unit_id", unitId);
-      await adminClient.from("scale_weekly_plans").delete().eq("unit_id", unitId);
-      await adminClient.from("scale_schedule_versions").delete().eq("unit_id", unitId);
-      await adminClient.from("scale_employee_availability").delete().eq("unit_id", unitId);
+      await safeRun(() => adminClient.from("scale_shift_confirmations").delete().eq("unit_id", unitId));
+      await safeRun(() => adminClient.from("scale_shift_requests").delete().eq("unit_id", unitId));
+      await safeRun(() => adminClient.from("scale_vacations").delete().eq("unit_id", unitId));
+      await safeRun(() => adminClient.from("scale_shifts").delete().eq("unit_id", unitId));
+      await safeRun(() => adminClient.from("scale_publications").delete().eq("unit_id", unitId));
+      await safeRun(() => adminClient.from("scale_weekly_plans").delete().eq("unit_id", unitId));
+      await safeRun(() => adminClient.from("scale_schedule_versions").delete().eq("unit_id", unitId));
+      await safeRun(() => adminClient.from("scale_employee_availability").delete().eq("unit_id", unitId));
       if (empIds.length > 0) {
-        await adminClient.from("scale_crm_records").delete().in("employee_id", empIds);
+        await safeRun(() => adminClient.from("scale_crm_records").delete().in("employee_id", empIds));
       }
-      await adminClient.from("scale_employees").delete().eq("unit_id", unitId);
-      await adminClient.from("scale_setup_audit").delete().eq("unit_id", unitId);
-      await adminClient.from("scale_setup_configs").delete().eq("unit_id", unitId);
+      await safeRun(() => adminClient.from("scale_employees").delete().eq("unit_id", unitId));
+      await safeRun(() => adminClient.from("scale_setup_audit").delete().eq("unit_id", unitId));
+      await safeRun(() => adminClient.from("scale_setup_configs").delete().eq("unit_id", unitId));
       if (ruleIds.length > 0) {
-        await adminClient.from("scale_rule_versions").delete().in("rule_id", ruleIds);
+        await safeRun(() => adminClient.from("scale_rule_versions").delete().in("rule_id", ruleIds));
       }
-      await adminClient.from("scale_rules").delete().eq("unit_id", unitId);
+      await safeRun(() => adminClient.from("scale_rules").delete().eq("unit_id", unitId));
 
       adminDelete = await adminClient
         .from("company_units")
@@ -313,14 +323,24 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
         .maybeSingle();
     }
 
-    if (adminDelete.error) throw adminDelete.error;
+    if (adminDelete.error) {
+      console.error("delete unit failed", { unitId, code: adminDelete.error.code, message: adminDelete.error.message });
+      return response(
+        {
+          error:
+            adminDelete.error.code === "23503"
+              ? "Não foi possível excluir: existem registros protegidos vinculados a esta unidade."
+              : `Não foi possível excluir esta unidade (${adminDelete.error.message || "erro no banco"}).`,
+        },
+        409,
+      );
+    }
     if (!adminDelete.data) {
       return response({ error: "Empresa/unidade não encontrada." }, 404);
     }
 
-    await adminClient
-      .from("audit_events")
-      .insert({
+    await safeRun(() =>
+      adminClient.from("audit_events").insert({
         company_id: unit.company_id,
         unit_id: null,
         actor_user_id: context.userId,
@@ -328,8 +348,8 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
         entity_type: "company_units",
         entity_id: unitId,
         details: { name: unit.name },
-      })
-      .catch(() => {});
+      }),
+    );
 
     return response({ success: true, deleted_id: unitId });
   }

@@ -2,9 +2,10 @@
  * Módulo de Cálculo de Horas Extras e Conformidade com Convenção Coletiva / CLT.
  */
 
-import { parseISO, format, addDays, startOfWeek } from 'date-fns';
+import { parseISO, format, startOfWeek } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import { netMinutes, type PlanAssignment, type PlanningRules } from './scale-planning';
+import type { SetupAnswers } from './scale-setup';
 
 export interface EmployeeContractRegime {
   sector?: string;
@@ -28,12 +29,25 @@ export interface OvertimeDetail {
   employeeId: string;
   regularMinutes: number;
   overtimeWeekdayMinutes: number; // 50%
-  overtimeSundayMinutes: number;  // 100%
+  overtimeSundayMinutes: number;  // 100% (domingos sem folga compensatória + feriados sem folga)
   totalOvertimeMinutes: number;
   totalWorkedMinutes: number;
   contractWeeklyMinutes: number;
   excessDailyMinutes: number;
   excessWeeklyMinutes: number;
+  rawNightMinutes: number;
+  reducedNightMinutes: number;
+  nightExtensionRawMinutes: number;
+  nightExtensionReducedMinutes: number;
+  holidayWorkedMinutes: number;
+  holidayCount: number;
+  sundayCount: number;
+}
+
+export interface OvertimeOptions {
+  specialDates?: SetupAnswers['special_dates'] | undefined;
+  includeNightExtension?: boolean | undefined;
+  alternating?: boolean | undefined;
 }
 
 export interface UnionComplianceCheck {
@@ -75,26 +89,33 @@ export const DEFAULT_REGIMES: Record<string, EmployeeContractRegime> = {
 /**
  * Calcula minutos trabalhados em janela noturna urbana (22h às 05h) e aplica a hora noturna reduzida CLT Art. 73 §1º (52m30s = fator 60/52.5),
  * descontando o intervalo intrajornada (breakMinutes) centralizado no turno.
+ * Também apura os minutos em prorrogação após as 05h (Súmula 60, II do TST) quando a jornada atravessa a madrugada com >= 4h noturnas.
  */
 export function calculateNightReducedMinutes(
   startsAtIso: string,
   endsAtIso: string,
   timezone = 'America/Sao_Paulo',
   breakMinutes = 0,
-): { rawNightMinutes: number; reducedNightMinutes: number } {
+): {
+  rawNightMinutes: number;
+  reducedNightMinutes: number;
+  nightExtensionRawMinutes: number;
+  nightExtensionReducedMinutes: number;
+} {
   const startMs = Date.parse(startsAtIso);
   const endMs = Date.parse(endsAtIso);
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
-    return { rawNightMinutes: 0, reducedNightMinutes: 0 };
+    return { rawNightMinutes: 0, reducedNightMinutes: 0, nightExtensionRawMinutes: 0, nightExtensionReducedMinutes: 0 };
   }
   const totalGrossMinutes = (endMs - startMs) / 60_000;
   const safeBreakMinutes = Math.max(0, Math.min(breakMinutes, totalGrossMinutes));
   const breakStartMs = startMs + ((totalGrossMinutes - safeBreakMinutes) / 2) * 60_000;
   const breakEndMs = breakStartMs + safeBreakMinutes * 60_000;
+  const startDateLocal = formatInTimeZone(startMs, timezone, 'yyyy-MM-dd');
 
   let rawNightMinutes = 0;
+  let post5amMinutes = 0;
   // Split at exact minute boundaries and break boundaries, including partial first/last minutes.
-  // Local night-window boundaries are whole minutes; never classify a bucket crossing them.
   for (let t = startMs; t < endMs;) {
     let next = Math.min(endMs, (Math.floor(t / 60_000) + 1) * 60_000);
     if (safeBreakMinutes > 0) {
@@ -105,29 +126,53 @@ export function calculateNightReducedMinutes(
     if (!isBreakSlice) {
       // Unit-local hour, independent of the server or browser timezone.
       const h = Number(formatInTimeZone(t, timezone, 'H'));
+      const sliceMin = (next - t) / 60_000;
       if (h >= 22 || h < 5) {
-        rawNightMinutes += (next - t) / 60_000;
+        rawNightMinutes += sliceMin;
+      } else if (h >= 5 && h < 12) {
+        const curDateLocal = formatInTimeZone(t, timezone, 'yyyy-MM-dd');
+        if (curDateLocal !== startDateLocal) {
+          post5amMinutes += sliceMin;
+        }
       }
     }
     t = next;
   }
+
+  const rawNightRounded = Math.round(rawNightMinutes);
   const reducedNightMinutes = Math.round(rawNightMinutes * (60 / 52.5));
-  return { rawNightMinutes: Math.round(rawNightMinutes), reducedNightMinutes };
+  // Súmula 60, II TST: prorrogação após 05h somente quando houve jornada noturna relevante (>= 4h entre 22h e 05h).
+  const qualifiesExtension = rawNightRounded >= 240 && post5amMinutes > 0;
+  const nightExtensionRawMinutes = qualifiesExtension ? Math.round(post5amMinutes) : 0;
+  const nightExtensionReducedMinutes = qualifiesExtension ? Math.round(post5amMinutes * (60 / 52.5)) : 0;
+
+  return {
+    rawNightMinutes: rawNightRounded,
+    reducedNightMinutes,
+    nightExtensionRawMinutes,
+    nightExtensionReducedMinutes,
+  };
 }
 
 /**
  * Retorna a duração líquida equivalente CLT da jornada (em minutos), aplicando a hora noturna reduzida
  * (CLT Art. 73 §1º, 52m30s) sobre os minutos trabalhados entre 22h e 05h após desconto do intervalo.
+ * Quando includeNightExtension=true, aplica também o fator reduzido sobre a prorrogação após 05h (Súmula 60, II TST).
  */
 export function effectiveCltMinutes(
   a: Pick<PlanAssignment, 'starts_at' | 'ends_at' | 'break_minutes'>,
   timezone = 'America/Sao_Paulo',
+  includeNightExtension = false,
 ): number {
   const clock = Math.max(0, Math.round(netMinutes(a)));
   if (clock === 0) return 0;
   const night = calculateNightReducedMinutes(a.starts_at, a.ends_at, timezone, a.break_minutes);
   if (night.rawNightMinutes <= 0) return clock;
-  return (clock - night.rawNightMinutes) + night.reducedNightMinutes;
+  const base = (clock - night.rawNightMinutes) + night.reducedNightMinutes;
+  if (includeNightExtension && night.nightExtensionRawMinutes > 0) {
+    return (base - night.nightExtensionRawMinutes) + night.nightExtensionReducedMinutes;
+  }
+  return base;
 }
 
 /**
@@ -140,23 +185,37 @@ export function hasNightExtensionAfter5am(
   timezone = 'America/Sao_Paulo',
   breakMinutes = 0,
 ): boolean {
-  const startMs = Date.parse(startsAtIso);
-  const endMs = Date.parse(endsAtIso);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return false;
-  const startDateLocal = formatInTimeZone(startMs, timezone, 'yyyy-MM-dd');
-  const endDateLocal = formatInTimeZone(endMs, timezone, 'yyyy-MM-dd');
-  if (startDateLocal === endDateLocal) return false;
-  const endHour = Number(formatInTimeZone(endMs, timezone, 'H'));
-  const endMin = Number(formatInTimeZone(endMs, timezone, 'm'));
-  const endLocalMinutes = endHour * 60 + endMin;
-  if (endLocalMinutes <= 300 || endLocalMinutes > 720) return false;
   const night = calculateNightReducedMinutes(startsAtIso, endsAtIso, timezone, breakMinutes);
-  return night.rawNightMinutes >= 240;
+  return night.nightExtensionRawMinutes > 0;
+}
+
+/**
+ * Verifica se a data é feriado trabalhado sem folga compensatória registrada para o colaborador.
+ */
+function holidayStatusForAssignment(
+  date: string,
+  employeeId: string,
+  specialDates?: SetupAnswers['special_dates'],
+): { isHoliday: boolean; compensated: boolean; name?: string } {
+  if (!specialDates?.length) return { isHoliday: false, compensated: false };
+  const match = specialDates.find((sd) => sd.date === date);
+  if (!match) return { isHoliday: false, compensated: false };
+  // Datas marcadas como evento interno da empresa ('empresa') não configuram feriado legal (Lei 605/49).
+  if (match.scope === 'empresa') return { isHoliday: false, compensated: false };
+  const override = match.employee_overrides?.find((ov) => ov.employee_id === employeeId);
+  return {
+    isHoliday: true,
+    compensated: override?.compensatory_off === true,
+    name: match.name,
+  };
 }
 
 /**
  * Calcula horas normais e horas extras (50% e 100%) para os colaboradores com base nas escalas e perfis,
- * considerando a hora noturna reduzida (CLT Art. 73 §1º).
+ * considerando:
+ * - Hora noturna reduzida (CLT Art. 73 §1º) e opcionalmente prorrogação Súmula 60 II TST;
+ * - Feriados trabalhados sem folga compensatória pagos integralmente a 100% (Lei 605/49 Art. 9º / Súmula 146 TST);
+ * - Domingos trabalhados sem folga compensatória na mesma semana pagos a 100% (Súmula 146 TST).
  */
 export function calculateOvertime(
   assignments: PlanAssignment[],
@@ -164,51 +223,103 @@ export function calculateOvertime(
   employeeRegimes: Record<string, EmployeeContractRegime> = {},
   rules?: PlanningRules,
   timezone = 'America/Sao_Paulo',
+  options: OvertimeOptions = {},
 ): Record<string, OvertimeDetail> {
   const result: Record<string, OvertimeDetail> = {};
+  const includeExt = options.includeNightExtension === true;
+  void rules;
 
   for (const emp of employees) {
     const regime = employeeRegimes[emp.id] ?? DEFAULT_REGIMES['5x2_8h48'];
     if (!regime) throw new Error('Regime padrão não configurado.');
     const contractDailyMin = Math.round(regime.dailyHours * 60);
     const contractWeeklyMin = Math.round(regime.weeklyHours * 60);
+    const isAlt = employeeRegimes[emp.id]
+      ? employeeRegimes[emp.id]?.regime === 'alternating_6x1_4x3'
+      : options.alternating === true;
+    const maxRegularDaysPerWeek = isAlt ? 6 : 5;
 
     const empAssignments = assignments.filter((a) => a.employee_id === emp.id);
+
+    // Pré-agrupa dias trabalhados por semana ISO (segunda a domingo) para identificar domingos sem folga compensatória.
+    const daysCountByWeek = new Map<string, Set<string>>();
+    for (const a of empAssignments) {
+      const wk = format(startOfWeek(parseISO(a.date), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+      const set = daysCountByWeek.get(wk) || new Set<string>();
+      set.add(a.date);
+      daysCountByWeek.set(wk, set);
+    }
 
     let regularMinutes = 0;
     let overtimeWeekdayMinutes = 0;
     let overtimeSundayMinutes = 0;
     let excessDailyMinutes = 0;
+    let rawNightMinutes = 0;
+    let reducedNightMinutes = 0;
+    let nightExtensionRawMinutes = 0;
+    let nightExtensionReducedMinutes = 0;
+    let holidayWorkedMinutes = 0;
+    let holidayCount = 0;
+    let sundayCount = 0;
 
-    // Agrupa por dia da semana
+    // Rastreia minutos regulares por semana para apurar excesso semanal (50%) sem duplicar o que já entrou como 100%.
+    const regularByWeek = new Map<string, number>();
+    const workedByWeek = new Map<string, number>();
+
     for (const a of empAssignments) {
-      const workedMin = effectiveCltMinutes(a, timezone);
-      const isSunday = (parseISO(a.date).getDay() + 6) % 7 === 6; // domingo
+      const night = calculateNightReducedMinutes(a.starts_at, a.ends_at, timezone, a.break_minutes);
+      rawNightMinutes += night.rawNightMinutes;
+      reducedNightMinutes += night.reducedNightMinutes;
+      nightExtensionRawMinutes += night.nightExtensionRawMinutes;
+      nightExtensionReducedMinutes += night.nightExtensionReducedMinutes;
 
-      // Se trabalhou além da jornada contratual diária
+      const workedMin = effectiveCltMinutes(a, timezone, includeExt);
+      const parsedDate = parseISO(a.date);
+      const wk = format(startOfWeek(parsedDate, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+      const isSunday = (parsedDate.getDay() + 6) % 7 === 6;
+      const holiday = holidayStatusForAssignment(a.date, emp.id, options.specialDates);
+
+      if (isSunday) sundayCount += 1;
+      if (holiday.isHoliday) {
+        holidayCount += 1;
+        holidayWorkedMinutes += workedMin;
+      }
+
+      workedByWeek.set(wk, (workedByWeek.get(wk) || 0) + workedMin);
+
       const dailyExcess = Math.max(0, workedMin - contractDailyMin);
       excessDailyMinutes += dailyExcess;
 
-      if (isSunday) {
-        // Horas em domingo são apuradas separadamente (100% ou compensação)
-        if (workedMin > contractDailyMin) {
-          regularMinutes += contractDailyMin;
-          overtimeSundayMinutes += dailyExcess;
-        } else {
-          regularMinutes += workedMin;
-        }
-      } else {
-        regularMinutes += Math.min(workedMin, contractDailyMin);
-        overtimeWeekdayMinutes += dailyExcess;
+      // Caso 1: Feriado trabalhado SEM folga compensatória -> TODAS as horas do dia pagas a 100% (Lei 605/49 Art. 9º / Súmula 146 TST).
+      if (holiday.isHoliday && !holiday.compensated) {
+        overtimeSundayMinutes += workedMin;
+        continue;
       }
+
+      // Caso 2: Domingo trabalhado SEM folga compensatória na mesma semana (> limite semanal de dias trabalhados -> Súmula 146 TST).
+      const workedDaysThisWeek = daysCountByWeek.get(wk)?.size ?? 0;
+      if (isSunday && workedDaysThisWeek > maxRegularDaysPerWeek) {
+        overtimeSundayMinutes += workedMin;
+        continue;
+      }
+
+      // Caso 3: Domingo com folga compensatória na semana -> horas normais até o limite diário + excesso a 100%.
+      if (isSunday) {
+        const reg = Math.min(workedMin, contractDailyMin);
+        regularMinutes += reg;
+        regularByWeek.set(wk, (regularByWeek.get(wk) || 0) + reg);
+        overtimeSundayMinutes += dailyExcess;
+        continue;
+      }
+
+      // Caso 4: Dia útil (ou feriado com folga compensatória marcada) -> horas normais + excesso diário a 50%.
+      const reg = Math.min(workedMin, contractDailyMin);
+      regularMinutes += reg;
+      regularByWeek.set(wk, (regularByWeek.get(wk) || 0) + reg);
+      overtimeWeekdayMinutes += dailyExcess;
     }
 
-    // Weekly excess not already counted as daily excess becomes weekday overtime.
-    const regularByWeek = new Map<string, number>();
-    for (const a of empAssignments) {
-      const wk = format(startOfWeek(parseISO(a.date), { weekStartsOn: 1 }), 'yyyy-MM-dd');
-      regularByWeek.set(wk, (regularByWeek.get(wk) || 0) + Math.min(effectiveCltMinutes(a, timezone), contractDailyMin));
-    }
+    // Excesso semanal sobre horas regulares que ainda não foi computado como extra diária ou 100% vira HE 50%.
     for (const weekRegular of regularByWeek.values()) {
       const extra = Math.max(0, weekRegular - contractWeeklyMin);
       regularMinutes -= extra;
@@ -216,12 +327,6 @@ export function calculateOvertime(
     }
 
     const totalWorked = regularMinutes + overtimeWeekdayMinutes + overtimeSundayMinutes;
-    // Calcula excesso semanal por semana isolada (evita comparar 30 dias do mês contra 44h de 1 semana)
-    const workedByWeek = new Map<string, number>();
-    for (const a of empAssignments) {
-      const wk = format(startOfWeek(parseISO(a.date), { weekStartsOn: 1 }), 'yyyy-MM-dd');
-      workedByWeek.set(wk, (workedByWeek.get(wk) || 0) + effectiveCltMinutes(a, timezone));
-    }
     let weeklyExcess = 0;
     for (const weekMin of workedByWeek.values()) {
       weeklyExcess += Math.max(0, weekMin - contractWeeklyMin);
@@ -237,6 +342,13 @@ export function calculateOvertime(
       contractWeeklyMinutes: contractWeeklyMin,
       excessDailyMinutes,
       excessWeeklyMinutes: weeklyExcess,
+      rawNightMinutes,
+      reducedNightMinutes,
+      nightExtensionRawMinutes,
+      nightExtensionReducedMinutes,
+      holidayWorkedMinutes,
+      holidayCount,
+      sundayCount,
     };
   }
 
@@ -252,18 +364,31 @@ export function auditUnionCompliance(
   employees: { id: string; display_name: string }[],
   employeeRegimes: Record<string, EmployeeContractRegime> = {},
   rules?: PlanningRules,
-  options: { timezone?: string; alternating?: boolean; sundayRotationMaxWeeks?: number } = {}
+  options: {
+    timezone?: string;
+    alternating?: boolean;
+    sundayRotationMaxWeeks?: number;
+    specialDates?: SetupAnswers['special_dates'];
+    includeNightExtension?: boolean;
+  } = {}
 ): UnionAuditReport {
   const timezone = options.timezone || 'America/Sao_Paulo';
   const sundayRotationMaxWeeks = options.sundayRotationMaxWeeks ?? 3;
+  const includeNightExtension = options.includeNightExtension === true;
   const isAlternating = (id: string) => employeeRegimes[id]
     ? employeeRegimes[id].regime === 'alternating_6x1_4x3'
     : options.alternating === true;
   const checks: UnionComplianceCheck[] = [];
-  const overtimeMap = calculateOvertime(assignments, employees, employeeRegimes, rules, timezone);
+  const overtimeMap = calculateOvertime(assignments, employees, employeeRegimes, rules, timezone, {
+    specialDates: options.specialDates,
+    includeNightExtension,
+    alternating: options.alternating,
+  });
 
   // 1. Verificação de Intervalo Interjornada (CLT Art. 66: Mínimo 11 horas)
+  // + Descanso Semanal Remunerado + Interjornada = 35 horas consecutivas (CLT Art. 66 + Art. 67 / Súmula 110 TST)
   const interjourneyViolators: string[] = [];
+  const dsr35Violators: string[] = [];
   for (const emp of employees) {
     const empRows = assignments
       .filter((a) => a.employee_id === emp.id)
@@ -274,9 +399,17 @@ export function auditUnionCompliance(
       const curr = empRows[i];
       if (prev && curr) {
         const restGapMinutes = (Date.parse(curr.starts_at) - Date.parse(prev.ends_at)) / 60000;
-        if (restGapMinutes < 660) { // 11 horas = 660 min
+        if (restGapMinutes < 660 && !interjourneyViolators.includes(emp.display_name)) {
           interjourneyViolators.push(emp.display_name);
-          break;
+        }
+        // Quando há pelo menos 1 dia de folga no calendário entre dois turnos (curr.date - prev.date >= 2 dias),
+        // o descanso contínuo entre o fim de um turno e o início do seguinte após o DSR deve ser >= 35h (2100 min · Súmula 110 TST).
+        const calendarDayDiff = Math.round(
+          (Date.parse(`${curr.date}T12:00:00Z`) - Date.parse(`${prev.date}T12:00:00Z`)) / 86_400_000,
+        );
+        if (calendarDayDiff >= 2 && restGapMinutes < 2100 && !dsr35Violators.includes(emp.display_name)) {
+          const gapH = Math.round((restGapMinutes / 60) * 10) / 10;
+          dsr35Violators.push(`${emp.display_name} (${gapH}h)`);
         }
       }
     }
@@ -292,6 +425,18 @@ export function auditUnionCompliance(
       ? `Intervalo inferior a 11 horas consecutivas detectado para: ${interjourneyViolators.join(', ')}.`
       : 'Todos os colaboradores possuem intervalo de pelo menos 11 horas entre jornadas.',
     affectedEmployees: interjourneyViolators,
+  });
+
+  checks.push({
+    id: 'dsr_35h',
+    category: 'descanso',
+    title: 'DSR + Interjornada (35h consecutivas)',
+    status: dsr35Violators.length > 0 ? 'error' : 'passed',
+    lawArticle: 'CLT Art. 66/67 · Súm. 110 TST',
+    description: dsr35Violators.length > 0
+      ? `Descanso contínuo inferior a 35h (24h DSR + 11h interjornada) após dia de folga para: ${dsr35Violators.join(', ')}.`
+      : 'Todas as folgas entre turnos respeitam o descanso mínimo de 35 horas consecutivas (24h DSR + 11h interjornada).',
+    affectedEmployees: dsr35Violators,
   });
 
   // 2. Intervalo Intrajornada / Almoço (CLT Art. 71)
@@ -332,7 +477,7 @@ export function auditUnionCompliance(
 
     const empRows = assignments.filter((a) => a.employee_id === emp.id);
     for (const a of empRows) {
-      if (effectiveCltMinutes(a, timezone) > maxAllowedDailyMin) {
+      if (effectiveCltMinutes(a, timezone, includeNightExtension) > maxAllowedDailyMin) {
         overtimeLimitViolators.push(emp.display_name);
         break;
       }
@@ -361,6 +506,8 @@ export function auditUnionCompliance(
   const nightExtensionWorkers: string[] = [];
   let totalRawNightMin = 0;
   let totalReducedNightMin = 0;
+  let totalExtRawMin = 0;
+  let totalExtReducedMin = 0;
   for (const a of assignments) {
     const night = calculateNightReducedMinutes(a.starts_at, a.ends_at, timezone, a.break_minutes);
     if (night.rawNightMinutes > 0) {
@@ -370,12 +517,12 @@ export function auditUnionCompliance(
       if (emp && !nightWorkers.includes(emp.display_name)) {
         nightWorkers.push(emp.display_name);
       }
-      if (
-        emp &&
-        !nightExtensionWorkers.includes(emp.display_name) &&
-        hasNightExtensionAfter5am(a.starts_at, a.ends_at, timezone, a.break_minutes)
-      ) {
-        nightExtensionWorkers.push(emp.display_name);
+      if (night.nightExtensionRawMinutes > 0) {
+        totalExtRawMin += night.nightExtensionRawMinutes;
+        totalExtReducedMin += night.nightExtensionReducedMinutes;
+        if (emp && !nightExtensionWorkers.includes(emp.display_name)) {
+          nightExtensionWorkers.push(emp.display_name);
+        }
       }
     }
   }
@@ -397,9 +544,45 @@ export function auditUnionCompliance(
       title: 'Prorrogação Noturna após 05h',
       status: 'warning',
       lawArticle: 'Súmula 60 II TST',
-      description: `Jornada noturna estendida após as 05h para: ${nightExtensionWorkers.join(', ')}. Pela Súmula 60 II do TST, as horas em prorrogação após 05h também podem exigir adicional noturno e hora reduzida — conferir com contabilidade/CCT.`,
+      description: `Prorrogação após 05h (${formatHM(totalExtRawMin)} relógio → ${formatHM(totalExtReducedMin)} equiv. CLT) para: ${nightExtensionWorkers.join(', ')}. ${
+        includeNightExtension
+          ? 'Fator reduzido já somado no cálculo de horas extras desta escala.'
+          : 'Pela Súmula 60 II do TST, essas horas podem exigir adicional noturno e hora reduzida (ative a opção na Etapa 2 se aplicável à CCT).'
+      }`,
       affectedEmployees: nightExtensionWorkers,
     });
+  }
+
+  // 3.6. Feriados Trabalhados (Lei 605/49 Art. 9º / Súmula 146 TST)
+  if (options.specialDates?.length) {
+    const uncompensatedHolidayWorkers: string[] = [];
+    const compensatedHolidayWorkers: string[] = [];
+    for (const a of assignments) {
+      const h = holidayStatusForAssignment(a.date, a.employee_id, options.specialDates);
+      if (!h.isHoliday) continue;
+      const emp = employees.find((e) => e.id === a.employee_id);
+      if (!emp) continue;
+      if (h.compensated) {
+        if (!compensatedHolidayWorkers.includes(emp.display_name)) compensatedHolidayWorkers.push(emp.display_name);
+      } else if (!uncompensatedHolidayWorkers.includes(emp.display_name)) {
+        uncompensatedHolidayWorkers.push(emp.display_name);
+      }
+    }
+    if (uncompensatedHolidayWorkers.length > 0 || compensatedHolidayWorkers.length > 0) {
+      checks.push({
+        id: 'holidays_100',
+        category: 'hora_extra',
+        title: 'Trabalho em Feriados (100% ou Folga Compensatória)',
+        status: uncompensatedHolidayWorkers.length > 0 ? 'warning' : 'passed',
+        lawArticle: 'Lei 605/49 Art. 9º · Súm. 146 TST',
+        description: uncompensatedHolidayWorkers.length > 0
+          ? `Feriado trabalhado sem folga compensatória (computado integralmente como HE 100%) para: ${uncompensatedHolidayWorkers.join(', ')}.${
+              compensatedHolidayWorkers.length > 0 ? ` Com folga compensatória marcada: ${compensatedHolidayWorkers.join(', ')}.` : ''
+            }`
+          : `Trabalho em feriado com folga compensatória registrada para: ${compensatedHolidayWorkers.join(', ')}.`,
+        affectedEmployees: uncompensatedHolidayWorkers,
+      });
+    }
   }
 
   // 4. Sequência Máxima de Dias de Trabalho no Modelo 5x2 (Máximo 5 dias seguidos)
@@ -475,7 +658,7 @@ export function auditUnionCompliance(
   const sundayAffected = Array.from(new Set([...sundayCompViolators, ...sundayStreakViolators]));
   const sundayDescriptions: string[] = [];
   if (sundayCompViolators.length > 0) {
-    sundayDescriptions.push(`Trabalho aos domingos sem compensação de folga integral: ${sundayCompViolators.join(', ')}.`);
+    sundayDescriptions.push(`Trabalho aos domingos sem compensação de folga integral (computado como HE 100%): ${sundayCompViolators.join(', ')}.`);
   }
   if (sundayStreakViolators.length > 0) {
     sundayDescriptions.push(
@@ -521,7 +704,7 @@ export function auditUnionCompliance(
     overtimeByEmployee: overtimeMap,
     checks,
     summaryMessage: isCompliant
-      ? 'Nenhum conflito encontrado nas regras verificadas. A conferência não substitui revisão da CCT aplicável.'
-      : `Atenção: foram identificadas ${errors} pendência(s) trabalhista(s) crítica(s) e ${warnings} aviso(s).`,
+      ? 'Nenhum conflito encontrado nas regras verificadas. Apuração de jornada prevista (escala); não substitui ponto eletrônico (Portaria 671/2021 MTP) nem revisão da CCT.'
+      : `Atenção: foram identificadas ${errors} pendência(s) trabalhista(s) crítica(s) e ${warnings} aviso(s). Conferir CCT e folha.`,
   };
 }
