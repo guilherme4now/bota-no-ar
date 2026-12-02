@@ -762,6 +762,35 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             ))}
           </div>
 
+          {a.operating_days.includes(6) && (
+            <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-1.5">
+              <label className="block text-xs font-medium text-foreground">
+                Rodízio de Domingos (Lei 10.101/00 · CLT Art. 67 / Art. 386)
+                <HelpTip text="Define a frequência mínima de folga aos domingos para cada colaborador. O gerador usa essa regra para revezar os domingos ao longo do mês e a auditoria CLT sinaliza excessos." />
+                <select
+                  aria-label="Rodízio de domingos"
+                  className="admin-select w-full mt-1.5 text-xs"
+                  value={String(a.union_cct?.sunday_rotation_max_weeks ?? 3)}
+                  onChange={(ev) => {
+                    const maxWeeks = Number(ev.target.value);
+                    onChange({
+                      ...a,
+                      union_cct: {
+                        ...a.union_cct,
+                        sunday_rotation_max_weeks: Number.isFinite(maxWeeks) ? maxWeeks : 3,
+                      },
+                    });
+                  }}
+                >
+                  <option value="2">1 domingo de folga a cada 2 semanas (1×1 · máx. 1 seguido)</option>
+                  <option value="3">1 domingo de folga a cada 3 semanas (Comércio · Lei 10.101/00 · máx. 2 seguidos)</option>
+                  <option value="4">1 domingo de folga a cada 4 semanas (máx. 3 seguidos)</option>
+                  <option value="0">Sem rodízio automático (somente folgas semanais)</option>
+                </select>
+              </label>
+            </div>
+          )}
+
           <div className="pt-2 space-y-2">
             <span className="text-xs font-semibold text-muted-foreground block">
               Atalhos rápidos de jornada:

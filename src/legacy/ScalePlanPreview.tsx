@@ -87,11 +87,15 @@ export default function ScalePlanPreview({
     allEmployees,
     employeeRegimes,
     c.rules,
-    { timezone: c.timezone, alternating: c.answers.rest_mode === 'alternating_6x1_4x3' }
+    {
+      timezone: c.timezone,
+      alternating: c.answers.rest_mode === 'alternating_6x1_4x3',
+      sundayRotationMaxWeeks: c.answers.union_cct?.sunday_rotation_max_weeks ?? 3,
+    },
   );
 
-  // Cálculo de horas extras
-  const overtimeReport = calculateOvertime(summary.assignments, allEmployees, employeeRegimes, c.rules);
+  // Cálculo de horas extras (com hora noturna reduzida no fuso da unidade)
+  const overtimeReport = calculateOvertime(summary.assignments, allEmployees, employeeRegimes, c.rules, c.timezone);
 
   // Avaliação parametrizada da transição 44h -> 42h (16/12/2026) -> 40h (16/12/2027)
   const plannedWeeklyHours = Math.round(((c.answers.weekly_minutes || 2640) / 60) * 10) / 10;

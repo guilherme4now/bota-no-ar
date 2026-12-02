@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, startOfWeek, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
-import { CalendarDays, Check, Copy, Download, Printer, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Check, Copy, Download, Printer, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { analyzePlan, weekDates, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
 import { analyzeMonthlyPlan, generateMonthlyPlan, getAvailableMonthOptions, type MonthlyPlanResult } from '@/lib/scale-monthly';
 import { exportScaleAssignmentsCsv } from '@/lib/scale-holidays';
+import { detectRuleConflicts } from '@/lib/scale-feasibility';
 import { apiFetch } from './lib/api';
 import ScaleCoverageEditor from './ScaleCoverageEditor';
 import ScalePlanPreview from './ScalePlanPreview';
@@ -265,6 +266,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
   const { context: c, plans } = query.data;
   const activeCtx = previewContext || c;
+  const ruleConflicts = detectRuleConflicts(c.answers, c.rules);
   const publicationIssues = preview ? (monthlyPreview
     ? monthlyPreview.mondays.flatMap(weekMonday => publicationCompatibilityIssues(preview.assignments.filter(a => weekDates(weekMonday).includes(a.date)), weekMonday, activeCtx))
     : publicationCompatibilityIssues(preview.assignments, monday, activeCtx)) : [];
@@ -290,6 +292,23 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           </Button>
         </div>
       </header>
+
+      {ruleConflicts.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-950 dark:text-amber-200 space-y-1.5"
+        >
+          <strong className="flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+            Atenção: a aba Regras da unidade está restringindo sua configuração do Wizard
+          </strong>
+          <ul className="list-disc pl-4 space-y-0.5">
+            {ruleConflicts.map((msg) => (
+              <li key={msg}>{msg}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Seletor de Modo: Mês Inteiro vs Semanal */}
       <div className="flex border border-border rounded-lg p-1 bg-muted/40 max-w-sm">

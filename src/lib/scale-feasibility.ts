@@ -235,3 +235,44 @@ export function diagnoseScaleFeasibility(
     findings,
   };
 }
+
+export interface UnitRuleLimits {
+  daily: number;
+  weekly: number;
+  restDay: string;
+}
+
+/**
+ * Detecta divergências entre as regras legadas da unidade (aba Regras / scale_rules)
+ * e a configuração feita no Wizard da Escala 5x2.
+ */
+export function detectRuleConflicts(answers: SetupAnswers, rules: UnitRuleLimits): string[] {
+  const conflicts: string[] = [];
+  if (rules.daily < answers.daily_minutes) {
+    conflicts.push(
+      `A aba Regras da unidade limita a jornada diária a ${formatHM(rules.daily)}, abaixo dos ${formatHM(answers.daily_minutes)} definidos no Wizard. Ajuste em Planejar → Regras se quiser liberar ${formatHM(answers.daily_minutes)}/dia.`,
+    );
+  }
+  if (rules.weekly < answers.weekly_minutes) {
+    conflicts.push(
+      `A aba Regras da unidade limita a jornada semanal a ${formatHM(rules.weekly)}, abaixo dos ${formatHM(answers.weekly_minutes)} definidos no Wizard. Ajuste em Planejar → Regras.`,
+    );
+  }
+  if (rules.restDay === 'domingo' && answers.operating_days.includes(6)) {
+    conflicts.push(
+      'A aba Regras da unidade bloqueia trabalho aos domingos (repouso fixo no domingo), mas o Wizard marcou Domingo como dia de funcionamento.',
+    );
+  } else if (
+    rules.restDay === 'sabado_domingo' &&
+    (answers.operating_days.includes(5) || answers.operating_days.includes(6))
+  ) {
+    conflicts.push(
+      'A aba Regras da unidade bloqueia trabalho em Sábado e Domingo, mas o Wizard marcou fim de semana como dia de funcionamento.',
+    );
+  } else if (rules.restDay === 'segunda' && answers.operating_days.includes(0)) {
+    conflicts.push(
+      'A aba Regras da unidade bloqueia trabalho às segundas-feiras, mas o Wizard marcou Segunda-feira como dia de funcionamento.',
+    );
+  }
+  return conflicts;
+}
