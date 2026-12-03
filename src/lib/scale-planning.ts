@@ -1,3 +1,4 @@
+import {unitRuleFindings} from './scale-unit-rules';
 import { z } from 'zod';
 import { addDays, format, parseISO } from 'date-fns';
 import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
@@ -20,7 +21,7 @@ export interface RecurringAvailability {employee_id:string;day_of_week:number;st
 export interface ApprovedAbsence {requester_employee_id:string;requested_starts_at:string|null;requested_ends_at:string|null;request_type:string}
 export interface PlanningRules {daily:number;weekly:number;rest:number;pause:number;weeklyRest:number;restDay:string}
 export interface PlanningContext {answers:SetupAnswers;employees:PlanningEmployee[];existing:ExistingShift[];availability:RecurringAvailability[];absences:ApprovedAbsence[];vacations?:ScaleVacation[];rules:PlanningRules;timezone:string;setup_version:number}
-export interface PlanResult {assignments:PlanAssignment[];issues:string[];coverage:{date:string;shift_id:string;minimum:number;ideal:number;actual:number}[];preferences:{employee_id:string;requested:number[];off:number[];met:boolean}[];total_minutes:number;coverage_percent:number;context?:PlanningContext}
+export interface PlanResult {assignments:PlanAssignment[];warnings?:{severity:'legal'|'operational'|'block';source:string;message:string}[];issues:string[];coverage:{date:string;shift_id:string;minimum:number;ideal:number;actual:number}[];preferences:{employee_id:string;requested:number[];off:number[];met:boolean}[];total_minutes:number;coverage_percent:number;context?:PlanningContext}
 export interface StoredPlan {id:string;period_start:string;status:'draft'|'published';assignments:PlanAssignment[];version:number;setup_version:number;summary:PlanResult;created_at:string}
 export function weekDates(monday:string):string[]{const date=parseISO(monday);if(Number.isNaN(date.getTime())||format(date,'yyyy-MM-dd')!==monday||date.getDay()!==1)throw new Error('Escolha uma segunda-feira válida.');return Array.from({length:7},(_,i)=>format(addDays(date,i),'yyyy-MM-dd'));}
 export function makeAssignment(employee_id:string,shift:SetupAnswers['shifts'][number],date:string,timezone:string):PlanAssignment {
@@ -89,7 +90,8 @@ export function analyzePlan(assignments:PlanAssignment[],monday:string,c:Plannin
   const first=rows.at(0),lastRow=rows.at(-1);const boundary=fromZonedTime(`${monday}T00:00:00`,c.timezone).getTime();const end=fromZonedTime(`${format(addDays(parseISO(monday),7),'yyyy-MM-dd')}T00:00:00`,c.timezone).getTime();const gaps=[first?(Date.parse(first.starts_at)-boundary)/60000:10080,...rows.slice(1).map((a,i)=>{const prev=rows[i];return prev?(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000:0;}),lastRow?(end-Date.parse(lastRow.ends_at))/60000:10080];if(Math.max(...gaps)<c.rules.weeklyRest)issues.push(`${e.display_name}: repouso semanal contínuo insuficiente.`);
   if(c.rules.restDay==='sabado_domingo'&&(days.has(dates[5]||'')||days.has(dates[6]||'')))issues.push(`${e.display_name}: folgas configuradas para sábado e domingo.`);if(c.rules.restDay==='domingo'&&days.has(dates[6]||''))issues.push(`${e.display_name}: repouso de domingo configurado.`);if(c.rules.restDay==='segunda'&&days.has(dates[0]||''))issues.push(`${e.display_name}: repouso de segunda configurado.`);
  }
+ const ruleFindings=unitRuleFindings(assignments,dates,c.answers.unit_rules,new Map(employees.map(e=>[e.id,e.display_name])),c.timezone,c.answers.operating_days,(c.answers.special_dates||[]).filter(r=>!r.closed).map(r=>r.date));issues.push(...ruleFindings.filter(f=>f.severity==='block').map(f=>f.message));const warnings=ruleFindings.filter(f=>f.severity!=='block');
  const coverage=dates.flatMap((date,day)=>c.answers.operating_days.includes(day)?coverageForDate(c.answers,date).map(r=>({...r,date,actual:assignments.filter(a=>a.date===date&&a.shift_id===r.shift_id).length})):[]);
  for(const r of coverage)if(r.actual<r.minimum)issues.push(`${r.date} · ${c.answers.shifts.find(s=>s.id===r.shift_id)?.name}: faltam ${r.minimum-r.actual} pessoa(s) para a cobertura mínima.`);
- const minimum=coverage.reduce((n,r)=>n+r.minimum,0);return {assignments,issues:[...new Set(issues)],coverage,preferences,total_minutes:assignments.reduce((n,a)=>n+netMinutes(a),0),coverage_percent:minimum?Math.round(100*coverage.reduce((n,r)=>n+Math.min(r.actual,r.minimum),0)/minimum):100};
+ const minimum=coverage.reduce((n,r)=>n+r.minimum,0);return {assignments,warnings,issues:[...new Set(issues)],coverage,preferences,total_minutes:assignments.reduce((n,a)=>n+netMinutes(a),0),coverage_percent:minimum?Math.round(100*coverage.reduce((n,r)=>n+Math.min(r.actual,r.minimum),0)/minimum):100};
 }

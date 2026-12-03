@@ -741,6 +741,22 @@ export default function ScalePlanPreview({
         </div>
       )}
 
+      {/* Alertas legais e avisos operacionais das regras da unidade */}
+      {(summary.warnings?.length ?? 0) > 0 && (
+        <div role="status" className="border border-amber-500/40 bg-amber-500/10 rounded-lg p-4 space-y-2">
+          <h4 className="font-semibold flex items-center gap-2 text-sm"><AlertTriangle className="size-4" /> Alertas das regras da unidade</h4>
+          {(['legal', 'operational'] as const).map((sev) => {
+            const rows = summary.warnings?.filter((w) => w.severity === sev) ?? [];
+            return rows.length ? (
+              <div key={sev}>
+                <p className="text-xs font-medium">{sev === 'legal' ? 'Alerta legal — a contadora precisa validar' : 'Aviso operacional — escala possível, mas fora da preferência'}</p>
+                <ul className="space-y-1 text-xs">{rows.map((w) => <li key={w.message}>• {w.message}</li>)}</ul>
+              </div>
+            ) : null;
+          })}
+        </div>
+      )}
+
       {/* Preferências de folga atendidas */}
       <div className="border border-border rounded-lg p-4 bg-muted/10 space-y-2">
         <h4 className="font-semibold text-sm">Preferências Individuais de Folga</h4>

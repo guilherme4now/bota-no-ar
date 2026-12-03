@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { unitRulesSchema } from './scale-unit-rules';
 export const WEEK_DAYS = ['Segunda-feira','Terça-feira','Quarta-feira','Quinta-feira','Sexta-feira','Sábado','Domingo'] as const;
 const days = z.array(z.number().int().min(0).max(6)).max(7).refine(v => new Set(v).size === v.length, 'Não repita dias.');
 export const employeeDateOverrideSchema = z.object({
@@ -81,6 +82,7 @@ export const setupAnswersSchema = z.object({
  employee_shifts: z.record(z.string().uuid(),z.array(z.string().uuid()).max(100)).default({}),
  fixed_rest_days: z.record(z.string().uuid(),days.refine(v=>v.length<=2,'No máximo duas folgas fixas.')).default({}),
  special_dates:specialDatesSchema.default([]),
+ unit_rules: unitRulesSchema.default({}),
  segment: z.string().default('geral'),
  segment_custom: z.string().default(''),
  opening_time: z.string().default('08:00'),

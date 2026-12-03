@@ -3,6 +3,7 @@ import { formatInTimeZone } from 'date-fns-tz';
 import solver, { type Model } from 'javascript-lp-solver';
 import { detectRuleConflicts, diagnoseScaleFeasibility } from './scale-feasibility';
 import { fixedRestDays, restConfigurationIssues } from './scale-rest';
+import { detectUnitRuleConflicts, assignmentCovers } from './scale-unit-rules';
 import { coverageForDate, specialDateIssues } from './scale-special-dates';
 import { analyzePlan, assignmentAllowed, employeeEffectiveLimits, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
 export function generatePlan(monday:string,c:PlanningContext,variation=0,weekIndex=0):PlanResult {
@@ -28,7 +29,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
   for(let w=1;w<=6;w++){const prevSun=format(addDays(parseISO(monday),-1-(w-1)*7),'yyyy-MM-dd');if(workedPriorDates.has(prevSun))consecutiveSundays++;else break;}
   let recentSundays=0;
   for(let w=1;w<=4;w++){const prevSun=format(addDays(parseISO(monday),-1-(w-1)*7),'yyyy-MM-dd');if(workedPriorDates.has(prevSun))recentSundays++;}
-  const empSundayMaxWeeks=c.answers.employees_config?.[e.id]?.sunday_rotation_1x1?2:sundayMaxWeeks;
+  const empSundayMaxWeeks=(c.answers.employees_config?.[e.id]?.sunday_rotation_1x1||c.answers.unit_rules?.sex?.[e.id]==='F')?2:sundayMaxWeeks;
   const sundayPenalty=empSundayMaxWeeks>0?((empSundayMaxWeeks>=2&&consecutiveSundays>=empSundayMaxWeeks-1?220:0)+recentSundays*30):0;
   const priorNonCancelled=c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled');
   const prevSatDate=format(addDays(parseISO(monday),-2),'yyyy-MM-dd');
@@ -44,7 +45,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
     const key=`x_${e.id}_${d}_${shift.id}`;const cov=`c_${d}_${shift.id}`;const pref=c.answers.preferences[e.id];const rank=pref?.days.indexOf(d)??-1;const applicable=!pref?.start||(pref.start<=date&&(!pref.end||pref.end>=date));
     const shiftRank=allowed.indexOf(shift.id);
     const primaryShiftBonus=shiftRank===0?12:Math.max(0,4-shiftRank*2);
-    const score=10+primaryShiftBonus+(coverageForDate(c.answers,date).find(r=>r.shift_id===shift.id)?.minimum||0)*20-(applicable&&rank>=0?20*(pref?.days.length||1)-rank*4:0)-(d===6?sundayPenalty:0)+((d+variation+employees.indexOf(e))%7)*0.01;
+    const score=10+primaryShiftBonus+(coverageForDate(c.answers,date).find(r=>r.shift_id===shift.id)?.minimum||0)*20-(applicable&&rank>=0?20*(pref?.days.length||1)-rank*4:0)-(d===6?sundayPenalty:0)-(c.answers.unit_rules?.preferred_off_days?.[e.id]?.includes(d)?15:0)+((d+variation+employees.indexOf(e))%7)*0.01;
     model.variables[key]={score,[`week_${e.id}`]:1,[`hours_${e.id}`]:netMinutes(a),[`day_${e.id}_${date}`]:1};
     const variable=model.variables[key];if(variable&&model.constraints[cov]){variable[cov]=1;variable[`linked_${cov}`]=-1;}
     if(model.binaries)model.binaries[key]=1;candidates.set(key,a);
@@ -52,7 +53,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
   }
  }
  // Pairwise incompatibility for overlaps, minimum 11h interjourney rest, and 35h DSR+interjourney rest (Súmula 110 TST).
- const entries=[...candidates];let pair=0;let dsrPair=0;const restBy=new Map(employees.map(e=>[e.id,employeeEffectiveLimits(e.id,dates,c,weekIndex).minRestMinutes]));
+ const entries=[...candidates];let pair=0;let dsrPair=0;const unitRules=c.answers.unit_rules;const restBy=new Map(employees.map(e=>[e.id,Math.max(employeeEffectiveLimits(e.id,dates,c,weekIndex).minRestMinutes,(unitRules?.min_interjourney_hours||0)*60)]));
  const candidatesByEmpDate=new Map<string,string[]>();
  for(const [k,a]of entries){const mapKey=`${a.employee_id}_${a.date}`;const list=candidatesByEmpDate.get(mapKey)||[];list.push(k);candidatesByEmpDate.set(mapKey,list);}
  for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){const first=entries[i],second=entries[j];if(!first||!second)continue;const [ki,a]=first;const [kj,b]=second;if(a.employee_id!==b.employee_id||a.date===b.date)continue;
@@ -70,6 +71,17 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
    for(const mk of midKeys){const vm=model.variables[mk];if(vm)vm[k]=-1;}
   }
  }
+ // Regras da unidade (bloqueios): presença mínima, folgas que não coincidem e cobertura de revezamento.
+ {const ruleKeys=(id:string,date:string,only?:(a:PlanAssignment)=>boolean)=>(candidatesByEmpDate.get(`${id}_${date}`)||[]).filter(k=>{const a=candidates.get(k);return !!a&&(!only||only(a));});
+  const inForce=(m:{valid_from?:string|undefined;valid_until?:string|undefined},d:string)=>(!m.valid_from||m.valid_from<=d)&&(!m.valid_until||m.valid_until>=d);
+  let ur=0;const link=(keys:string[],coef:number,k:string)=>{for(const key of keys){const v=model.variables[key];if(v)v[k]=(v[k]||0)+coef;}};
+  dates.forEach((date,d)=>{if(!c.answers.operating_days.includes(d)||!unitRules)return;
+   for(const g of unitRules.never_off_together.filter(x=>x.severity==='block'&&inForce(x,date))){const k=`ur_${ur++}`;model.constraints[k]={min:1};for(const id of g.employee_ids)link(ruleKeys(id,date),1,k);}
+   for(const g of unitRules.min_present.filter(x=>x.severity==='block'&&inForce(x,date))){const k=`ur_${ur++}`;model.constraints[k]={min:g.minimum};for(const id of g.employee_ids)link(ruleKeys(id,date),1,k);}
+   for(const g of unitRules.cover_for.filter(x=>x.severity==='block'&&inForce(x,date))){const [a,b]=g.employee_ids;const covers=(x:PlanAssignment)=>assignmentCovers(x,g.cover_start,g.cover_end,c.timezone);
+    const k0=`ur_${ur++}`;model.constraints[k0]={min:1};link(ruleKeys(a,date),1,k0);link(ruleKeys(b,date),1,k0);
+    for(const [who,other] of [[a,b],[b,a]] as const){const k=`ur_${ur++}`;model.constraints[k]={max:0};link(ruleKeys(who,date,x=>!covers(x)),1,k);link(ruleKeys(other,date),-1,k);}}
+  });}
  // Virada de semana para terça-feira (d=1): se trabalhou domingo e folgar segunda, terça precisa respeitar >= 35h.
  const monDate=dates[0],tueDate=dates[1];
  if(monDate&&tueDate){
@@ -93,7 +105,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
  for(const e of employees){const maxStreak=employeeEffectiveLimits(e.id,dates,c,weekIndex).maxStreak;const win=maxStreak+1;for(let start=-maxStreak;start<=6;start++){const key=`rolling_${e.id}_${start}`;const left=format(addDays(parseISO(monday),start),'yyyy-MM-dd'),right=format(addDays(parseISO(monday),start+win),'yyyy-MM-dd');const known=new Set(c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled').map(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')).filter(d=>d>=left&&d<right)).size;model.constraints[key]={max:maxStreak-known};for(const [k,a]of entries)if(a.employee_id===e.id&&a.date>=left&&a.date<right){const v=model.variables[k];if(v)v[key]=1;}}}
  const raw=solver.Solve(model);const solved=raw&&typeof raw==='object'?raw as Record<string,unknown>:{};
  if(!solved['feasible']){
-  const ruleConflicts=detectRuleConflicts(c.answers,c.rules);
+  const ruleConflicts=[...detectRuleConflicts(c.answers,c.rules),...detectUnitRuleConflicts(c.answers.unit_rules,c.answers.shifts,c.answers.employee_shifts,new Map(employees.map(e=>[e.id,e.display_name])))];
   const diagnosis=diagnoseScaleFeasibility(c.answers,employees,{dailyLimitMinutes:c.rules.daily,minBreakAbove6h:c.rules.pause,strictShiftLinks:true});
   const detail=[...ruleConflicts,...diagnosis.findings.filter(f=>f.severity==='error').map(f=>f.message)].slice(0,2).join(' ');
   throw new Error(detail?`Não há uma solução 5x2 com estas regras. ${detail} Nenhum turno foi criado.`:'Não há uma solução 5x2 com estas regras. Revise cobertura, equipe, turnos, folgas e indisponibilidades. Nenhum turno foi criado.');

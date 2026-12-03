@@ -1,3 +1,4 @@
+import { sundayRuleFindings } from './scale-unit-rules';
 /**
  * Módulo de Planejamento Mensal para Escala 5x2.
  * Permite selecionar o mês inteiro, gerar semanas encadeadas com o solver e apurar o mês todo.
@@ -26,6 +27,8 @@ export interface MonthlyPlanResult {
   totalHours: number;
   overallCoveragePercent: number;
   issues: string[];
+  /** Alertas legais e avisos operacionais das regras da unidade (não impedem publicar). */
+  warnings: { severity: 'legal' | 'operational' | 'block'; source: string; message: string }[];
   unionAudit: UnionAuditReport;
 }
 
@@ -157,6 +160,7 @@ export function generateMonthlyPlan(
 
   let totalMinutes = 0;
   const issues: string[] = [];
+  const warnings: MonthlyPlanResult['warnings'] = [];
 
   for (let i = 0; i < mondays.length; i++) {
     const monday = mondays[i];
@@ -197,12 +201,19 @@ export function generateMonthlyPlan(
 
       totalMinutes += summary.total_minutes;
       issues.push(...summary.issues);
+      warnings.push(...(summary.warnings || []));
     } else {
       issues.push(`Semana de ${monday}: ${lastError instanceof Error ? lastError.message : 'Erro na solução da semana.'}`);
     }
   }
 
   const monthDaySet = new Set(monthDays);
+  {
+    const unitNames = new Map(baseContext.employees.map((e) => [e.id, e.display_name]));
+    const worked: Record<string, string[]> = {};
+    for (const a of allAssignments) (worked[a.employee_id] ||= []).push(a.date);
+    warnings.push(...sundayRuleFindings(worked, monthDays[0] ?? `${monthKey}-01`, monthDays[monthDays.length - 1] ?? `${monthKey}-28`, baseContext.answers.unit_rules, unitNames));
+  }
   const monthOnlyAssignments = allAssignments.filter((a) => monthDaySet.has(a.date));
   const monthOnlyMinutes = monthOnlyAssignments.reduce((acc, a) => {
     const dur = (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - (a.break_minutes || 0);
@@ -264,6 +275,7 @@ export function generateMonthlyPlan(
     totalHours: Math.round((monthOnlyMinutes / 60) * 10) / 10,
     overallCoveragePercent,
     issues: [...new Set(issues)],
+    warnings: [...new Map(warnings.map((w) => [w.message, w])).values()],
     unionAudit,
   };
 }

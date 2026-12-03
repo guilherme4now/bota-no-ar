@@ -8,6 +8,7 @@ import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { SCALE_REGIMES } from './ScaleCrmEditor';
 import ScaleCoverageMatrix from './ScaleCoverageMatrix';
+import ScaleUnitRulesEditor from './ScaleUnitRulesEditor';
 
 export interface SetupEmployee {
   id: string;
@@ -1555,6 +1556,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             })}
         </div>
         {!employees.length && <p className="text-muted-foreground">Você pode cadastrar colaboradores no CRM antes ou durante o uso.</p>}
+        <ScaleUnitRulesEditor answers={a} employees={employees} onChange={onChange} />
       </div>
     );
   }

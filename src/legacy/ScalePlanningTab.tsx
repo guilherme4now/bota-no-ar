@@ -147,6 +147,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       const combinedSummary: PlanResult = {
         assignments: monthResult.allAssignments,
         issues: monthResult.issues,
+        warnings: monthResult.warnings,
         coverage: Object.values(monthResult.weeklySummaries).flatMap((s) => s.coverage),
         preferences: Object.values(monthResult.weeklySummaries).flatMap((s) => s.preferences),
         total_minutes: monthResult.totalMinutes,
@@ -449,6 +450,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   ...preview,
                   assignments,
                   issues: [...new Set(weeklyResults.flatMap((r) => r.issues))],
+                  warnings: [...new Map(weeklyResults.flatMap((r) => r.warnings || []).map((w) => [w.message, w])).values()],
                   coverage: combinedCoverage,
                   preferences: weeklyResults.flatMap((r) => r.preferences),
                   total_minutes: monthOnlyMinutes,
