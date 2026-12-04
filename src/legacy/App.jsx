@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, useCallback } from 'react';
+import { Component, lazy, Suspense, useEffect, useState, useCallback } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -14,11 +14,12 @@ import WorkspaceSearch from './WorkspaceSearch';
 import { workspaceAreas } from '@/lib/module-destinations';
 import PasswordUpdateScreen from './PasswordUpdateScreen';
 import TokenBalanceModule, { LowBalanceAlert, useTokenBalance } from './TokenBalanceModule';
-import { ScaleNewsSidebarWidget } from '@/components/ScaleNewsSidebarWidget';
-import { AtentaiGuidedTour } from '@/components/AtentaiGuidedTour';
-import { AlineOnboardingWizard } from '@/components/AlineOnboardingWizard';
-import { FloatingSupportCopilot } from '@/components/FloatingSupportCopilot';
 import { getEnterpriseContactUrl, getWhiteLabelContactUrl } from '@/lib/billing/commercial-contact';
+
+const ScaleNewsSidebarWidget = lazy(() => import('@/components/ScaleNewsSidebarWidget').then((m) => ({ default: m.ScaleNewsSidebarWidget })));
+const AtentaiGuidedTour = lazy(() => import('@/components/AtentaiGuidedTour').then((m) => ({ default: m.AtentaiGuidedTour })));
+const AlineOnboardingWizard = lazy(() => import('@/components/AlineOnboardingWizard').then((m) => ({ default: m.AlineOnboardingWizard })));
+const FloatingSupportCopilot = lazy(() => import('@/components/FloatingSupportCopilot').then((m) => ({ default: m.FloatingSupportCopilot })));
 
 const PlatformIntegrations = lazy(() => import('./PlatformIntegrations'));
 const ScaleModule = lazy(() => import('./ScaleModule'));
@@ -30,16 +31,64 @@ const PlatformAdminPanel = lazy(() => import('./PlatformAdminPanel'));
 const WhatsAppTestScreen = lazy(() => import('./WhatsAppTestScreen'));
 const PlatformWhatsAppTab = lazy(() => import('./PlatformWhatsAppTab'));
 const ProtegeModule = lazy(() => import('./protege/ProtegeModule'));
-const UserProfile = lazy(() => import('./UserProfile'));
 const MinhaContaModule = lazy(() => import('./MinhaContaModule'));
 const CompanyAdminPanel = lazy(() => import('./CompanyAdminPanel'));
 
-// Warm up the module chunks in the background so switching pages is instant.
+class ModuleErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  componentDidCatch(error) {
+    const msg = String(error?.message || error || '');
+    const isChunk = /dynamically imported module|ChunkLoadError|Loading chunk|Failed to fetch/i.test(msg);
+    if (isChunk && typeof window !== 'undefined') {
+      const key = 'atentai:chunk-reloaded';
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        window.location.reload();
+      }
+    }
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="module-shell py-10">
+          <div className="rounded-2xl border border-border/80 bg-card p-6 text-center shadow-[var(--shadow-subtle)] space-y-3">
+            <h3 className="text-base font-semibold text-foreground m-0">Não foi possível abrir esta seção agora</h3>
+            <p className="text-xs text-muted-foreground m-0">Tente recarregar esta página ou voltar para o Início.</p>
+            <div className="flex flex-wrap justify-center gap-2 pt-1">
+              <Button size="sm" onClick={() => this.setState({ error: null })}>Tentar novamente</Button>
+              {this.props.onGoHome && <Button size="sm" variant="outline" onClick={this.props.onGoHome}>Voltar ao Início</Button>}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// Warm up only lightweight core chunks when the browser is idle so initial load stays ultra-fast.
 let modulesPrefetched = false;
-function prefetchModules() {
-  if (modulesPrefetched) return; modulesPrefetched = true;
-  const run = () => [() => import('./BolsoModule'), () => import('./ScaleModule'), () => import('./AgentModule'), () => import('./SupportModule'), () => import('./SubscriptionModule'), () => import('./WhatsAppTestScreen')].forEach((f) => f().catch(() => {}));
-  (window.requestIdleCallback || ((cb) => setTimeout(cb, 1200)))(run);
+function prefetchModules(enabledKeys = []) {
+  if (modulesPrefetched) return;
+  modulesPrefetched = true;
+  const run = () => {
+    const loaders = [() => import('./MinhaContaModule')];
+    if (enabledKeys.includes('wallet')) loaders.push(() => import('./BolsoModule'));
+    if (enabledKeys.includes('scale')) loaders.push(() => import('./ScaleModule'));
+    loaders.forEach((f) => f().catch(() => {}));
+  };
+  (window.requestIdleCallback || ((cb) => setTimeout(cb, 1500)))(run);
 }
 
 function Icon({ name, size = 20 }) {
@@ -271,9 +320,17 @@ function viewFromHash() {
   return PRIVATE_VIEWS.includes(name) ? name : null;
 }
 
+function readCachedMe(userId) {
+  try {
+    const raw = sessionStorage.getItem(`atentai:me:${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && Array.isArray(parsed.memberships) ? parsed : null;
+  } catch { return null; }
+}
+
 function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   const navigate = useNavigate();
-  useEffect(() => { prefetchModules(); }, []);
   const [view, setView] = useState(() => { const stored = sessionStorage.getItem('atentai-post-onboarding-view'); if (stored) { sessionStorage.removeItem('atentai-post-onboarding-view'); return stored; } return viewFromHash() || 'home'; });
   const [sectionTarget, setSectionTarget] = useState(() => window.location.hash.replace(/^#\/?/, '').split('/')[1]);
   useEffect(() => {
@@ -284,15 +341,17 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   useEffect(() => {
     if (view !== 'protege' && window.location.pathname !== '/protege' && viewFromHash() !== view) window.location.hash = `/${view}`;
   }, [view]);
-  const [profile, setProfile] = useState(null);
-  const [activeOrgId, setActiveOrgId] = useState(null);
-  const [loadingProfile, setLoadingProfile] = useState(true);
+  const initialCached = readCachedMe(session.user.id);
+  const [profile, setProfile] = useState(initialCached);
+  const [activeOrgId, setActiveOrgId] = useState(() => initialCached?.memberships?.[0]?.company_id ?? null);
+  const [loadingProfile, setLoadingProfile] = useState(() => !initialCached);
   const [profileError, setProfileError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let mounted = true;
-    setLoadingProfile(true);
+    const cached = readCachedMe(session.user.id);
+    if (!cached) setLoadingProfile(true);
     setProfileError(false);
     (async () => {
       try {
@@ -305,21 +364,26 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
         const data = await res.json();
         if (mounted) {
           setProfile(data);
+          try { sessionStorage.setItem(`atentai:me:${session.user.id}`, JSON.stringify(data)); } catch { /* ignore */ }
           if (data.memberships.length > 0 && !activeOrgId) setActiveOrgId(data.memberships[0].company_id);
           if (data.is_platform_admin && data.memberships.length === 0) setView('platform-admin');
         }
       } catch {
-        if (mounted) setProfileError(true);
+        if (mounted && !cached) setProfileError(true);
       } finally { if (mounted) setLoadingProfile(false); }
     })();
     return () => { mounted = false; };
-  }, [reloadKey]);
+  }, [reloadKey, session.user.id]);
 
   const activeMembership = profile?.memberships.find((m) => m.company_id === activeOrgId);
 
   const enabledModuleKeys = (profile?.modules ?? [])
     .filter((m) => m.company_id === activeOrgId && m.enabled)
     .map((m) => m.module_key);
+
+  useEffect(() => {
+    if (profile) prefetchModules(enabledModuleKeys);
+  }, [profile]);
 
   const navItems = [
     { label: 'Início', icon: 'chat', view: 'home' },
@@ -362,11 +426,11 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
 
   if (profile && profile.memberships.length === 0 && !profile.is_platform_admin && activeView !== 'protege' && activeView !== 'profile') return <Onboarding session={session} pendingPlan={pendingPlan} onCreated={(targetView) => { if (targetView) sessionStorage.setItem('atentai-post-onboarding-view', targetView); window.location.reload(); }} onInviteAccept={() => { window.location.reload(); }} />;
 
-  if (activeView === 'company-admin' && activeMembership) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content" style={{ padding: '24px' }}><Suspense fallback={<p className="loading-text">Carregando organização…</p>}><CompanyAdminPanel session={session} activeOrg={activeMembership} onSwitchView={() => setView('home')} /></Suspense><FloatingSupportCopilot activeView={activeView} onNavigate={handleNav} onStartTour={() => { setView('home'); setTourForceOpen(true); }} /></main></div>;
+  if (activeView === 'company-admin' && activeMembership) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content" style={{ padding: '24px' }}><ModuleErrorBoundary resetKey={activeView} onGoHome={() => handleNav('home')}><Suspense fallback={<p className="loading-text">Carregando organização…</p>}><CompanyAdminPanel session={session} activeOrg={activeMembership} onSwitchView={() => setView('home')} /></Suspense></ModuleErrorBoundary><Suspense fallback={null}><FloatingSupportCopilot activeView={activeView} onNavigate={handleNav} onStartTour={() => { setView('home'); setTourForceOpen(true); }} /></Suspense></main></div>;
 
-  if (activeView === 'platform-admin' && profile?.is_platform_admin) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content" style={{ padding: '24px' }}><PlatformAdminPanel onSwitchView={() => setView('home')} /><PlatformIntegrations /></main></div>;
+  if (activeView === 'platform-admin' && profile?.is_platform_admin) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content" style={{ padding: '24px' }}><ModuleErrorBoundary resetKey={activeView} onGoHome={() => handleNav('home')}><Suspense fallback={<p className="loading-text">Carregando plataforma…</p>}><PlatformAdminPanel onSwitchView={() => setView('home')} /><PlatformIntegrations /></Suspense></ModuleErrorBoundary></main></div>;
 
-  return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content"><header className="topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Abrir menu"><Icon name="menu" size={22} /></button>{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<div data-tour="topbar-search"><WorkspaceSearch items={workspaceAreas(navItems, ['owner', 'admin', 'manager'].includes(activeMembership?.role))} onNavigate={handleNav} /></div><div className="topbar-spacer" /><div data-tour="topbar-radar"><ScaleNewsSidebarWidget variant="topbar" canPublish={canPublishNews} /></div><Button variant="ghost" data-tour="topbar-profile" className="profile-area personal-profile-trigger" aria-label="Abrir meu perfil" title="Meu perfil" onClick={() => handleNav('profile')}><span className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</span><span className="personal-profile-topbar"><strong>{profile?.display_name || 'Minha conta'}</strong><small>{profile?.email || session.user.email}</small></span></Button></header>{!tokenLoading && activeView !== 'protege' && <LowBalanceAlert balance={tokenBalance} onNavigate={handleNav} />}{introModule && <AlineOnboardingWizard key={`${session.user.id}-${introModule}-${activeOrgId || 'personal'}`} userId={session.user.id} moduleKey={introModule} defaultUserName={profile?.display_name || ''} defaultCompanyName={activeMembership?.companies?.name || ''} autoOpen={!sectionTarget} onNavigate={handleNav} onOpenChange={setOnboardingOpen} />}<Suspense fallback={<p className="loading-text" style={{ padding: 24 }}>Carregando...</p>}>{activeView === 'home' && <HomeDashboard key={`${session.user.id}-${activeOrgId}`} profile={profile} userId={session.user.id} activeMembership={activeMembership} onNavigate={handleNav} enabledModuleKeys={enabledModuleKeys} tokenBalance={tokenBalance} tokenLoading={tokenLoading} pendingPlan={pendingPlan} onUsageChange={reloadTokens} onStartTour={() => setTourForceOpen(true)} />}{activeView === 'bolso' && <BolsoModule key={`${session.user.id}-${sectionTarget || 'home'}`} activeOrg={activeMembership} userId={session.user.id} initialSection={sectionTarget} />}{activeView === 'scale' && <ScaleModule key={`${activeOrgId}-${sectionTarget || 'overview'}`} activeOrg={activeMembership} initialSection={sectionTarget} />}{activeView === 'protege' && <ProtegeModule key={`${session.user.id}-${sectionTarget || 'overview'}`} userId={session.user.id} {...(sectionTarget ? { initialSection: sectionTarget } : {})} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'profile' && <MinhaContaModule userId={session.user.id} email={session.user.email || profile?.email || ''} activeOrg={activeMembership} onNavigate={handleNav} onSaved={(name) => setProfile((previous) => ({ ...previous, display_name: name }))} onSignOut={onSignOut} />}{activeView === 'subscription' && <SubscriptionModule onNavigate={handleNav} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={handleNav} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}{activeView === 'whatsapp-inbox' && <div style={{ padding: '16px 20px', maxWidth: 1280, margin: '0 auto', width: '100%' }}><PlatformWhatsAppTab onNavigate={handleNav} /></div>}</Suspense><AtentaiGuidedTour userId={session.user.id} forceOpen={tourForceOpen} suppressed={onboardingOpen} onClose={() => setTourForceOpen(false)} /><FloatingSupportCopilot activeView={activeView} onNavigate={handleNav} onStartTour={() => setTourForceOpen(true)} /></main></div>;
+  return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content"><header className="topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Abrir menu"><Icon name="menu" size={22} /></button>{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<div data-tour="topbar-search"><WorkspaceSearch items={workspaceAreas(navItems, ['owner', 'admin', 'manager'].includes(activeMembership?.role))} onNavigate={handleNav} /></div><div className="topbar-spacer" /><div data-tour="topbar-radar"><Suspense fallback={null}><ScaleNewsSidebarWidget variant="topbar" canPublish={canPublishNews} /></Suspense></div><Button variant="ghost" data-tour="topbar-profile" className="profile-area personal-profile-trigger" aria-label="Abrir meu perfil" title="Meu perfil" onClick={() => handleNav('profile')}><span className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</span><span className="personal-profile-topbar"><strong>{profile?.display_name || 'Minha conta'}</strong><small>{profile?.email || session.user.email}</small></span></Button></header>{!tokenLoading && activeView !== 'protege' && <LowBalanceAlert balance={tokenBalance} onNavigate={handleNav} />}{introModule && <Suspense fallback={null}><AlineOnboardingWizard key={`${session.user.id}-${introModule}-${activeOrgId || 'personal'}`} userId={session.user.id} moduleKey={introModule} defaultUserName={profile?.display_name || ''} defaultCompanyName={activeMembership?.companies?.name || ''} autoOpen={!sectionTarget} onNavigate={handleNav} onOpenChange={setOnboardingOpen} /></Suspense>}<ModuleErrorBoundary resetKey={`${activeView}-${activeOrgId}`} onGoHome={() => handleNav('home')}><Suspense fallback={<div className="module-shell py-8"><div className="h-24 animate-pulse rounded-2xl bg-muted/60" /></div>}>{activeView === 'home' && <HomeDashboard key={`${session.user.id}-${activeOrgId}`} profile={profile} userId={session.user.id} activeMembership={activeMembership} onNavigate={handleNav} enabledModuleKeys={enabledModuleKeys} tokenBalance={tokenBalance} tokenLoading={tokenLoading} pendingPlan={pendingPlan} onUsageChange={reloadTokens} onStartTour={() => setTourForceOpen(true)} />}{activeView === 'bolso' && <BolsoModule key={`${session.user.id}-${sectionTarget || 'home'}`} activeOrg={activeMembership} userId={session.user.id} initialSection={sectionTarget} />}{activeView === 'scale' && <ScaleModule key={`${activeOrgId}-${sectionTarget || 'overview'}`} activeOrg={activeMembership} initialSection={sectionTarget} />}{activeView === 'protege' && <ProtegeModule key={`${session.user.id}-${sectionTarget || 'overview'}`} userId={session.user.id} {...(sectionTarget ? { initialSection: sectionTarget } : {})} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'profile' && <MinhaContaModule userId={session.user.id} email={session.user.email || profile?.email || ''} activeOrg={activeMembership} onNavigate={handleNav} onSaved={(name) => setProfile((previous) => ({ ...previous, display_name: name }))} onSignOut={onSignOut} />}{activeView === 'subscription' && <SubscriptionModule onNavigate={handleNav} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={handleNav} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}{activeView === 'whatsapp-inbox' && <div style={{ padding: '16px 20px', maxWidth: 1280, margin: '0 auto', width: '100%' }}><PlatformWhatsAppTab onNavigate={handleNav} /></div>}</Suspense></ModuleErrorBoundary><Suspense fallback={null}><AtentaiGuidedTour userId={session.user.id} forceOpen={tourForceOpen} suppressed={onboardingOpen} onClose={() => setTourForceOpen(false)} /><FloatingSupportCopilot activeView={activeView} onNavigate={handleNav} onStartTour={() => setTourForceOpen(true)} /></Suspense></main></div>;
 }
 
 function App() {
@@ -386,7 +450,15 @@ function App() {
     return () => { mounted = false; listener.subscription.unsubscribe(); };
   }, []);
 
-  async function handleSignOut() { await supabase.auth.signOut(); }
+  async function handleSignOut() {
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith('atentai:me:')) sessionStorage.removeItem(k);
+      }
+    } catch { /* ignore */ }
+    await supabase.auth.signOut();
+  }
 
   if (window.location.pathname === '/privacidade') return <PrivacyPage />;
   if (window.location.pathname === '/termos') return <TermsPage />;

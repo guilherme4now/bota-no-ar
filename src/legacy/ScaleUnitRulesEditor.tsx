@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { WEEK_DAYS, type SetupAnswers } from '@/lib/scale-setup';
 import { detectUnitRuleConflicts, RULE_SEVERITIES, RULE_SOURCES, type UnitRules } from '@/lib/scale-unit-rules';
 import type { SetupEmployee } from './ScaleSetupFields';
+import Scale5x2ConfigPanel from './Scale5x2ConfigPanel';
 
 const SEVERITY_LABEL = { block: 'Bloqueio (impede publicar)', legal: 'Alerta legal (contadora valida)', operational: 'Aviso operacional' } as const;
 const SOURCE_LABEL = { lei: 'Lei', convencao: 'Convenção coletiva', contrato: 'Contrato/cargo', politica: 'Política interna', preferencia: 'Preferência' } as const;
@@ -70,6 +71,11 @@ export default function ScaleUnitRulesEditor({ answers: a, employees, onChange }
       {conflicts.length > 0 && (
         <ul role="alert" className="mt-3 list-disc pl-5 text-sm text-destructive">{conflicts.map((c) => <li key={c}>{c}</li>)}</ul>
       )}
+
+      <Scale5x2ConfigPanel
+        value={rules.scale_5x2}
+        onChange={(next5x2) => save({ scale_5x2: next5x2 })}
+      />
 
       <fieldset className="mt-4">
         <legend className="font-semibold">Descanso mínimo entre jornadas</legend>

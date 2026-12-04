@@ -10,6 +10,7 @@ import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type P
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { applySubstitute, findEligibleSubstitutes, swapCellAssignments } from '@/lib/scale-substitutes';
 import { evaluateWeeklyHoursForDate } from '@/lib/scale/scale-transition-rules';
+import { auditScale5x2Schedule, formatMinutesHM } from '@/lib/scale-5x2-rules';
 
 const DAY_SHIFT_THEMES = [
   { cell: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-950 dark:text-emerald-200 font-medium', dot: 'bg-emerald-600' },
@@ -138,6 +139,19 @@ export default function ScalePlanPreview({
     alternating: c.answers.rest_mode === 'alternating_6x1_4x3',
   });
 
+  // Memória de cálculo auditável dos parâmetros 5x2 configurados na unidade
+  const scale5x2Config = c.answers.unit_rules?.scale_5x2;
+  const scale5x2Audit = scale5x2Config
+    ? auditScale5x2Schedule(
+        summary.assignments,
+        rawDates,
+        scale5x2Config,
+        new Map(allEmployees.map((e) => [e.id, e.display_name])),
+        c.timezone,
+        c.answers.unit_rules?.sex || {},
+      )
+    : null;
+
   // Mapa visual de cada turno (cores distintas + destaque noturno)
   const shiftVisualMap = new Map(
     c.answers.shifts.map((sh, idx) => [sh.id, { shift: sh, ...getShiftVisual(sh, idx) }]),
@@ -203,52 +217,52 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Cards de Métricas Principais */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 no-print">
-        <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
-          <span className="text-[11px] text-muted-foreground font-medium">Cobertura Mínima</span>
-          <strong className="mt-1 block text-xl sm:text-2xl text-foreground font-semibold tabular-nums">{summary.coverage_percent}%</strong>
-          <small className="text-[11px] text-muted-foreground">Postos garantidos</small>
+      <div className="rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-subtle)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border/60 overflow-hidden no-print">
+        <div className="p-4 sm:p-5">
+          <span className="text-xs text-muted-foreground font-medium">Cobertura Mínima</span>
+          <strong className="mt-1.5 block text-2xl sm:text-3xl tracking-tight text-foreground font-semibold tabular-nums">{summary.coverage_percent}%</strong>
+          <small className="mt-0.5 block text-[11px] text-muted-foreground">Postos garantidos</small>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
-          <span className="text-[11px] text-muted-foreground font-medium">Horas Previstas</span>
-          <strong className="mt-1 block text-xl sm:text-2xl text-foreground font-semibold tabular-nums">
+        <div className="p-4 sm:p-5">
+          <span className="text-xs text-muted-foreground font-medium">Horas Previstas</span>
+          <strong className="mt-1.5 block text-2xl sm:text-3xl tracking-tight text-foreground font-semibold tabular-nums">
             {Math.round((summary.total_minutes / 60) * 10) / 10}h
           </strong>
-          <small className="text-[11px] text-muted-foreground">
+          <small className="mt-0.5 block text-[11px] text-muted-foreground">
             {isMonthly ? 'Total do mês planejado' : 'Total da semana'}
           </small>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
-          <span className="text-[11px] text-muted-foreground font-medium">Horas Extras (CCT)</span>
-          <strong className={cn('mt-1 block text-xl sm:text-2xl font-semibold tabular-nums', unionAudit.totalOvertimeHours > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400')}>
+        <div className="p-4 sm:p-5">
+          <span className="text-xs text-muted-foreground font-medium">Horas Extras (CCT)</span>
+          <strong className={cn('mt-1.5 block text-2xl sm:text-3xl tracking-tight font-semibold tabular-nums', unionAudit.totalOvertimeHours > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-foreground')}>
             {unionAudit.totalOvertimeHours}h
           </strong>
-          <small className="text-[11px] text-muted-foreground">
+          <small className="mt-0.5 block text-[11px] text-muted-foreground">
             {unionAudit.totalOvertime50Hours}h (50%) · {unionAudit.totalOvertime100Hours}h (100%)
           </small>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-3 sm:p-4">
-          <span className="text-[11px] text-muted-foreground font-medium">Conformidade CLT</span>
-          <div className="flex items-center gap-1.5 mt-1">
+        <div className="p-4 sm:p-5">
+          <span className="text-xs text-muted-foreground font-medium">Conformidade CLT</span>
+          <div className="flex items-center gap-1.5 mt-2">
             {unionAudit.isCompliant && summary.issues.length === 0 ? (
-              <span className="inline-flex items-center gap-1 text-primary font-semibold text-xs sm:text-sm">
-                <ShieldCheck className="size-4 shrink-0" /> Sem conflitos verificados
+              <span className="inline-flex items-center gap-1.5 text-primary font-semibold text-sm">
+                <ShieldCheck className="size-4 shrink-0" /> Sem conflitos
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs sm:text-sm">
+              <span className="inline-flex items-center gap-1.5 text-destructive font-semibold text-sm">
                 <AlertTriangle className="size-4 shrink-0" /> Revisão necessária
               </span>
             )}
           </div>
           <button
             type="button"
-            className="text-[11px] text-primary underline hover:opacity-80 block mt-1 text-left"
+            className="text-xs text-primary hover:underline block mt-1.5 text-left font-medium"
             onClick={() => setShowUnionAudit(!showUnionAudit)}
           >
-            {showUnionAudit ? 'Ocultar regras' : 'Ver regras de conformidade'}
+            {showUnionAudit ? 'Ocultar auditoria' : 'Ver auditoria e memória'}
           </button>
         </div>
       </div>
@@ -349,6 +363,54 @@ export default function ScalePlanPreview({
               Apuração de jornada prevista (escala 5x2). Não substitui ponto eletrônico (Portaria 671/2021 MTP) nem folha de pagamento/eSocial.
             </p>
           </div>
+
+          {scale5x2Audit && (
+            <div className="pt-3 border-t border-border space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h5 className="font-semibold uppercase text-muted-foreground">
+                  Memória de Cálculo Auditável (Parâmetros 5x2)
+                </h5>
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  Ref. semanal: {formatMinutesHM(scale5x2Audit.weeklyReferenceMinutes)} · Ref. diária: {formatMinutesHM(scale5x2Audit.dailyReferenceMinutes)}
+                </span>
+              </div>
+
+              {scale5x2Audit.shiftAudits.length > 0 && (
+                <div className="max-h-52 overflow-y-auto divide-y divide-border/50 rounded-md border border-border bg-background/70 px-2.5">
+                  {scale5x2Audit.shiftAudits.slice(0, 20).map((s, idx) => (
+                    <div key={`${s.employeeId}-${s.date}-${idx}`} className="py-1.5 space-y-0.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong>
+                          {s.employeeName} · {s.date} ({s.start}–{s.end})
+                        </strong>
+                        <span className="tabular-nums text-muted-foreground">
+                          Bruta: {formatMinutesHM(s.grossMinutes)} · Intervalo:{' '}
+                          {s.breakInformed && s.breakMinutes !== null ? formatMinutesHM(s.breakMinutes) : 'não informado'} · Líquida:{' '}
+                          {s.netClockMinutes !== null ? formatMinutesHM(s.netClockMinutes) : 'pendente'}
+                          {s.rawNightMinutes > 0 && ` · Noturna: ${formatMinutesHM(s.rawNightMinutes)} → ${formatMinutesHM(s.reducedNightMinutes)} (${s.nightAdditionalPercent}%)`}
+                          {s.differenceClockMinutes !== null && s.differenceClockMinutes !== 0 && ` · Dif.: ${formatMinutesHM(s.differenceClockMinutes, true)}`}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {scale5x2Audit.pendingDecisions.length > 0 && (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-amber-900 dark:text-amber-200 space-y-1">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    Pendências aguardando confirmação da contadora ({scale5x2Audit.pendingDecisions.length})
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {scale5x2Audit.pendingDecisions.map((d, i) => (
+                      <li key={i}>{d}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

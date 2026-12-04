@@ -53,7 +53,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
   }
  }
  // Pairwise incompatibility for overlaps, minimum 11h interjourney rest, and 35h DSR+interjourney rest (Súmula 110 TST).
- const entries=[...candidates];let pair=0;let dsrPair=0;const unitRules=c.answers.unit_rules;const restBy=new Map(employees.map(e=>[e.id,Math.max(employeeEffectiveLimits(e.id,dates,c,weekIndex).minRestMinutes,(unitRules?.min_interjourney_hours||0)*60)]));
+ const entries=[...candidates];let pair=0;let dsrPair=0;const unitRules=c.answers.unit_rules;const unitInterjourneyHours=unitRules?.min_interjourney_hours??unitRules?.scale_5x2?.interjourney.min_hours??0;const restBy=new Map(employees.map(e=>[e.id,Math.max(employeeEffectiveLimits(e.id,dates,c,weekIndex).minRestMinutes,unitInterjourneyHours*60)]));
  const candidatesByEmpDate=new Map<string,string[]>();
  for(const [k,a]of entries){const mapKey=`${a.employee_id}_${a.date}`;const list=candidatesByEmpDate.get(mapKey)||[];list.push(k);candidatesByEmpDate.set(mapKey,list);}
  for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){const first=entries[i],second=entries[j];if(!first||!second)continue;const [ki,a]=first;const [kj,b]=second;if(a.employee_id!==b.employee_id||a.date===b.date)continue;

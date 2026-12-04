@@ -1,23 +1,19 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import {
-  Activity,
   Bell,
   Check,
-  Clock,
   Copy,
   CreditCard,
   Crown,
   Download,
   FileText,
-  Gift,
   KeyRound,
   LayoutDashboard,
   LifeBuoy,
   LoaderCircle,
-  Lock,
   LogOut,
-  Receipt,
   RefreshCw,
   Search,
   Shield,
@@ -26,17 +22,6 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
@@ -48,8 +33,8 @@ import {
   updateAtentaiAccountDetails,
   type AtentaiAccountPreferences,
 } from '@/lib/account/atentai-account.functions';
-import TokenBalanceModule from './TokenBalanceModule';
 
+const TokenBalanceModule = lazy(() => import('./TokenBalanceModule'));
 const SubscriptionModule = lazy(() => import('./SubscriptionModule'));
 const SupportModule = lazy(() => import('./SupportModule'));
 
@@ -109,21 +94,20 @@ export interface MinhaContaModuleProps {
 }
 
 export default function MinhaContaModule({
+  userId,
   email,
   activeOrg,
   onNavigate,
   onSaved,
   onSignOut,
 }: MinhaContaModuleProps) {
+  const queryClient = useQueryClient();
   const fetchOverview = useServerFn(getAtentaiAccountOverview);
   const saveDetailsFn = useServerFn(updateAtentaiAccountDetails);
   const exportLgpdFn = useServerFn(exportAtentaiPersonalDataLgpd);
   const deleteAccountFn = useServerFn(requestAtentaiAccountDeletion);
 
   const [tab, setTab] = useState<TabKey>('overview');
-  const [data, setData] = useState<OverviewData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [form, setForm] = useState({
@@ -171,50 +155,60 @@ export default function MinhaContaModule({
   const [deleteReason, setDeleteReason] = useState('');
   const [deleting, setDeleting] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
+  const overviewQuery = useQuery<OverviewData>({
+    queryKey: ['atentai-account-overview', userId],
+    staleTime: 60_000,
+    retry: 1,
+    queryFn: async () => {
       const res = await fetchOverview();
-      setData(res);
-      setForm({
-        avatar_url: res.details.avatar_url,
-        full_name: res.details.full_name || res.details.display_name || '',
-        display_name: res.details.display_name || '',
-        phone: res.details.phone,
-        tax_id: res.details.tax_id,
-        birth_date: res.details.birth_date,
-        address_line: res.details.address_line,
-        city: res.details.city,
-        state: res.details.state,
-        postal_code: res.details.postal_code,
-        country: res.details.country,
-        language: res.details.language,
-        timezone: res.details.timezone,
-        billing_name: res.details.billing_name,
-        billing_tax_id: res.details.billing_tax_id,
-        billing_address: res.details.billing_address,
-      });
-      setPrefs(res.details.preferences);
-      setNewEmail(res.user.email || email);
-    } catch {
-      setError('Não foi possível carregar os dados da sua conta agora.');
-    } finally {
-      setLoading(false);
-    }
-  }, [fetchOverview, email]);
+      if (!res || typeof res !== 'object' || !res.details || !res.user) {
+        throw new Error('Dados da conta indisponíveis.');
+      }
+      return res;
+    },
+  });
+
+  const data = overviewQuery.data ?? null;
+  const loading = overviewQuery.isPending;
+  const error = overviewQuery.isError ? 'Não foi possível carregar os dados da sua conta agora.' : '';
+
+  const load = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['atentai-account-overview', userId] });
+    await overviewQuery.refetch();
+  };
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const res = overviewQuery.data;
+    if (!res?.details) return;
+    setForm({
+      avatar_url: res.details.avatar_url ?? '',
+      full_name: res.details.full_name || res.details.display_name || '',
+      display_name: res.details.display_name || '',
+      phone: res.details.phone ?? '',
+      tax_id: res.details.tax_id ?? '',
+      birth_date: res.details.birth_date ?? '',
+      address_line: res.details.address_line ?? '',
+      city: res.details.city ?? '',
+      state: res.details.state ?? '',
+      postal_code: res.details.postal_code ?? '',
+      country: res.details.country || 'Brasil',
+      language: res.details.language || 'pt-BR',
+      timezone: res.details.timezone || 'America/Sao_Paulo',
+      billing_name: res.details.billing_name ?? '',
+      billing_tax_id: res.details.billing_tax_id ?? '',
+      billing_address: res.details.billing_address ?? '',
+    });
+    setPrefs({ ...DEFAULT_ATENTAI_PREFERENCES, ...(res.details.preferences ?? {}) });
+    setNewEmail(res.user?.email || email);
+  }, [overviewQuery.data, email]);
 
   const filteredTx = useMemo(() => {
-    if (!data) return [];
-    return data.financial.transactions.filter((tx) => {
+    const txs = data?.financial?.transactions ?? [];
+    return txs.filter((tx) => {
       if (payStatus !== 'all' && tx.status !== payStatus) return false;
       if (paySearch.trim()) {
         const q = paySearch.toLowerCase();
-        return tx.id.toLowerCase().includes(q) || tx.description.toLowerCase().includes(q);
+        return (tx.id || '').toLowerCase().includes(q) || (tx.description || '').toLowerCase().includes(q);
       }
       return true;
     });
@@ -613,7 +607,9 @@ export default function MinhaContaModule({
           {/* 4. FINANCEIRO & TOKENS */}
           {tab === 'billing' && (
             <div className="space-y-5">
-              <TokenBalanceModule onNavigate={onNavigate} />
+              <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando saldo…</p>}>
+                <TokenBalanceModule onNavigate={onNavigate} />
+              </Suspense>
               <div className="rounded-2xl border border-border bg-card p-6">
                 <h3 className="text-base font-semibold text-foreground">Histórico financeiro</h3>
                 <p className="mb-4 text-xs text-muted-foreground">
@@ -705,34 +701,46 @@ export default function MinhaContaModule({
           )}
 
           {/* 6. MEU CONSUMO */}
-          {tab === 'usage' && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-              <div className="rounded-2xl border border-border bg-card p-5">
-                <h3 className="mb-3 text-sm font-semibold text-foreground">Consumo diário (14 dias)</h3>
-                <ResponsiveContainer width="100%" height={220}>
-                  <AreaChart data={data.usage.daily}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="label" tick={{ fontSize: 10 }} />
-                    <YAxis tick={{ fontSize: 10 }} />
-                    <Tooltip />
-                    <Area type="monotone" dataKey="tokens" name="Tokens" stroke="#10b981" fill="#10b98133" />
-                  </AreaChart>
-                </ResponsiveContainer>
+          {tab === 'usage' && (() => {
+            const daily = data.usage?.daily ?? [];
+            const monthly = data.usage?.monthly ?? [];
+            const maxDaily = Math.max(1, ...daily.map((d) => d.tokens));
+            const maxMonthly = Math.max(1, ...monthly.map((m) => m.runs));
+            return (
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <div className="rounded-2xl border border-border/80 bg-card p-5 shadow-[var(--shadow-subtle)]">
+                  <h3 className="mb-4 text-sm font-semibold text-foreground">Consumo diário (14 dias)</h3>
+                  <div className="flex h-44 items-end gap-1.5">
+                    {daily.map((d) => (
+                      <div key={d.label} className="flex flex-1 flex-col items-center gap-1">
+                        <div
+                          title={`${d.label}: ${d.tokens.toLocaleString('pt-BR')} tokens`}
+                          className="w-full rounded-t bg-primary/75 transition-all"
+                          style={{ height: `${Math.max(4, Math.round((d.tokens / maxDaily) * 140))}px` }}
+                        />
+                        <span className="text-[9px] text-muted-foreground tabular-nums">{d.label.slice(0, 2)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-border/80 bg-card p-5 shadow-[var(--shadow-subtle)]">
+                  <h3 className="mb-4 text-sm font-semibold text-foreground">Comparativo mensal (6 meses)</h3>
+                  <div className="flex h-44 items-end gap-2">
+                    {monthly.map((m) => (
+                      <div key={m.label} className="flex flex-1 flex-col items-center gap-1">
+                        <div
+                          title={`${m.label}: ${m.runs} execuções`}
+                          className="w-full rounded-t bg-primary/80 transition-all"
+                          style={{ height: `${Math.max(4, Math.round((m.runs / maxMonthly) * 140))}px` }}
+                        />
+                        <span className="text-[10px] text-muted-foreground tabular-nums">{m.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
-              <div className="rounded-2xl border border-border bg-card p-5">
-                <h3 className="mb-3 text-sm font-semibold text-foreground">Comparativo mensal (6 meses)</h3>
-                <ResponsiveContainer width="100%" height={220}>
-                  <BarChart data={data.usage.monthly}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="label" tick={{ fontSize: 10 }} />
-                    <YAxis tick={{ fontSize: 10 }} />
-                    <Tooltip />
-                    <Bar dataKey="runs" name="Execuções" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* 7. SEGURANÇA */}
           {tab === 'security' && (

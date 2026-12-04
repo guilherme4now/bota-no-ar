@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { formatInTimeZone } from 'date-fns-tz';
 import { addDays, format, parseISO } from 'date-fns';
+import {
+  auditScale5x2Schedule,
+  evaluateMonthlySundaysMen,
+  scale5x2ConfigSchema,
+  validateScale5x2Config,
+} from './scale-5x2-rules';
 
 /**
  * Regras estruturadas de uma unidade (modelo "5x2 com regras de DP").
@@ -48,6 +54,8 @@ export const unitRulesSchema = z.object({
   night_notice: z.boolean().default(true),
   /** Jornada por vigência (ex.: 8h48 até 15/12/2026; 8h24 depois). Mantém o histórico sem apagar regras antigas. */
   work_periods: z.array(z.object({ valid_from: isoDate, valid_until: isoDate.optional(), daily_minutes: z.number().int().min(60).max(720), weekly_minutes: z.number().int().min(60).max(3600), source: z.enum(RULE_SOURCES).default('lei') })).max(20).default([]),
+  /** Parâmetros centralizados da escala 5x2 (jornada 42h/8h24, adicional noturno, domingos homens, interjornada 12h, portaria e vigência). */
+  scale_5x2: scale5x2ConfigSchema.optional(),
 });
 export type UnitRules = z.infer<typeof unitRulesSchema>;
 
@@ -122,12 +130,12 @@ export function unitRuleFindings(assignments: RuleAssignment[], dates: string[],
     if (holidays.includes(date)) for (const a of assignments.filter((x) => x.date === date)) {
       add(rules.holiday_policy === 'proibido' ? 'block' : 'legal', 'lei', `${date}: ${label(names, a.employee_id)} escalado em feriado (${rules.holiday_policy === 'proibido' ? 'proibido na unidade' : rules.holiday_policy === 'pagamento_dobro' ? 'pagar em dobro' : 'conceder folga compensatória'}).`);
     }
-    if (rules.night_notice) for (const a of assignments.filter((x) => x.date === date)) {
+    if (rules.night_notice && !rules.scale_5x2) for (const a of assignments.filter((x) => x.date === date)) {
       const n = nightMinutes(a, timezone);
       if (n > 0) add('legal', 'lei', `${date}: ${label(names, a.employee_id)} trabalha ${n} min entre 22h e 05h; incide adicional noturno e hora reduzida (52min30s). Validar com a contadora.`);
     }
   });
-  if (rules.min_interjourney_hours) {
+  if (rules.min_interjourney_hours && !rules.scale_5x2) {
     const byEmp = new Map<string, RuleAssignment[]>();
     for (const a of assignments) byEmp.set(a.employee_id, [...(byEmp.get(a.employee_id) || []), a]);
     for (const [id, rows] of byEmp) {
@@ -138,6 +146,10 @@ export function unitRuleFindings(assignments: RuleAssignment[], dates: string[],
           add('block', 'politica', `${label(names, id)}: descanso entre jornadas menor que ${rules.min_interjourney_hours} h em ${cur.date}.`);
       }
     }
+  }
+  if (rules.scale_5x2) {
+    const audit5x2 = auditScale5x2Schedule(assignments, dates, rules.scale_5x2, names, timezone, rules.sex);
+    for (const f of audit5x2.findings) add(f.severity, f.source, f.message);
   }
   for (const [id, pref] of Object.entries(rules.preferred_off_days)) {
     if (!pref.length || !assignments.some((a) => a.employee_id === id)) continue;
@@ -159,7 +171,7 @@ export function detectUnitRuleConflicts(rules: UnitRules | undefined, shifts: { 
   if (!rules) return [];
   const out: string[] = [];
   const byId = new Map(shifts.map((x) => [x.id, x]));
-  const minGap = rules.min_interjourney_hours;
+  const minGap = rules.min_interjourney_hours ?? rules.scale_5x2?.interjourney.min_hours;
   if (minGap) for (const [emp, ids] of Object.entries(employeeShifts)) {
     for (const a of ids) for (const b of ids) {
       const sa = byId.get(a), sb = byId.get(b);
@@ -169,6 +181,11 @@ export function detectUnitRuleConflicts(rules: UnitRules | undefined, shifts: { 
       const rest = (toMin(sb.start) + 1440 - toMin(sa.end) + 1440) % 1440;
       void gap;
       if (rest / 60 < minGap) out.push(`Conflito: a unidade exige ${minGap} h de descanso entre jornadas, mas ${label(names, emp)} com "${sa.name}" seguido de "${sb.name}" no dia seguinte tem apenas ${Math.floor(rest / 60)} h. A escala não pode ser aprovada sem ajuste.`);
+    }
+  }
+  if (rules.scale_5x2) {
+    for (const issue of validateScale5x2Config(rules.scale_5x2)) {
+      if (issue.severity === 'block') out.push(`Conflito 5x2: ${issue.message}`);
     }
   }
   for (const g of rules.cover_for) {
@@ -187,7 +204,8 @@ export function detectUnitRuleConflicts(rules: UnitRules | undefined, shifts: { 
 /**
  * Valida domingos num período (normalmente o mês). `workedDates` = datas trabalhadas por colaborador.
  * Mulheres: nunca dois domingos seguidos trabalhados (folga a cada 15 dias, CLT 386).
- * Homens: ao menos `men_per_month` domingos de folga no período.
+ * Homens: ao menos `men_per_month` domingos de folga no período; e, quando `scale_5x2` está configurado,
+ * no máximo `men_max_worked_per_month` domingo(s) trabalhado(s) no mês (conforme CCT informada pela contadora).
  */
 export function sundayRuleFindings(workedDates: Record<string, string[]>, start: string, end: string, rules: UnitRules | undefined, names: Map<string, string>): RuleFinding[] {
   if (!rules) return [];
@@ -201,6 +219,13 @@ export function sundayRuleFindings(workedDates: Record<string, string[]>, start:
       for (let i = 1; i < sundays.length; i++) if (set.has(sundays[i - 1]!) && set.has(sundays[i]!)) { issues.push({ severity: 'legal', source: 'lei', message: `${label(names, id)}: dois domingos seguidos trabalhados (${sundays[i - 1]} e ${sundays[i]}); mulheres têm folga de domingo a cada 15 dias (CLT art. 386).` }); break; }
     } else if (sundays.length && off.length < Math.min(rules.sunday_off.men_per_month, sundays.length)) {
       issues.push({ severity: 'operational', source: 'politica', message: `${label(names, id)}: menos de ${rules.sunday_off.men_per_month} domingo(s) de folga no período.` });
+    }
+  }
+  if (rules.scale_5x2) {
+    for (const sAudit of evaluateMonthlySundaysMen(workedDates, rules.sex, start, end, rules.scale_5x2, names)) {
+      if (!sAudit.compliant) {
+        issues.push({ severity: 'legal', source: 'convencao', message: sAudit.message });
+      }
     }
   }
   return issues;

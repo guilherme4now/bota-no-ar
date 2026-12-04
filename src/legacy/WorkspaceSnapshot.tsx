@@ -110,11 +110,11 @@ export default function WorkspaceSnapshot({
   });
   return (
     <section
-      className="rounded-xl border border-border bg-card p-4 space-y-3"
+      className="rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-subtle)] overflow-hidden"
       aria-label={`Resumo ${moduleKey}`}
     >
-      <header className="flex items-center justify-between gap-2">
-        <strong className="text-xs font-semibold text-foreground">
+      <header className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-border/60">
+        <strong className="text-xs font-medium text-muted-foreground">
           {query.data?.scope ?? "Visão dos seus registros"}
         </strong>
         <Button
@@ -130,34 +130,37 @@ export default function WorkspaceSnapshot({
         </Button>
       </header>
       {query.isPending ? (
-        <p className="text-xs text-muted-foreground m-0" role="status">
+        <p className="px-5 py-6 text-xs text-muted-foreground m-0" role="status">
           Consultando seus registros…
         </p>
       ) : query.isError ? (
-        <p className="text-xs text-destructive m-0" role="alert">
+        <p className="px-5 py-5 text-xs text-destructive m-0" role="alert">
           Não foi possível atualizar este resumo. Tente novamente; não mostramos valores estimados.
         </p>
       ) : (
         <>
-          <dl className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 m-0">
+          <dl
+            className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border/60 m-0"
+          >
             {query.data.metrics.map(([label, value]) => (
-              <div
-                key={label}
-                className="rounded-lg border border-border/70 bg-background/70 px-3 py-2.5"
-              >
-                <dt className="text-[11px] font-medium text-muted-foreground">{label}</dt>
-                <dd className="mt-1 text-base font-semibold text-foreground tabular-nums m-0 break-words">
+              <div key={label} className="px-5 py-5">
+                <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+                <dd className="mt-1.5 text-2xl font-semibold tracking-tight text-foreground tabular-nums m-0 break-words">
                   {value}
                 </dd>
               </div>
             ))}
           </dl>
-          <p className="text-xs text-muted-foreground leading-relaxed m-0">{query.data.message}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 bg-muted/25 border-t border-border/60">
+            <p className="text-xs text-muted-foreground leading-relaxed m-0">
+              {query.data.message}
+            </p>
+            <small className="text-[11px] text-muted-foreground/75 shrink-0">
+              Dados reais · sem uso de tokens
+            </small>
+          </div>
         </>
       )}
-      <small className="block text-[11px] text-muted-foreground/80">
-        Resumo factual dos seus registros · sem consumo de tokens.
-      </small>
     </section>
   );
 }

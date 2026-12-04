@@ -10,7 +10,6 @@ import ScaleSetupEntry from './ScaleSetupEntry';
 import ScalePlanningTab from './ScalePlanningTab';
 import ScaleVacationsTab from './ScaleVacationsTab';
 import { ModuleNavigation } from './ModuleNavigation';
-import { WhatsAppPhoneSimulator } from '@/components/WhatsAppPhoneSimulator';
 import { validSection } from '@/lib/module-destinations';
 const AgentModule = lazy(() => import('./AgentModule'));
 
@@ -324,56 +323,27 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 
         {tab === 'overview' && (
-          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-            <div className="min-w-0 space-y-5">
-              {/* Central conversational bar for non-technical users */}
-              <form
-                className="rounded-xl border border-border bg-card p-4 space-y-3"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setTab('chat');
-                }}
-              >
-                <div>
-                  <span className="module-kicker">Assistente 5x2 · Conversa direta</span>
-                  <h3 className="text-base font-semibold text-foreground">Prefere só conversar? Peça ao Atentai Escala</h3>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={scaleChatPrompt}
-                    onChange={(e) => setScaleChatPrompt(e.target.value)}
-                    placeholder="Ex.: Monte a escala 5x2 de 40h, analise horas extras CLT ou veja quem folga no domingo..."
-                    aria-label="Conversar com o Atentai Escala"
-                    className="h-10 w-full sm:flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
-                  />
-                  <Button type="submit" size="sm" className="h-10 w-full sm:w-auto px-4">
-                    Conversar e analisar
-                  </Button>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    'Analise minha escala 5x2 e aponte horas extras CLT',
-                    'Sugira distribuição de folgas aos domingos',
-                    'Explique como configurar jornada de 40h ou 44h',
-                  ].map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      className="rounded-full border border-border bg-muted/30 px-3 py-1 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground text-left"
-                      onClick={() => {
-                        setScaleChatPrompt(q);
-                        setTab('chat');
-                      }}
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              </form>
-              <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} onOpenSetup={() => setSetupOpen(true)} />
-            </div>
-            <WhatsAppPhoneSimulator product="escala" className="hidden xl:block xl:sticky xl:top-6" />
+          <div className="space-y-6">
+            <ScaleOverviewTab key={dataVersion} selectedUnit={selectedUnit} onNavigate={(nextTab) => setTab(nextTab)} onOpenSetup={() => setSetupOpen(true)} />
+            <form
+              className="rounded-2xl border border-border/80 bg-card p-3 sm:p-3.5 shadow-[var(--shadow-subtle)] flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setTab('chat');
+              }}
+            >
+              <input
+                type="text"
+                value={scaleChatPrompt}
+                onChange={(e) => setScaleChatPrompt(e.target.value)}
+                placeholder="Pergunte ao Atentai Escala (ex.: analisar horas extras, folgas de domingo ou regra 42h)…"
+                aria-label="Conversar com o Atentai Escala"
+                className="h-10 w-full sm:flex-1 rounded-xl border border-transparent bg-background px-3.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary/40 focus:outline-none"
+              />
+              <Button type="submit" size="sm" className="h-10 w-full sm:w-auto px-4 shrink-0">
+                Perguntar à IA
+              </Button>
+            </form>
           </div>
         )}
         {tab === 'agenda' && <AgendaTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}
@@ -525,38 +495,38 @@ function ScaleOverviewTab({ selectedUnit, onNavigate, onOpenSetup }) {
         </div>
       )}
 
-      {/* KPIs principais */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+      {/* KPIs principais em destaque */}
+      <div className="rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-subtle)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border/60 overflow-hidden">
         <button
           type="button"
           onClick={() => onNavigate('employees')}
-          className="rounded-xl border border-border bg-card p-3.5 sm:p-4 text-left transition hover:border-primary/40"
+          className="p-5 text-left transition hover:bg-muted/30"
         >
-          <span className="block text-[11px] font-medium text-muted-foreground">Equipe ativa</span>
-          <strong className="mt-1.5 block text-2xl font-semibold text-foreground tabular-nums">{activeEmployees}</strong>
-          <small className="mt-0.5 block text-[11px] text-muted-foreground">pessoas na unidade</small>
+          <span className="block text-xs font-medium text-muted-foreground">Equipe ativa</span>
+          <strong className="mt-2 block text-3xl font-semibold tracking-tight text-foreground tabular-nums">{activeEmployees}</strong>
+          <small className="mt-1 block text-[11px] text-muted-foreground">pessoas na unidade</small>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('agenda')}
-          className="rounded-xl border border-border bg-card p-3.5 sm:p-4 text-left transition hover:border-primary/40"
+          className="p-5 text-left transition hover:bg-muted/30"
         >
-          <span className="block text-[11px] font-medium text-muted-foreground">Próximos turnos</span>
-          <strong className="mt-1.5 block text-2xl font-semibold text-foreground tabular-nums">{upcomingShifts}</strong>
-          <small className="mt-0.5 block text-[11px] text-muted-foreground">programados</small>
+          <span className="block text-xs font-medium text-muted-foreground">Próximos turnos</span>
+          <strong className="mt-2 block text-3xl font-semibold tracking-tight text-foreground tabular-nums">{upcomingShifts}</strong>
+          <small className="mt-1 block text-[11px] text-muted-foreground">programados</small>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('requests')}
-          className={`rounded-xl border bg-card p-3.5 sm:p-4 text-left transition hover:border-primary/40 ${pendingRequests ? 'border-amber-500/40' : 'border-border'}`}
+          className="p-5 text-left transition hover:bg-muted/30"
         >
-          <span className="block text-[11px] font-medium text-muted-foreground">Solicitações</span>
-          <strong className={`mt-1.5 block text-2xl font-semibold tabular-nums ${pendingRequests ? 'text-amber-600 dark:text-amber-400' : 'text-foreground'}`}>
+          <span className="block text-xs font-medium text-muted-foreground">Solicitações</span>
+          <strong className={`mt-2 block text-3xl font-semibold tracking-tight tabular-nums ${pendingRequests ? 'text-amber-600 dark:text-amber-400' : 'text-foreground'}`}>
             {pendingRequests}
           </strong>
-          <small className="mt-0.5 block text-[11px] text-muted-foreground">
+          <small className="mt-1 block text-[11px] text-muted-foreground">
             {pendingRequests ? 'aguardando decisão' : 'tudo em dia'}
           </small>
         </button>
@@ -564,13 +534,13 @@ function ScaleOverviewTab({ selectedUnit, onNavigate, onOpenSetup }) {
         <button
           type="button"
           onClick={() => onNavigate('conflicts')}
-          className={`rounded-xl border bg-card p-3.5 sm:p-4 text-left transition hover:border-primary/40 ${openConflicts ? 'border-destructive/40' : 'border-border'}`}
+          className="p-5 text-left transition hover:bg-muted/30"
         >
-          <span className="block text-[11px] font-medium text-muted-foreground">Alertas críticos</span>
-          <strong className={`mt-1.5 block text-2xl font-semibold tabular-nums ${openConflicts ? 'text-destructive' : 'text-foreground'}`}>
+          <span className="block text-xs font-medium text-muted-foreground">Alertas críticos</span>
+          <strong className={`mt-2 block text-3xl font-semibold tracking-tight tabular-nums ${openConflicts ? 'text-destructive' : 'text-foreground'}`}>
             {openConflicts}
           </strong>
-          <small className="mt-0.5 block text-[11px] text-muted-foreground">
+          <small className="mt-1 block text-[11px] text-muted-foreground">
             {openConflicts ? 'resolva antes de publicar' : 'nenhum conflito'}
           </small>
         </button>
