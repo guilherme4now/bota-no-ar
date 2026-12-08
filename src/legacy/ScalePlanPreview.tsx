@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { format, parseISO, startOfWeek } from 'date-fns';
 import { ShieldCheck, AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-setup';
-import { coverageForDate } from '@/lib/scale-special-dates';
+import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
+import { closedDate, coverageForDate } from '@/lib/scale-special-dates';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
@@ -204,6 +206,30 @@ export default function ScalePlanPreview({
   const plannedWeeklyHours = Math.round(((c.answers.weekly_minutes || 2640) / 60) * 10) / 10;
   const transitionEval = evaluateWeeklyHoursForDate(plannedWeeklyHours, rawDates[0] || monday);
 
+  const periodDemandIssues: string[] = [];
+  if ((c.answers.period_demands?.length ?? 0) > 0 && rawDates.length > 0) {
+    const wkMondays = Array.from(
+      new Set(rawDates.map((d) => format(startOfWeek(parseISO(d), { weekStartsOn: 1 }), 'yyyy-MM-dd'))),
+    );
+    for (const wkMonday of wkMondays) {
+      const wkDates = weekDates(wkMonday);
+      const daysToCheck = wkDates
+        .map((dt, day) => ({ dt, day }))
+        .filter(({ dt, day }) => rawDateSet.has(dt) && c.answers.operating_days.includes(day) && !closedDate(c.answers, dt))
+        .map(({ day }) => day);
+      if (daysToCheck.length > 0) {
+        const deficits = evaluatePeriodDemands(c.answers, allEmployees, {
+          assignments: summary.assignments,
+          dates: wkDates,
+          timezone: c.timezone,
+          daysToCheck,
+        });
+        for (const d of deficits) periodDemandIssues.push(d.message);
+      }
+    }
+  }
+  const displayIssues = Array.from(new Set([...summary.issues, ...periodDemandIssues]));
+
   return (
     <div className="space-y-6 scale-print-area">
       {/* Cabeçalho exclusivo para impressão em paisagem */}
@@ -247,7 +273,7 @@ export default function ScalePlanPreview({
         <div className="p-4 sm:p-5">
           <span className="text-xs text-muted-foreground font-medium">Conformidade CLT</span>
           <div className="flex items-center gap-1.5 mt-2">
-            {unionAudit.isCompliant && summary.issues.length === 0 ? (
+            {unionAudit.isCompliant && displayIssues.length === 0 ? (
               <span className="inline-flex items-center gap-1.5 text-primary font-semibold text-sm">
                 <ShieldCheck className="size-4 shrink-0" /> Sem conflitos
               </span>
@@ -790,13 +816,13 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Alertas de Conflito */}
-      {summary.issues.length > 0 && (
+      {displayIssues.length > 0 && (
         <div role="alert" className="border border-destructive/40 bg-destructive/10 rounded-lg p-4">
           <h4 className="font-semibold text-destructive flex items-center gap-2 mb-2 text-sm">
             <AlertTriangle className="size-4" /> Pontos de Atenção na Escala 5x2
           </h4>
           <ul className="space-y-1 text-xs text-destructive">
-            {summary.issues.map((i) => (
+            {displayIssues.map((i) => (
               <li key={i}>• {i}</li>
             ))}
           </ul>

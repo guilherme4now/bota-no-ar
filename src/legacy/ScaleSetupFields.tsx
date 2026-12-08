@@ -2,7 +2,25 @@ import { useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Copy, HelpCircle, Search, Moon, Pencil, Plus, Trash2, Sparkles, Clock, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { WEEK_DAYS, defaultPrimaryShiftId, resolveEmployeeShiftIds, shiftDurationDetails, type SetupAnswers } from '@/lib/scale-setup';
+import {
+  WEEK_DAYS,
+  defaultPrimaryShiftId,
+  resolveEmployeeShiftIds,
+  shiftDurationDetails,
+  type DayOperatingSchedule,
+  type PeriodDemand,
+  type SetupAnswers,
+} from '@/lib/scale-setup';
+import {
+  buildScheduleFromDays,
+  computeOperatingScheduleStats,
+  defaultIntervalsFromLegacy,
+  formatCompactOperatingSummary,
+  formatEngineHoursMinutes,
+  rebalanceShiftsForWorkload,
+  resolveOperatingSchedule,
+  shiftFitsDayOperatingHours,
+} from '@/lib/scale-operating-engine';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
@@ -89,6 +107,390 @@ function formatHoursMinutes(totalMinutes: number): string {
   return m > 0 ? `${h}h ${String(m).padStart(2, '0')}min` : `${h}h`;
 }
 
+function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
+  const schedule = resolveOperatingSchedule(a);
+  const stats = computeOperatingScheduleStats(schedule);
+
+  function commitSchedule(updater: (day: number, current: DayOperatingSchedule) => DayOperatingSchedule) {
+    const next = buildScheduleFromDays(a, updater);
+    const nextAnswers: SetupAnswers = {
+      ...a,
+      operating_schedule: next.operating_schedule,
+      operating_days: next.operating_days,
+      opening_time: next.opening_time,
+      closing_time: next.closing_time,
+    };
+    onChange({
+      ...nextAnswers,
+      coverage: syncCoverageWithDays(nextAnswers, next.operating_days, next.operating_schedule),
+    });
+  }
+
+  function copyFirstWeekdayToWeekdays() {
+    const source = schedule.find((d) => d.enabled && d.day <= 4) ?? schedule.find((d) => d.enabled);
+    if (!source) return;
+    commitSchedule((day, current) =>
+      day <= 4 && current.enabled
+        ? { ...current, intervals: source.intervals.map((iv) => ({ ...iv })) }
+        : current,
+    );
+  }
+
+  function addIntervalToDay(day: number) {
+    commitSchedule((d, cur) => {
+      if (d !== day || cur.intervals.length >= 6) return cur;
+      const first = cur.intervals[0];
+      if (cur.intervals.length === 1 && first && first.start < '12:00' && (first.end > '14:00' || first.end === '24:00')) {
+        return {
+          ...cur,
+          intervals: [
+            { start: first.start, end: '12:00' },
+            { start: '13:30', end: first.end },
+          ],
+        };
+      }
+      return {
+        ...cur,
+        intervals: [...cur.intervals, { start: '13:30', end: '18:00' }],
+      };
+    });
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold text-foreground">Funcionamento por dia e intervalos</span>
+            <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary tabular-nums">
+              Funcionamento da unidade: {formatEngineHoursMinutes(stats.weeklyOperatingMinutes)}/sem
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Horário em que a empresa opera — separado da jornada contratual de cada colaborador (40h, 42h, 44h).
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={copyFirstWeekdayToWeekdays}>
+            Copiar Seg→Sex
+          </Button>
+          <label className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={a.holidays}
+              onChange={(e) => onChange({ ...a, holidays: e.target.checked })}
+            />
+            Feriados
+          </label>
+        </div>
+      </div>
+
+      <div className="divide-y divide-border rounded-xl border border-border bg-card">
+        {schedule.map((dayRow) => {
+          const dayName = WEEK_DAYS[dayRow.day] || '';
+          const dayMins = stats.perDayMinutes[dayRow.day] ?? 0;
+          return (
+            <div key={dayRow.day} className="p-2.5 sm:px-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-sm font-medium cursor-pointer min-w-28">
+                  <input
+                    type="checkbox"
+                    aria-label={`Funciona em ${dayName}`}
+                    checked={dayRow.enabled}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      commitSchedule((d, cur) => (d === dayRow.day ? { ...cur, enabled: checked } : cur));
+                    }}
+                  />
+                  <span>{dayName.slice(0, 3)}</span>
+                  <span className="text-[11px] font-normal text-muted-foreground tabular-nums">
+                    {dayRow.enabled ? `(${formatEngineHoursMinutes(dayMins)})` : 'Fechado'}
+                  </span>
+                </label>
+
+                {dayRow.enabled && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {dayRow.intervals.length === 1 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs text-muted-foreground"
+                        onClick={() =>
+                          commitSchedule((d, cur) =>
+                            d === dayRow.day ? { ...cur, intervals: [{ start: '00:00', end: '24:00' }] } : cur,
+                          )
+                        }
+                      >
+                        24h
+                      </Button>
+                    )}
+                    {dayRow.intervals.length < 6 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Adicionar intervalo em ${dayName}`}
+                        className="h-7 px-2 text-xs"
+                        onClick={() => addIntervalToDay(dayRow.day)}
+                      >
+                        <Plus className="h-3 w-3 mr-1" /> Intervalo
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {dayRow.enabled && (
+                <div className="flex flex-wrap gap-2 pl-6">
+                  {dayRow.intervals.map((iv, idx) => (
+                    <div key={`${dayRow.day}-${idx}`} className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/80 bg-muted/20 px-2 py-1 text-xs">
+                      <input
+                        type="time"
+                        aria-label={`Abertura ${dayName} faixa ${idx + 1}`}
+                        className="!w-auto !min-h-7 !px-1.5 !py-0.5 text-xs"
+                        value={iv.start}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (!val) return;
+                          commitSchedule((d, cur) =>
+                            d === dayRow.day
+                              ? {
+                                  ...cur,
+                                  intervals: cur.intervals.map((item, k) => (k === idx ? { ...item, start: val } : item)),
+                                }
+                              : cur,
+                          );
+                        }}
+                      />
+                      <span className="text-muted-foreground">às</span>
+                      <input
+                        type="time"
+                        aria-label={`Fechamento ${dayName} faixa ${idx + 1}`}
+                        className="!w-auto !min-h-7 !px-1.5 !py-0.5 text-xs"
+                        value={iv.end === '24:00' ? '00:00' : iv.end}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (!raw) return;
+                          const val = iv.start === '00:00' && raw === '00:00' ? '24:00' : raw;
+                          commitSchedule((d, cur) =>
+                            d === dayRow.day
+                              ? {
+                                  ...cur,
+                                  intervals: cur.intervals.map((item, k) => (k === idx ? { ...item, end: val } : item)),
+                                }
+                              : cur,
+                          );
+                        }}
+                      />
+                      {iv.start === '00:00' && iv.end === '24:00' && (
+                        <span className="text-[10px] font-semibold text-primary">24h</span>
+                      )}
+                      {dayRow.intervals.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                          aria-label={`Remover faixa ${idx + 1} de ${dayName}`}
+                          onClick={() =>
+                            commitSchedule((d, cur) =>
+                              d === dayRow.day
+                                ? { ...cur, intervals: cur.intervals.filter((_, k) => k !== idx) }
+                                : cur,
+                            )
+                          }
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+        <input
+          type="checkbox"
+          checked={a.allow_prep_outside_operating_hours}
+          onChange={(e) => onChange({ ...a, allow_prep_outside_operating_hours: e.target.checked })}
+        />
+        <span>Permitir turnos de preparação/fechamento fora do horário de funcionamento</span>
+      </label>
+    </div>
+  );
+}
+
+function PeriodDemandsEditor({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
+  const demands = a.period_demands || [];
+  const schedule = resolveOperatingSchedule(a);
+
+  function addDemand() {
+    const firstOpen = schedule.find((d) => d.enabled) ?? schedule[0];
+    const iv = firstOpen?.intervals[0] ?? { start: '08:00', end: '18:00' };
+    const nextRow: PeriodDemand = {
+      id: crypto.randomUUID(),
+      day: firstOpen?.day ?? 0,
+      start: iv.start,
+      end: iv.end,
+      minimum: 1,
+      ideal: 1,
+    };
+    onChange({ ...a, period_demands: [...demands, nextRow] });
+  }
+
+  function fillFromSchedule() {
+    const generated: PeriodDemand[] = [];
+    for (const d of schedule) {
+      if (!d.enabled) continue;
+      for (const iv of d.intervals) {
+        generated.push({
+          id: crypto.randomUUID(),
+          day: d.day,
+          start: iv.start,
+          end: iv.end,
+          minimum: 1,
+          ideal: 1,
+        });
+      }
+    }
+    onChange({ ...a, period_demands: generated });
+  }
+
+  function updateRow(idx: number, patch: Partial<PeriodDemand>) {
+    onChange({
+      ...a,
+      period_demands: demands.map((row, i) => {
+        if (i !== idx) return row;
+        const merged = { ...row, ...patch };
+        if (merged.ideal !== undefined && merged.ideal < merged.minimum) {
+          merged.ideal = merged.minimum;
+        }
+        return merged;
+      }),
+    });
+  }
+
+  return (
+    <div className="border-t border-border pt-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="text-sm font-semibold">
+            5. Pessoas necessárias por período / faixa horária (opcional)
+            <HelpTip text="Defina quantas pessoas são necessárias em cada faixa de horário do dia (ex.: Terça 14:00 às 18:00 com mínimo 2 pessoas). O sistema cruza todos os turnos que cobrem essa faixa." />
+          </h4>
+          <p className="text-xs text-muted-foreground">
+            Útil para picos específicos ou quando vários turnos se sobrepõem para cobrir o funcionamento.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={fillFromSchedule}>
+            Preencher pelos horários da unidade
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={addDemand}>
+            <Plus className="h-3.5 w-3.5 mr-1" /> Adicionar faixa horária
+          </Button>
+        </div>
+      </div>
+
+      {demands.length > 0 && (
+        <div className="space-y-2">
+          {demands.map((row, idx) => (
+            <div
+              key={row.id || `pd-${idx}`}
+              className="grid grid-cols-1 sm:grid-cols-[1.1fr_0.9fr_0.9fr_0.7fr_1fr_auto] gap-2 items-end rounded-lg border border-border bg-card p-2.5 text-xs"
+            >
+              <label>
+                Dia
+                <select
+                  aria-label={`Dia da faixa ${idx + 1}`}
+                  className="admin-select w-full mt-1 text-xs"
+                  value={row.day}
+                  onChange={(e) => updateRow(idx, { day: Number(e.target.value) })}
+                >
+                  {WEEK_DAYS.map((name, dayIdx) => (
+                    <option key={name} value={dayIdx}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Início
+                <input
+                  type="time"
+                  aria-label={`Início da faixa ${idx + 1}`}
+                  className="w-full mt-1"
+                  value={row.start}
+                  onChange={(e) => e.target.value && updateRow(idx, { start: e.target.value })}
+                />
+              </label>
+              <label>
+                Fim
+                <input
+                  type="time"
+                  aria-label={`Fim da faixa ${idx + 1}`}
+                  className="w-full mt-1"
+                  value={row.end === '24:00' ? '00:00' : row.end}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (!raw) return;
+                    updateRow(idx, { end: row.start === '00:00' && raw === '00:00' ? '24:00' : raw });
+                  }}
+                />
+              </label>
+              <label>
+                Mínimo
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  aria-label={`Mínimo de pessoas faixa ${idx + 1}`}
+                  className="w-full mt-1"
+                  value={row.minimum}
+                  onChange={(e) => {
+                    const min = Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0));
+                    updateRow(idx, { minimum: min, ideal: Math.max(min, row.ideal ?? min) });
+                  }}
+                />
+              </label>
+              <label>
+                Setor (opcional)
+                <select
+                  aria-label={`Setor da faixa ${idx + 1}`}
+                  className="admin-select w-full mt-1 text-xs"
+                  value={row.sector || ''}
+                  onChange={(e) => updateRow(idx, { sector: e.target.value || undefined })}
+                >
+                  <option value="">Todos</option>
+                  {a.sectors.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={`Remover faixa horária ${idx + 1}`}
+                onClick={() => onChange({ ...a, period_demands: demands.filter((_, i) => i !== idx) })}
+              >
+                <Trash2 className="h-4 w-4 text-destructive" />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
   const hasConfiguredSegment = a.sectors.length > 0 || a.shifts.length > 0;
   const currentSegment = hasConfiguredSegment ? a.segment || 'geral' : '';
@@ -114,6 +516,19 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
       })),
     );
 
+    const segIntervals = defaultIntervalsFromLegacy({
+      opening_time: preset.defaultOpening,
+      closing_time: preset.defaultClosing,
+      lunch_break_enabled: preset.closesForLunch,
+      lunch_break_start: preset.defaultLunchStart || '12:00',
+      lunch_break_end: preset.defaultLunchEnd || '13:00',
+    });
+    const segSchedule: DayOperatingSchedule[] = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+      day,
+      enabled: preset.defaultOperatingDays.includes(day),
+      intervals: segIntervals.map((iv) => ({ ...iv })),
+    }));
+
     setPendingSegment(null);
     onChange({
       ...a,
@@ -121,6 +536,7 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
       opening_time: preset.defaultOpening,
       closing_time: preset.defaultClosing,
       operating_days: preset.defaultOperatingDays,
+      operating_schedule: segSchedule,
       holidays: preset.defaultHolidays,
       lunch_break_enabled: preset.closesForLunch,
       lunch_break_start: preset.defaultLunchStart || '12:00',
@@ -197,72 +613,28 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
         )}
       </div>
 
-      <div className="border border-border rounded-lg p-4 bg-muted/30 space-y-4">
-        <div className="flex items-center gap-2 text-primary font-medium">
-          <Clock className="size-4" />
-          <span>
-            2. Perguntas-Chave de Operação & Horário de Maior Fluxo
-            <HelpTip text="Informe quando sua empresa abre, fecha e qual horário tem mais clientes para a escala reforçar a equipe no pico." />
+      <div className="border border-border rounded-xl p-4 bg-muted/20 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-primary font-medium text-sm">
+            <Clock className="size-4" />
+            <span>
+              2. Horário Base & Pico de Movimento
+              <HelpTip text="Resumo dos dias e horários de abertura carregados para este segmento. Você pode personalizar cada dia e adicionar intervalos na Etapa 2." />
+            </span>
+          </div>
+          <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary tabular-nums">
+            {formatEngineHoursMinutes(computeOperatingScheduleStats(resolveOperatingSchedule(a)).weeklyOperatingMinutes)}/sem
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <label className="block text-sm">
-            Horário de Abertura
-            <HelpTip text="Hora em que a empresa abre as portas ou inicia a operação." />
-            <input
-              type="time"
-              className="w-full mt-1"
-              value={a.opening_time || '08:00'}
-              onChange={(e) => onChange({ ...a, opening_time: e.target.value })}
-            />
-          </label>
-          <label className="block text-sm">
-            Horário de Fechamento
-            <HelpTip text="Hora em que a empresa encerra o atendimento do dia." />
-            <input
-              type="time"
-              className="w-full mt-1"
-              value={a.closing_time || '18:00'}
-              onChange={(e) => onChange({ ...a, closing_time: e.target.value })}
-            />
-          </label>
-        </div>
-
-        <div className="space-y-2 pt-2 border-t border-border">
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <input
-              type="checkbox"
-              checked={a.lunch_break_enabled}
-              onChange={(e) => onChange({ ...a, lunch_break_enabled: e.target.checked })}
-            />
-            <span className="font-medium">
-              A empresa fecha no horário de almoço?
-              <HelpTip text="Marque se todos param juntos para almoço. Se a empresa fica aberta sem fechar, deixe desmarcado." />
-            </span>
-          </label>
-          {a.lunch_break_enabled && (
-            <div className="grid grid-cols-2 gap-3 pl-6 pt-1">
-              <label className="text-xs">
-                Início do Almoço
-                <input
-                  type="time"
-                  className="w-full mt-1"
-                  value={a.lunch_break_start || '12:00'}
-                  onChange={(e) => onChange({ ...a, lunch_break_start: e.target.value })}
-                />
-              </label>
-              <label className="text-xs">
-                Fim do Almoço
-                <input
-                  type="time"
-                  className="w-full mt-1"
-                  value={a.lunch_break_end || '13:30'}
-                  onChange={(e) => onChange({ ...a, lunch_break_end: e.target.value })}
-                />
-              </label>
-            </div>
-          )}
+        <div className="rounded-lg border border-border/80 bg-card px-3.5 py-2.5 text-xs space-y-1">
+          <p className="font-medium text-foreground">
+            {formatCompactOperatingSummary(resolveOperatingSchedule(a))}
+            {a.holidays ? ' · Abre em feriados' : ''}
+          </p>
+          <p className="text-muted-foreground">
+            Na próxima etapa você pode ajustar os horários de cada dia da semana, intervalos de almoço e operação 24h.
+          </p>
         </div>
 
         <div className="space-y-2.5 rounded-xl border border-border bg-muted/20 p-3.5">
@@ -270,7 +642,7 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
             Horário de maior fluxo / pico (opcional)
             <HelpTip text="Faixa de horário em que o movimento é mais forte (ex.: almoço em restaurante, manhã em padaria)." />
             <small className="block text-muted-foreground font-normal">
-              A escala 5x2 priorizará reforço de equipe nesses horários de maior movimento.
+              A escala priorizará reforço de equipe nesses horários de maior movimento.
             </small>
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -407,13 +779,17 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
       return;
     }
     const newId = crypto.randomUUID();
-    const newCov = answers.operating_days.map((day) => ({ day, shift_id: newId, minimum: 1, ideal: 1 }));
+    const newShift = { id: newId, name: draft.name.trim(), sector: effectiveSector, start: draft.start, end: draft.end, pause: pauseNum };
+    const sched = resolveOperatingSchedule(answers);
+    const hasExplicit = (answers.operating_schedule?.length ?? 0) > 0;
+    const fitsAny = answers.operating_days.some((day) => shiftFitsDayOperatingHours(newShift, day, sched).fits);
+    const newCov = answers.operating_days.map((day) => {
+      const fitsDay = !hasExplicit || !fitsAny || shiftFitsDayOperatingHours(newShift, day, sched).fits;
+      return { day, shift_id: newId, minimum: fitsDay ? 1 : 0, ideal: fitsDay ? 1 : 0 };
+    });
     onChange({
       ...answers,
-      shifts: [
-        ...answers.shifts,
-        { id: newId, name: draft.name.trim(), sector: effectiveSector, start: draft.start, end: draft.end, pause: pauseNum },
-      ],
+      shifts: [...answers.shifts, newShift],
       coverage: [...answers.coverage, ...newCov],
     });
     setDraft({ ...draft, name: '', sector: effectiveSector });
@@ -605,20 +981,47 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
 }
 
 type EmployeeRegime = SetupAnswers['employees_config'][string]['regime'];
-/** Default regime for a newly selected employee, derived from the unit's rest mode and weekly load. */
-export function defaultRegimeFor(a: Pick<SetupAnswers, 'rest_mode' | 'weekly_minutes'>): EmployeeRegime {
+/** Default regime for a newly selected employee, derived from the unit's model, rest mode and weekly load. */
+export function defaultRegimeFor(
+  a: Pick<SetupAnswers, 'rest_mode' | 'weekly_minutes'> & { model?: SetupAnswers['model'] | undefined },
+): EmployeeRegime {
+  if (a.model === '6x1') return 'scale_6x1';
+  if (a.model === '12x36') return 'scale_12x36';
+  if (a.model === '4x3') return 'scale_4x3_36h';
+  if (a.model === 'flexible') return 'custom';
   if (a.rest_mode === 'alternating_6x1_4x3') return 'alternating_6x1_4x3';
-  const byWeekly: Record<number, EmployeeRegime> = { 2640: '5x2_8h48', 2520: '5x2_8h24', 2400: '5x2_8h', 2160: '5x2_36h', 1800: 'part_time_30h', 1560: 'part_time_26h' };
+  const byWeekly: Record<number, EmployeeRegime> = {
+    2640: '5x2_8h48',
+    2520: '5x2_8h24',
+    2400: '5x2_8h',
+    2160: '5x2_36h',
+    1800: 'part_time_30h',
+    1560: 'part_time_26h',
+  };
   return byWeekly[a.weekly_minutes] ?? '5x2_8h48';
 }
+
 /** Keeps coverage rows aligned with the operating days: adds rows for new days, drops rows for removed days. */
-export function syncCoverageWithDays(a: SetupAnswers, days: number[]): SetupAnswers['coverage'] {
+export function syncCoverageWithDays(
+  a: SetupAnswers,
+  days: number[],
+  scheduleOverride?: DayOperatingSchedule[],
+): SetupAnswers['coverage'] {
   const kept = a.coverage.filter((r) => days.includes(r.day));
+  const sched = scheduleOverride ?? resolveOperatingSchedule(a);
+  const hasExplicit = (a.operating_schedule?.length ?? 0) > 0 || Boolean(scheduleOverride);
   const added = days.flatMap((day) =>
     a.shifts
       .filter((shift) => !kept.some((r) => r.day === day && r.shift_id === shift.id))
       .map((shift) => {
         const sample = a.coverage.find((r) => r.shift_id === shift.id);
+        if (hasExplicit) {
+          const fitsThisDay = shiftFitsDayOperatingHours(shift, day, sched).fits;
+          const fitsAnotherOpenDay = days.some((d) => d !== day && shiftFitsDayOperatingHours(shift, d, sched).fits);
+          if (!fitsThisDay && fitsAnotherOpenDay) {
+            return { day, shift_id: shift.id, minimum: 0, ideal: 0 };
+          }
+        }
         return { day, shift_id: shift.id, minimum: sample?.minimum ?? 1, ideal: sample?.ideal ?? 1 };
       }),
   );
@@ -628,6 +1031,7 @@ export function syncCoverageWithDays(a: SetupAnswers, days: number[]): SetupAnsw
 export default function ScaleSetupFields({ step, answers: a, employees, onChange, onCrm, onPreference }: ScaleSetupFieldsProps) {
   const [search, setSearch] = useState('');
   const [expandedEmpIds, setExpandedEmpIds] = useState<Record<string, boolean>>({});
+  const [rebalanceNotice, setRebalanceNotice] = useState('');
   const [coverageByDay, setCoverageByDay] = useState(() =>
     a.shifts.some((s) => {
       const rows = a.coverage.filter((c) => c.shift_id === s.id);
@@ -645,19 +1049,63 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
     const weeklyH = Math.floor(a.weekly_minutes / 60);
     const weeklyM = a.weekly_minutes % 60;
 
+    function applyUnitWorkload(nextDaily: number, nextWeekly: number, nextModel = a.model) {
+      const nextRegime = defaultRegimeFor({ model: nextModel, rest_mode: a.rest_mode, weekly_minutes: nextWeekly });
+      const nextDailyHours = Math.round((nextDaily / 60) * 100) / 100;
+      const nextWeeklyHours = Math.round((nextWeekly / 60) * 100) / 100;
+      const nextConfigs = { ...a.employees_config };
+      for (const [empId, cfg] of Object.entries(nextConfigs)) {
+        if (
+          Math.round(cfg.weekly_hours * 60) === a.weekly_minutes &&
+          Math.round(cfg.daily_hours * 60) === a.daily_minutes
+        ) {
+          nextConfigs[empId] = {
+            ...cfg,
+            regime: nextRegime,
+            daily_hours: nextDailyHours,
+            weekly_hours: nextWeeklyHours,
+          };
+        }
+      }
+      const rebalanced = rebalanceShiftsForWorkload(a.shifts, a.daily_minutes, nextDaily);
+      if (rebalanced.adjustedCount > 0) {
+        setRebalanceNotice(
+          `${rebalanced.adjustedCount} turno(s) ajustado(s) automaticamente para o limite de ${formatHoursMinutes(nextDaily)}/dia (${formatHoursMinutes(nextWeekly)}/sem).`,
+        );
+      } else {
+        setRebalanceNotice('');
+      }
+      onChange({
+        ...a,
+        model: nextModel,
+        daily_minutes: nextDaily,
+        weekly_minutes: nextWeekly,
+        shifts: rebalanced.shifts,
+        employees_config: nextConfigs,
+      });
+    }
+
     function updateDailyHM(nextH: number, nextM: number) {
       const clampedH = Math.max(1, Math.min(12, nextH));
       const clampedM = Math.max(0, Math.min(59, nextM));
       const total = Math.max(60, Math.min(720, clampedH * 60 + clampedM));
-      set('daily_minutes', total);
+      applyUnitWorkload(total, a.weekly_minutes);
     }
 
     function updateWeeklyHM(nextH: number, nextM: number) {
       const clampedH = Math.max(1, Math.min(60, nextH));
       const clampedM = Math.max(0, Math.min(59, nextM));
       const total = Math.max(60, Math.min(3600, clampedH * 60 + clampedM));
-      set('weekly_minutes', total);
+      applyUnitWorkload(a.daily_minutes, total);
     }
+
+    const modelOptions: Array<{ value: SetupAnswers['model']; label: string; sub: string; defaultDaily?: number; defaultWeekly?: number }> = [
+      { value: '5x2', label: 'Escala 5x2', sub: '5 dias de trabalho · 2 folgas por semana' },
+      { value: '6x1', label: 'Escala 6x1', sub: '6 dias de trabalho · 1 folga por semana' },
+      { value: '12x36', label: 'Escala 12x36', sub: '12h de trabalho · 36h de descanso', defaultDaily: 720, defaultWeekly: 2520 },
+      { value: '4x3', label: 'Escala 4x3', sub: '4 dias de trabalho · 3 folgas por semana', defaultDaily: 540, defaultWeekly: 2160 },
+      { value: 'flexible', label: 'Flexível / Mista', sub: 'Cada colaborador segue sua própria jornada' },
+    ];
 
     const restOptions: Array<{ value: SetupAnswers['rest_mode']; label: string; sub: string }> = [
       { value: 'fixed', label: 'Duas folgas fixas', sub: 'Sempre nos mesmos dias da semana' },
@@ -723,38 +1171,40 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
 
         <div className="space-y-2">
           <h4 className="text-sm font-semibold">
-            2. Dias de funcionamento
-            <HelpTip text="Marque todos os dias em que a empresa abre. Nos dias desmarcados, ninguém será escalado." />
+            2. Dias e horários de funcionamento
+            <HelpTip text="Marque os dias de abertura e os horários (com intervalos, se houver). A soma semanal do funcionamento da empresa é independente da jornada de cada colaborador." />
           </h4>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {WEEK_DAYS.map((day, i) => (
-              <label key={day} className="flex items-center gap-2 border border-border rounded-md p-2.5 text-sm">
-                <input
-                  type="checkbox"
-                  checked={a.operating_days.includes(i)}
-                  onChange={(e) =>
-                  {
-                    const days = (e.target.checked ? [...a.operating_days, i] : a.operating_days.filter((d) => d !== i)).sort((x, y) => x - y);
-                    onChange({ ...a, operating_days: days, coverage: syncCoverageWithDays(a, days) });
-                  }
-                  }
-                />
-                {day.slice(0, 3)}
-              </label>
-            ))}
-            <label className="flex items-center gap-2 border border-border rounded-md p-2.5 text-sm">
-              <input type="checkbox" checked={a.holidays} onChange={(e) => set('holidays', e.target.checked)} />
-              Feriados
-            </label>
-          </div>
+          <OperatingScheduleEditor answers={a} onChange={onChange} />
         </div>
 
         <div className="space-y-3">
           <h4 className="text-sm font-semibold">
-            3. Modelo 5x2 e Folgas
-            <HelpTip text="Escolha como as 2 folgas semanais são distribuídas. Você também pode usar 'Alternado 6x1 / 4x3' (1 semana trabalha 6 dias e folga 1; na próxima trabalha 4 e folga 3)." />
+            3. Modelo de escala padrão e Folgas
+            <HelpTip text="Escolha o modelo padrão da unidade (5x2, 6x1, 12x36, 4x3 ou flexível) e como as folgas semanais são distribuídas. Na Etapa 4 você ainda pode personalizar por colaborador." />
           </h4>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {modelOptions.map((opt) => (
+              <Button
+                key={opt.value}
+                type="button"
+                variant={a.model === opt.value ? 'default' : 'outline'}
+                className="h-auto py-2 px-3 whitespace-normal text-left justify-start"
+                onClick={() =>
+                  applyUnitWorkload(
+                    opt.defaultDaily ?? a.daily_minutes,
+                    opt.defaultWeekly ?? a.weekly_minutes,
+                    opt.value,
+                  )
+                }
+              >
+                <div>
+                  <strong className="block text-xs">{opt.label}</strong>
+                  <small className="block text-[10px] opacity-80 font-normal">{opt.sub}</small>
+                </div>
+              </Button>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             {restOptions.map((opt) => (
               <Button
                 key={opt.value}
@@ -805,133 +1255,157 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             </div>
           )}
 
-          <label className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/20 p-3 text-xs cursor-pointer">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={a.union_cct?.apply_night_extension_sumula_60 === true}
-              onChange={(ev) =>
-                onChange({
-                  ...a,
-                  union_cct: {
-                    ...a.union_cct,
-                    apply_night_extension_sumula_60: ev.target.checked,
-                  },
-                })
-              }
-            />
-            <span>
-              <strong className="font-medium text-foreground">
-                Aplicar Súmula 60, II do TST (prorrogação noturna após 05h)
-              </strong>
-              <small className="block text-muted-foreground mt-0.5">
-                Quando marcado, turnos noturnos integrais que continuam após as 05h também recebem hora reduzida (52m30s) no cálculo de horas previstas/extras.
-              </small>
+          <div className="pt-2 space-y-2.5">
+            <span className="text-xs font-semibold text-foreground block">
+              Jornada contratual padrão da equipe:
+              <HelpTip text="Carga horária semanal contratual padrão da equipe (ex.: 40h, 42h ou 44h por semana). Ao alterar, turnos acima do limite são reajustados automaticamente. Não precisa ser igual ao horário de funcionamento da empresa." />
             </span>
-          </label>
-
-          <div className="pt-2 space-y-2">
-            <span className="text-xs font-semibold text-muted-foreground block">
-              Atalhos rápidos de jornada:
-              <HelpTip text="Clique em um atalho pronto ou ajuste horas e minutos manualmente abaixo (ex.: 8h 24min = 42h/sem, 8h 48min = 44h/sem)." />
-            </span>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[
-                { label: '44h/sem · 8h 48min/dia (CLT)', weekly: 2640, daily: 528 },
-                { label: '42h/sem · 8h 24min/dia (Transição)', weekly: 2520, daily: 504 },
-                { label: '40h/sem · 8h 00min/dia (5x2 padrão)', weekly: 2400, daily: 480 },
-              ].map((preset) => (
-                <Button
-                  key={preset.weekly}
-                  type="button"
-                  size="sm"
-                  variant={a.weekly_minutes === preset.weekly && a.daily_minutes === preset.daily ? 'default' : 'outline'}
-                  onClick={() => onChange({ ...a, weekly_minutes: preset.weekly, daily_minutes: preset.daily })}
-                >
-                  {preset.label}
-                </Button>
-              ))}
+                { label: '40h/sem · 8h/dia', sub: '5x2 padrão (mais escolhida)', weekly: 2400, daily: 480 },
+                { label: '42h/sem · 8h 24min/dia', sub: 'Transição 2026–2027', weekly: 2520, daily: 504 },
+                { label: '44h/sem · 8h 48min/dia', sub: 'CLT padrão (5 dias iguais)', weekly: 2640, daily: 528 },
+                { label: '44h/sem · até 9h/dia', sub: 'Compensada (9h Seg–Qui + 8h Sex)', weekly: 2640, daily: 540 },
+              ].map((preset) => {
+                const active = a.weekly_minutes === preset.weekly && a.daily_minutes === preset.daily;
+                return (
+                  <Button
+                    key={`${preset.weekly}-${preset.daily}`}
+                    type="button"
+                    size="sm"
+                    variant={active ? 'default' : 'outline'}
+                    className="h-auto py-2 px-3 whitespace-normal text-left justify-start"
+                    onClick={() => applyUnitWorkload(preset.daily, preset.weekly)}
+                  >
+                    <div>
+                      <strong className="block text-xs">{preset.label}</strong>
+                      <small className="block text-[10px] opacity-80 font-normal">{preset.sub}</small>
+                    </div>
+                  </Button>
+                );
+              })}
             </div>
+            {rebalanceNotice && (
+              <p
+                role="status"
+                className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5"
+              >
+                <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <span>{rebalanceNotice}</span>
+              </p>
+            )}
           </div>
 
-          {/* Editable Hours & Minutes (no confusing decimals like 8,4!) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-            <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
-              <span className="text-sm font-medium block">
-                Jornada por dia ({formatHoursMinutes(a.daily_minutes)})
-                <HelpTip text="Tempo de trabalho líquido por dia no formato horas e minutos (ex.: 8 horas e 24 minutos, sem usar decimal)." />
-              </span>
-              <div className="flex items-center gap-2">
-                <label className="flex-1 text-xs text-muted-foreground">
-                  Horas
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    className="w-full mt-1"
-                    value={String(dailyH)}
-                    onChange={(e) => {
-                      const d = e.target.value.replace(/\D/g, '');
-                      if (!d) return;
-                      updateDailyHM(parseInt(d, 10), dailyM);
-                    }}
-                  />
-                </label>
-                <span className="pt-4 font-bold text-muted-foreground">h</span>
-                <label className="flex-1 text-xs text-muted-foreground">
-                  Minutos
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    className="w-full mt-1"
-                    value={String(dailyM).padStart(2, '0')}
-                    onChange={(e) => {
-                      const d = e.target.value.replace(/\D/g, '').slice(-2);
-                      updateDailyHM(dailyH, d ? parseInt(d, 10) : 0);
-                    }}
-                  />
-                </label>
-                <span className="pt-4 font-bold text-muted-foreground">min</span>
-              </div>
-            </div>
+          <details className="rounded-xl border border-border bg-muted/15 p-3 text-xs">
+            <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground select-none">
+              Opções avançadas (ajuste fino em horas/minutos e Súmula 60 do TST)
+            </summary>
+            <div className="mt-3 space-y-3 pt-3 border-t border-border/60">
+              <label className="flex items-start gap-2.5 rounded-lg border border-border bg-card p-3 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={a.union_cct?.apply_night_extension_sumula_60 === true}
+                  onChange={(ev) =>
+                    onChange({
+                      ...a,
+                      union_cct: {
+                        ...a.union_cct,
+                        apply_night_extension_sumula_60: ev.target.checked,
+                      },
+                    })
+                  }
+                />
+                <span>
+                  <strong className="font-medium text-foreground">
+                    Aplicar Súmula 60, II do TST (prorrogação noturna após 05h)
+                  </strong>
+                  <small className="block text-muted-foreground mt-0.5">
+                    Quando marcado, turnos noturnos integrais que continuam após as 05h também recebem hora reduzida (52m30s) no cálculo de horas previstas/extras.
+                  </small>
+                </span>
+              </label>
 
-            <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
-              <span className="text-sm font-medium block">
-                Jornada por semana ({formatHoursMinutes(a.weekly_minutes)})
-                <HelpTip text="Carga horária semanal contratual (ex.: 44h, 42h ou 40h por semana)." />
-              </span>
-              <div className="flex items-center gap-2">
-                <label className="flex-1 text-xs text-muted-foreground">
-                  Horas
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    className="w-full mt-1"
-                    value={String(weeklyH)}
-                    onChange={(e) => {
-                      const d = e.target.value.replace(/\D/g, '');
-                      if (!d) return;
-                      updateWeeklyHM(parseInt(d, 10), weeklyM);
-                    }}
-                  />
-                </label>
-                <span className="pt-4 font-bold text-muted-foreground">h</span>
-                <label className="flex-1 text-xs text-muted-foreground">
-                  Minutos
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    className="w-full mt-1"
-                    value={String(weeklyM).padStart(2, '0')}
-                    onChange={(e) => {
-                      const d = e.target.value.replace(/\D/g, '').slice(-2);
-                      updateWeeklyHM(weeklyH, d ? parseInt(d, 10) : 0);
-                    }}
-                  />
-                </label>
-                <span className="pt-4 font-bold text-muted-foreground">min</span>
+              {/* Editable Hours & Minutes (no confusing decimals like 8,4!) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
+                  <span className="text-sm font-medium block">
+                    Jornada por dia ({formatHoursMinutes(a.daily_minutes)})
+                    <HelpTip text="Tempo de trabalho líquido por dia no formato horas e minutos (ex.: 8 horas e 24 minutos, sem usar decimal)." />
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1 text-xs text-muted-foreground">
+                      Horas
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="w-full mt-1"
+                        value={String(dailyH)}
+                        onChange={(e) => {
+                          const d = e.target.value.replace(/\D/g, '');
+                          if (!d) return;
+                          updateDailyHM(parseInt(d, 10), dailyM);
+                        }}
+                      />
+                    </label>
+                    <span className="pt-4 font-bold text-muted-foreground">h</span>
+                    <label className="flex-1 text-xs text-muted-foreground">
+                      Minutos
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="w-full mt-1"
+                        value={String(dailyM).padStart(2, '0')}
+                        onChange={(e) => {
+                          const d = e.target.value.replace(/\D/g, '').slice(-2);
+                          updateDailyHM(dailyH, d ? parseInt(d, 10) : 0);
+                        }}
+                      />
+                    </label>
+                    <span className="pt-4 font-bold text-muted-foreground">min</span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-card p-3 space-y-1.5">
+                  <span className="text-sm font-medium block">
+                    Jornada por semana ({formatHoursMinutes(a.weekly_minutes)})
+                    <HelpTip text="Carga horária semanal contratual (ex.: 44h, 42h ou 40h por semana)." />
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1 text-xs text-muted-foreground">
+                      Horas
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="w-full mt-1"
+                        value={String(weeklyH)}
+                        onChange={(e) => {
+                          const d = e.target.value.replace(/\D/g, '');
+                          if (!d) return;
+                          updateWeeklyHM(parseInt(d, 10), weeklyM);
+                        }}
+                      />
+                    </label>
+                    <span className="pt-4 font-bold text-muted-foreground">h</span>
+                    <label className="flex-1 text-xs text-muted-foreground">
+                      Minutos
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="w-full mt-1"
+                        value={String(weeklyM).padStart(2, '0')}
+                        onChange={(e) => {
+                          const d = e.target.value.replace(/\D/g, '').slice(-2);
+                          updateWeeklyHM(weeklyH, d ? parseInt(d, 10) : 0);
+                        }}
+                      />
+                    </label>
+                    <span className="pt-4 font-bold text-muted-foreground">min</span>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          </details>
         </div>
       </div>
     );
@@ -1061,6 +1535,24 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             </div>
             )}
           </div>
+        )}
+        {a.operating_days.length > 0 && (
+          <details
+            open={(a.period_demands?.length ?? 0) > 0}
+            className="rounded-xl border border-border bg-muted/15 p-3.5"
+          >
+            <summary className="cursor-pointer text-sm font-semibold text-foreground select-none flex items-center justify-between gap-2">
+              <span>5. Reforço por faixa horária / picos (opcional)</span>
+              <span className="text-xs font-normal text-muted-foreground">
+                {(a.period_demands?.length ?? 0) > 0
+                  ? `${a.period_demands.length} faixa(s) configurada(s)`
+                  : 'Clique para definir picos por horário'}
+              </span>
+            </summary>
+            <div className="mt-3">
+              <PeriodDemandsEditor answers={a} onChange={onChange} />
+            </div>
+          </details>
         )}
       </div>
     );
@@ -1324,6 +1816,48 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                             </option>
                           ))}
                         </select>
+                      </label>
+                      <label className="text-xs">
+                        Jornada semanal (h):
+                        <input
+                          type="number"
+                          min={4}
+                          max={60}
+                          step={0.5}
+                          aria-label={`Jornada semanal de ${e.display_name}`}
+                          className="w-full mt-1 text-xs"
+                          value={empConfig.weekly_hours}
+                          onChange={(ev) => {
+                            const val = Number(ev.target.value);
+                            if (!Number.isFinite(val)) return;
+                            const clamped = Math.max(4, Math.min(60, val));
+                            set('employees_config', {
+                              ...a.employees_config,
+                              [e.id]: { ...empConfig, weekly_hours: clamped },
+                            });
+                          }}
+                        />
+                      </label>
+                      <label className="text-xs">
+                        Limite diário (h):
+                        <input
+                          type="number"
+                          min={1}
+                          max={24}
+                          step={0.5}
+                          aria-label={`Limite diário de ${e.display_name}`}
+                          className="w-full mt-1 text-xs"
+                          value={empConfig.daily_hours}
+                          onChange={(ev) => {
+                            const val = Number(ev.target.value);
+                            if (!Number.isFinite(val)) return;
+                            const clamped = Math.max(1, Math.min(24, val));
+                            set('employees_config', {
+                              ...a.employees_config,
+                              [e.id]: { ...empConfig, daily_hours: clamped },
+                            });
+                          }}
+                        />
                       </label>
 
                       <label className="text-xs sm:col-span-2">

@@ -8,10 +8,15 @@ import {
   defaultPrimaryShiftId,
   setupAnswersSchema,
   shiftDurationDetails,
-  WEEK_DAYS,
   type SetupAnswers,
   type SetupConfig,
 } from '@/lib/scale-setup';
+import {
+  estimateMinimumTeamSize,
+  formatCompactOperatingSummary,
+  formatEngineHoursMinutes,
+  resolveOperatingSchedule,
+} from '@/lib/scale-operating-engine';
 import { diagnoseScaleFeasibility } from '@/lib/scale-feasibility';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { apiFetch } from './lib/api';
@@ -379,6 +384,49 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
                 )}
               />
             </div>
+
+            {!review && (() => {
+              const est = estimateMinimumTeamSize(answers);
+              const teamOk = est.selectedTeam >= est.recommendedMinTeam;
+              const missing = Math.max(0, est.recommendedMinTeam - est.selectedTeam);
+              return (
+                <div
+                  aria-label="Resumo ao vivo da escala"
+                  className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl border border-border/80 bg-card/80 px-3 py-2 text-[11px]"
+                >
+                  <div>
+                    <span className="block text-muted-foreground">Funcionamento</span>
+                    <strong className="font-semibold text-foreground tabular-nums">
+                      {formatEngineHoursMinutes(est.weeklyOperatingMinutes)}/sem · {est.openDaysCount}d
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="block text-muted-foreground">Jornada ({answers.model})</span>
+                    <strong className="font-semibold text-foreground tabular-nums">
+                      {formatEngineHoursMinutes(answers.weekly_minutes)}/sem · {formatMinutesLabel(answers.daily_minutes)}/dia
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="block text-muted-foreground">Equipe mín. estimada</span>
+                    <strong className="font-semibold text-foreground tabular-nums">
+                      {est.recommendedMinTeam} {est.recommendedMinTeam === 1 ? 'pessoa' : 'pessoas'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="block text-muted-foreground">Selecionados</span>
+                    <strong
+                      className={cn(
+                        'font-semibold tabular-nums',
+                        teamOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400',
+                      )}
+                    >
+                      {est.selectedTeam}/{est.recommendedMinTeam}{' '}
+                      {teamOk ? '· OK' : `· falta ${missing}`}
+                    </strong>
+                  </div>
+                </div>
+              );
+            })()}
           </nav>
 
           {review ? (
@@ -402,7 +450,7 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
                 <div>
                   <dt className="text-xs text-muted-foreground">Funcionamento</dt>
                   <dd className="mt-0.5">
-                    {answers.operating_days.map((d) => WEEK_DAYS[d]?.slice(0, 3)).join(', ')}
+                    {formatCompactOperatingSummary(resolveOperatingSchedule(answers))}
                     {answers.holidays ? ' · Feriados' : ''}
                   </dd>
                 </div>

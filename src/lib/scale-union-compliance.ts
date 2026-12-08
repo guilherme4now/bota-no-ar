@@ -14,6 +14,7 @@ export interface EmployeeContractRegime {
     | '5x2_8h24'
     | '5x2_8h'
     | '5x2_36h'
+    | 'scale_6x1'
     | 'alternating_6x1_4x3'
     | 'scale_6h'
     | 'part_time_26h'
@@ -78,6 +79,7 @@ export const DEFAULT_REGIMES: Record<string, EmployeeContractRegime> = {
   '5x2_8h24': { regime: '5x2_8h24', dailyHours: 8.4, weeklyHours: 42 }, // 8h24min = 504 min (16/12/2026 a 15/12/2027)
   '5x2_8h': { regime: '5x2_8h', dailyHours: 8.0, weeklyHours: 40 },   // 8h = 480 min (etapa final 40h)
   '5x2_36h': { regime: '5x2_36h', dailyHours: 7.2, weeklyHours: 36 }, // 7h12min (36h)
+  'scale_6x1': { regime: 'scale_6x1', dailyHours: 8.0, weeklyHours: 44 }, // 6 dias/sem com 1 folga semanal, até 44h/sem
   'alternating_6x1_4x3': { regime: 'alternating_6x1_4x3', dailyHours: 8.0, weeklyHours: 40 }, // 1 semana 6x1 + 1 semana 4x3 (média 5x2)
   'scale_6h': { regime: 'scale_6h', dailyHours: 6.0, weeklyHours: 30 }, // 6h = 360 min
   'part_time_26h': { regime: 'part_time_26h', dailyHours: 5.2, weeklyHours: 26 }, // Art. 58-A CLT
@@ -235,8 +237,9 @@ export function calculateOvertime(
     if (!regime) throw new Error('Regime padrão não configurado.');
     const contractDailyMin = Math.round(regime.dailyHours * 60);
     const contractWeeklyMin = Math.round(regime.weeklyHours * 60);
-    const isAlt = employeeRegimes[emp.id]
-      ? employeeRegimes[emp.id]?.regime === 'alternating_6x1_4x3'
+    const empRegimeKey = employeeRegimes[emp.id]?.regime;
+    const isAlt = empRegimeKey
+      ? empRegimeKey === 'alternating_6x1_4x3' || empRegimeKey === 'scale_6x1'
       : options.alternating === true;
     const maxRegularDaysPerWeek = isAlt ? 6 : 5;
 
@@ -377,7 +380,7 @@ export function auditUnionCompliance(
   const sundayRotationMaxWeeks = options.sundayRotationMaxWeeks ?? 3;
   const includeNightExtension = options.includeNightExtension === true;
   const isAlternating = (id: string) => employeeRegimes[id]
-    ? employeeRegimes[id].regime === 'alternating_6x1_4x3'
+    ? employeeRegimes[id].regime === 'alternating_6x1_4x3' || employeeRegimes[id].regime === 'scale_6x1'
     : options.alternating === true;
   const checks: UnionComplianceCheck[] = [];
   const overtimeMap = calculateOvertime(assignments, employees, employeeRegimes, rules, timezone, {

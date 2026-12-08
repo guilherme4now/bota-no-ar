@@ -1,3 +1,14 @@
+import { format, parseISO, startOfWeek } from 'date-fns';
+import {
+  computeOperatingScheduleStats,
+  evaluatePeriodDemands,
+  findUncoveredOperatingWindows,
+  formatDayIntervals,
+  intervalDurationMinutes,
+  resolveOperatingSchedule,
+  shiftFitsDayOperatingHours,
+} from './scale-operating-engine';
+import type { PlanAssignment } from './scale-planning';
 import { fixedRestDays, restConfigurationIssues } from './scale-rest';
 import {
   resolveEmployeeShiftIds,
@@ -15,6 +26,7 @@ export interface FeasibilityEmployee {
 export interface FeasibilityFinding {
   code: string;
   severity: 'error' | 'warning';
+  layer?: 'operating_hours' | 'coverage' | 'employee_rules' | undefined;
   message: string;
 }
 
@@ -22,20 +34,26 @@ export interface FeasibilityReport {
   isLikelyFeasible: boolean;
   weeklyDemandSlots: number;
   weeklyCapacitySlots: number;
+  weeklyOperatingMinutes: number;
   activeSelectedCount: number;
   findings: FeasibilityFinding[];
 }
 
 export interface FeasibilityOptions {
-  dailyLimitMinutes?: number;
-  minBreakAbove6h?: number;
+  dailyLimitMinutes?: number | undefined;
+  weeklyLimitMinutes?: number | undefined;
+  minBreakAbove6h?: number | undefined;
   /** When true, reads answers.employee_shifts strictly without fallback to default primary shift. */
-  strictShiftLinks?: boolean;
+  strictShiftLinks?: boolean | undefined;
+  assignments?: PlanAssignment[] | undefined;
+  dates?: string[] | undefined;
+  timezone?: string | undefined;
 }
 
 function formatHM(totalMinutes: number): string {
-  const h = Math.floor(totalMinutes / 60);
-  const m = totalMinutes % 60;
+  const rounded = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
   return m > 0 ? `${h}h ${String(m).padStart(2, '0')}min` : `${h}h`;
 }
 
@@ -44,8 +62,9 @@ function expectedWorkdaysForEmployee(a: SetupAnswers, employeeId: string): numbe
   const cfg = a.employees_config?.[employeeId];
   const alternating = cfg ? cfg.regime === 'alternating_6x1_4x3' : a.rest_mode === 'alternating_6x1_4x3';
   if (alternating) return Math.min(openCount, 5);
-  if (cfg?.regime === 'scale_4x3_36h') return Math.min(openCount, 4);
-  if (cfg?.regime === 'scale_12x36') return Math.min(openCount, 4);
+  if (cfg?.regime === 'scale_6x1' || (!cfg && a.model === '6x1')) return Math.min(openCount, 6);
+  if (cfg?.regime === 'scale_4x3_36h' || (!cfg && a.model === '4x3')) return Math.min(openCount, 4);
+  if (cfg?.regime === 'scale_12x36' || (!cfg && a.model === '12x36')) return Math.min(openCount, 4);
   return Math.min(openCount, 5);
 }
 
@@ -57,9 +76,27 @@ function dailyLimitForEmployee(a: SetupAnswers, employeeId: string, unitDailyLim
   return unitDailyLimit;
 }
 
+function weeklyLimitForEmployee(a: SetupAnswers, employeeId: string, unitWeeklyLimit: number): number {
+  const cfg = a.employees_config?.[employeeId];
+  if (cfg && Number.isFinite(cfg.weekly_hours) && cfg.weekly_hours > 0) {
+    return Math.round(cfg.weekly_hours * 60);
+  }
+  return unitWeeklyLimit;
+}
+
+function scaleModelLabel(model: SetupAnswers['model']): string {
+  if (model === '6x1') return '6x1';
+  if (model === '12x36') return '12x36';
+  if (model === '4x3') return '4x3';
+  if (model === 'flexible') return 'flexível';
+  return '5x2';
+}
+
 /**
- * Diagnóstico matemático prévio de viabilidade da Escala 5x2.
- * Usado tanto na Etapa 5 (Revisar e Gerar) quanto para explicar causas reais quando o solver não encontra solução.
+ * Diagnóstico matemático prévio em 3 camadas independentes:
+ * 1) Funcionamento da unidade (dias + intervalos),
+ * 2) Cobertura por turno, dia e faixa horária,
+ * 3) Jornada contratual e regras legais por colaborador.
  */
 export function diagnoseScaleFeasibility(
   answers: SetupAnswers,
@@ -72,8 +109,153 @@ export function diagnoseScaleFeasibility(
   const openDays = answers.operating_days;
   const openDaySet = new Set(openDays);
   const unitDailyLimit = options.dailyLimitMinutes ?? answers.daily_minutes;
+  const unitWeeklyLimit = options.weeklyLimitMinutes ?? answers.weekly_minutes;
   const minBreakAbove6h = options.minBreakAbove6h ?? 60;
 
+  const schedule = resolveOperatingSchedule(answers);
+  const scheduleStats = computeOperatingScheduleStats(schedule);
+  const hasExplicitSchedule = (answers.operating_schedule?.length ?? 0) > 0;
+
+  // =========================================================================
+  // CAMADA 1: Funcionamento da unidade (dias + horários com múltiplos intervalos)
+  // =========================================================================
+  for (const row of answers.operating_schedule || []) {
+    if (!row.enabled) continue;
+    for (const iv of row.intervals) {
+      if (iv.start === iv.end && iv.start !== '00:00') {
+        findings.push({
+          code: `invalid_operating_interval_${row.day}`,
+          severity: 'error',
+          layer: 'operating_hours',
+          message: `${WEEK_DAYS[row.day]}: o intervalo ${iv.start}–${iv.end} tem início e fim iguais.`,
+        });
+      }
+    }
+  }
+
+  for (const shift of answers.shifts) {
+    const usedDays = options.assignments
+      ? Array.from(
+          new Set(
+            options.assignments
+              .filter((a) => a.shift_id === shift.id)
+              .map((a) => (parseISO(a.date).getDay() + 6) % 7),
+          ),
+        )
+      : answers.coverage.length > 0
+        ? Array.from(
+            new Set(
+              answers.coverage
+                .filter((r) => r.shift_id === shift.id && (r.minimum > 0 || r.ideal > 0))
+                .map((r) => r.day),
+            ),
+          )
+        : openDays;
+
+    const startsOutsideDays: number[] = [];
+    const endsOutsideDays: number[] = [];
+    const uncoveredMiddleDays: number[] = [];
+
+    for (const d of usedDays) {
+      const dayRow = schedule.find((x) => x.day === d);
+      if (!dayRow?.enabled) {
+        const isRequiredOrAssigned =
+          Boolean(options.assignments?.some((a) => a.shift_id === shift.id && (parseISO(a.date).getDay() + 6) % 7 === d)) ||
+          answers.coverage.some((r) => r.shift_id === shift.id && r.day === d && r.minimum > 0);
+        if (isRequiredOrAssigned) {
+          findings.push({
+            code: `shift_on_closed_day_${shift.id}_${d}`,
+            severity: 'error',
+            layer: 'operating_hours',
+            message: `A unidade não funciona em ${WEEK_DAYS[d]}, mas o turno "${shift.name}" está escalado ou exigido nesse dia.`,
+          });
+        }
+        continue;
+      }
+
+      if ((hasExplicitSchedule || Boolean(options.assignments)) && !answers.allow_prep_outside_operating_hours) {
+        const fit = shiftFitsDayOperatingHours(shift, d, schedule);
+        if (fit.reason === 'starts_outside') startsOutsideDays.push(d);
+        else if (fit.reason === 'ends_outside') endsOutsideDays.push(d);
+        else if (fit.reason === 'uncovered_middle') uncoveredMiddleDays.push(d);
+      }
+    }
+
+    if (startsOutsideDays.length > 0) {
+      const sampleDay = startsOutsideDays[0]!;
+      const daySchedule = schedule.find((x) => x.day === sampleDay);
+      const dayLabels = startsOutsideDays.map((x) => WEEK_DAYS[x]?.slice(0, 3) ?? '').join(', ');
+      findings.push({
+        code: `shift_starts_outside_${shift.id}`,
+        severity: 'warning',
+        layer: 'operating_hours',
+        message: `O turno "${shift.name}" (${shift.start}–${shift.end}) começa fora do horário de funcionamento da unidade (${daySchedule ? formatDayIntervals(daySchedule) : ''} em ${dayLabels}).`,
+      });
+    }
+    if (endsOutsideDays.length > 0) {
+      const sampleDay = endsOutsideDays[0]!;
+      const daySchedule = schedule.find((x) => x.day === sampleDay);
+      const dayLabels = endsOutsideDays.map((x) => WEEK_DAYS[x]?.slice(0, 3) ?? '').join(', ');
+      findings.push({
+        code: `shift_ends_outside_${shift.id}`,
+        severity: 'warning',
+        layer: 'operating_hours',
+        message: `O turno "${shift.name}" (${shift.start}–${shift.end}) termina fora do horário de funcionamento da unidade (${daySchedule ? formatDayIntervals(daySchedule) : ''} em ${dayLabels}).`,
+      });
+    }
+    if (uncoveredMiddleDays.length > 0) {
+      findings.push({
+        code: `shift_uncovered_middle_${shift.id}`,
+        severity: 'warning',
+        layer: 'operating_hours',
+        message: `O turno "${shift.name}" (${shift.start}–${shift.end}) atravessa período em que a unidade está fechada além do intervalo de ${shift.pause} min.`,
+      });
+    }
+  }
+
+  if (hasExplicitSchedule && answers.shifts.length > 0) {
+    const uncoveredWindows = findUncoveredOperatingWindows(answers, schedule);
+    for (const w of uncoveredWindows.slice(0, 4)) {
+      findings.push({
+        code: `uncovered_operating_window_${w.day}_${w.start}`,
+        severity: 'warning',
+        layer: 'operating_hours',
+        message: `${WEEK_DAYS[w.day]}: a faixa de funcionamento ${w.start}–${w.end} está sem turno cadastrado cobrindo.`,
+      });
+    }
+
+    // Alerta de intervalo de almoço sem rendição (loja não fecha para almoço + apenas 1 pessoa com pausa >= 30min)
+    const continuousDaysWithoutRelief: number[] = [];
+    for (const dayRow of schedule) {
+      if (!dayRow.enabled) continue;
+      const hasContinuousLongBlock = dayRow.intervals.length === 1 && intervalDurationMinutes(dayRow.intervals[0]!) >= 420;
+      if (!hasContinuousLongBlock) continue;
+      const dayCov = answers.coverage.filter((r) => r.day === dayRow.day && r.minimum > 0);
+      const totalMinStaff = dayCov.reduce((acc, r) => acc + r.minimum, 0);
+      if (totalMinStaff !== 1) continue;
+      const soleRow = dayCov[0];
+      const soleShift = soleRow ? answers.shifts.find((s) => s.id === soleRow.shift_id) : undefined;
+      if (soleShift && soleShift.pause >= 30) {
+        continuousDaysWithoutRelief.push(dayRow.day);
+      }
+    }
+    if (continuousDaysWithoutRelief.length > 0) {
+      const sampleShift = answers.shifts.find((s) =>
+        answers.coverage.some((r) => r.day === continuousDaysWithoutRelief[0] && r.shift_id === s.id && r.minimum > 0),
+      );
+      const dayLabels = continuousDaysWithoutRelief.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ');
+      findings.push({
+        code: 'single_staff_lunch_gap',
+        severity: 'warning',
+        layer: 'coverage',
+        message: `A unidade funciona sem fechar para almoço (${dayLabels}), mas há apenas 1 pessoa escalada com intervalo de ${sampleShift?.pause ?? 60} min — durante o almoço o posto ficará sem cobertura (avalie rendição ou intervalo de fechamento).`,
+      });
+    }
+  }
+
+  // =========================================================================
+  // CAMADA 2 & 3: Equipe, folgas, cobertura por faixa e jornada individual
+  // =========================================================================
   const activeCoverage = answers.coverage.filter(
     (r) => openDaySet.has(r.day) && answers.shifts.some((s) => s.id === r.shift_id),
   );
@@ -83,12 +265,14 @@ export function diagnoseScaleFeasibility(
     findings.push({
       code: 'no_employees_selected',
       severity: 'error',
+      layer: 'employee_rules',
       message: 'Nenhum colaborador selecionado. Volte à Etapa 4 e selecione sua equipe.',
     });
   } else if (employees.length > 0 && activeSelected.length === 0) {
     findings.push({
       code: 'no_active_employees',
       severity: 'error',
+      layer: 'employee_rules',
       message: 'Nenhum dos colaboradores selecionados está ativo nesta unidade.',
     });
   }
@@ -97,6 +281,7 @@ export function diagnoseScaleFeasibility(
     findings.push({
       code: 'too_many_employees',
       severity: 'error',
+      layer: 'employee_rules',
       message: `A geração automática aceita até 40 colaboradores por unidade (você selecionou ${activeSelected.length}).`,
     });
   }
@@ -104,6 +289,7 @@ export function diagnoseScaleFeasibility(
     findings.push({
       code: 'too_many_shifts',
       severity: 'error',
+      layer: 'coverage',
       message: `A geração automática aceita até 8 turnos por unidade (você cadastrou ${answers.shifts.length}).`,
     });
   }
@@ -114,7 +300,7 @@ export function diagnoseScaleFeasibility(
     activeSelected.map((e) => e.id),
     empNames,
   )) {
-    findings.push({ code: 'fixed_rest_missing', severity: 'error', message: msg });
+    findings.push({ code: 'fixed_rest_missing', severity: 'error', layer: 'employee_rules', message: msg });
   }
 
   // Capacidade por colaborador (considerando folgas fixas em dias abertos)
@@ -133,6 +319,7 @@ export function diagnoseScaleFeasibility(
       findings.push({
         code: `fixed_rest_reduces_workdays_${emp.id}`,
         severity: 'error',
+        layer: 'employee_rules',
         message: `${emp.display_name}: as folgas fixas coincidem com dias de funcionamento e deixam apenas ${availableOpenDays} dia(s) disponível(is), abaixo dos ${target} dias do regime.`,
       });
     }
@@ -144,22 +331,70 @@ export function diagnoseScaleFeasibility(
       findings.push({
         code: `no_shift_linked_${emp.id}`,
         severity: 'error',
+        layer: 'employee_rules',
         message: `${emp.display_name}: vincule pelo menos um turno na Etapa 4.`,
       });
     }
   }
 
-  // Capacidade global vs demanda mínima semanal
-  if (activeSelected.length > 0 && weeklyDemandSlots > weeklyCapacitySlots) {
-    const deficit = weeklyDemandSlots - weeklyCapacitySlots;
-    findings.push({
-      code: 'global_capacity_shortfall',
-      severity: 'error',
-      message: `Cobertura mínima exige ${weeklyDemandSlots} posto(s)/semana, mas a equipe selecionada (${activeSelected.length} colaborador(es)) cobre no máximo ${weeklyCapacitySlots}. Faltam ${deficit} posto(s)/semana — adicione colaboradores ou reduza o mínimo.`,
+  // Camada 2: Demanda explícita por período / faixa horária (sweep-line)
+  if (activeSelected.length > 0 && (answers.period_demands?.length ?? 0) > 0) {
+    const periodDeficits = evaluatePeriodDemands(answers, activeSelected, {
+      assignments: options.assignments,
+      dates: options.dates,
+      timezone: options.timezone,
+      strictShiftLinks: options.strictShiftLinks,
+    });
+    periodDeficits.forEach((deficit, idx) => {
+      findings.push({
+        code: `period_coverage_deficit_${deficit.day}_${idx}`,
+        severity: 'error',
+        layer: 'coverage',
+        message: deficit.message,
+      });
     });
   }
 
-  // Capacidade por turno + regras de intervalo/jornada
+  // Camada 2: Capacidade por dia da semana (considerando folgas fixas)
+  if (activeSelected.length > 0) {
+    for (const day of openDays) {
+      const dayDemand = activeCoverage
+        .filter((r) => r.day === day)
+        .reduce((acc, r) => acc + r.minimum, 0);
+      if (dayDemand <= 0) continue;
+      const availableOnDay = activeSelected.filter(
+        (emp) => !fixedRestDays(answers, emp.id).includes(day),
+      ).length;
+      if (dayDemand > availableOnDay) {
+        findings.push({
+          code: `day_capacity_${day}`,
+          severity: 'error',
+          layer: 'coverage',
+          message: `${WEEK_DAYS[day]} exige no mínimo ${dayDemand} pessoa(s), mas apenas ${availableOnDay} colaborador(es) estão disponíveis (considerando folgas fixas).`,
+        });
+      }
+    }
+  }
+
+  // Camada 2: Capacidade global vs demanda mínima semanal (distingue falta de pessoas no dia vs falta de folgas do modelo)
+  if (activeSelected.length > 0 && weeklyDemandSlots > weeklyCapacitySlots) {
+    const deficit = weeklyDemandSlots - weeklyCapacitySlots;
+    const hasSingleDayDeficit = findings.some(
+      (f) => f.code.startsWith('day_capacity_') || f.code.startsWith('period_coverage_deficit_'),
+    );
+    const modelLabel = scaleModelLabel(answers.model);
+    const baseMsg = `Cobertura mínima exige ${weeklyDemandSlots} posto(s)/semana, mas a equipe selecionada (${activeSelected.length} colaborador(es)) cobre no máximo ${weeklyCapacitySlots}. Faltam ${deficit} posto(s)/semana — adicione colaboradores ou reduza o mínimo.`;
+    findings.push({
+      code: 'global_capacity_shortfall',
+      severity: 'error',
+      layer: 'coverage',
+      message: hasSingleDayDeficit
+        ? baseMsg
+        : `O horário de funcionamento está coberto nos dias individuais, mas faltam folgas compatíveis com a escala ${modelLabel}. ${baseMsg}`,
+    });
+  }
+
+  // Camada 2 & 3: Capacidade por turno + regras de intervalo/jornada
   for (const shift of answers.shifts) {
     const shiftDemand = activeCoverage
       .filter((r) => r.shift_id === shift.id)
@@ -180,6 +415,7 @@ export function diagnoseScaleFeasibility(
       findings.push({
         code: `shift_capacity_${shift.id}`,
         severity: 'error',
+        layer: 'coverage',
         message: `Turno "${shift.name}" exige ${shiftDemand} posto(s)/semana, mas apenas ${linkedEmployees.length} colaborador(es) estão vinculados (máx. ${shiftCapacity} posto(s)/semana). Vincule mais pessoas na Etapa 4 ou ajuste a cobertura.`,
       });
     }
@@ -189,6 +425,7 @@ export function diagnoseScaleFeasibility(
       findings.push({
         code: `shift_break_clt_${shift.id}`,
         severity: 'error',
+        layer: 'employee_rules',
         message: `Turno "${shift.name}" tem ${formatHM(details.clockMinutes)} líquidas com ${shift.pause} min de intervalo (mínimo de ${minBreakAbove6h} min para jornadas acima de 6h · CLT Art. 71).`,
       });
     }
@@ -201,27 +438,66 @@ export function diagnoseScaleFeasibility(
         findings.push({
           code: `shift_exceeds_daily_${shift.id}`,
           severity: 'error',
+          layer: 'employee_rules',
           message: `Turno "${shift.name}" tem ${formatHM(details.clockMinutes)} de trabalho, acima do limite diário dos colaboradores vinculados (${formatHM(unitDailyLimit)}). Ajuste o turno ou a jornada diária.`,
         });
       }
     }
   }
 
-  // Capacidade por dia da semana (considerando folgas fixas)
-  if (activeSelected.length > 0) {
-    for (const day of openDays) {
-      const dayDemand = activeCoverage
-        .filter((r) => r.day === day)
-        .reduce((acc, r) => acc + r.minimum, 0);
-      if (dayDemand <= 0) continue;
-      const availableOnDay = activeSelected.filter(
-        (emp) => !fixedRestDays(answers, emp.id).includes(day),
-      ).length;
-      if (dayDemand > availableOnDay) {
+  // Camada 3: Soma de horas trabalhadas na semana vs jornada contratada de cada colaborador
+  const shiftMap = new Map(answers.shifts.map((s) => [s.id, s]));
+  for (const emp of activeSelected) {
+    const cfg = answers.employees_config?.[emp.id];
+    const empWeeklyLimit = weeklyLimitForEmployee(answers, emp.id, unitWeeklyLimit);
+    const cap = capacityByEmployee.get(emp.id) ?? 0;
+
+    if (options.assignments) {
+      const empRows = options.assignments.filter((a) => a.employee_id === emp.id);
+      const minutesByWeek = new Map<string, number>();
+      for (const a of empRows) {
+        const wk = format(startOfWeek(parseISO(a.date), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+        const net = Math.max(0, Math.round((Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - a.break_minutes));
+        minutesByWeek.set(wk, (minutesByWeek.get(wk) ?? 0) + net);
+      }
+      const maxWeekWorked = Math.max(0, ...minutesByWeek.values());
+      const effectiveLimit =
+        cfg?.regime === 'scale_12x36' || answers.model === '12x36'
+          ? Math.max(empWeeklyLimit, Math.round((cfg?.daily_hours ?? 12) * 60 * cap))
+          : empWeeklyLimit;
+      if (maxWeekWorked > effectiveLimit) {
         findings.push({
-          code: `day_capacity_${day}`,
+          code: `employee_weekly_hours_exceeded_${emp.id}`,
           severity: 'error',
-          message: `${WEEK_DAYS[day]} exige no mínimo ${dayDemand} pessoa(s), mas apenas ${availableOnDay} colaborador(es) estão disponíveis (considerando folgas fixas).`,
+          layer: 'employee_rules',
+          message: `${emp.display_name} está escalado(a) para ${formatHM(maxWeekWorked)}, mas sua jornada é de ${formatHM(effectiveLimit)}.`,
+        });
+      }
+      continue;
+    }
+
+    if (answers.model === 'flexible' || cfg?.regime === 'custom') continue;
+    if (cfg?.regime === 'scale_12x36' || answers.model === '12x36') continue;
+    if (cfg?.regime === 'alternating_6x1_4x3' || answers.rest_mode === 'alternating_6x1_4x3') continue;
+
+    const linkedIds = options.strictShiftLinks
+      ? (answers.employee_shifts[emp.id] || []).filter((id) => shiftMap.has(id))
+      : resolveEmployeeShiftIds(answers, emp.id);
+    const linkedShiftObjs = linkedIds
+      .map((id) => shiftMap.get(id))
+      .filter((s): s is SetupAnswers['shifts'][number] => Boolean(s));
+
+    if (cap > 0 && linkedShiftObjs.length > 0) {
+      const minShiftClock = Math.min(
+        ...linkedShiftObjs.map((s) => shiftDurationDetails(s.start, s.end, s.pause).clockMinutes),
+      );
+      const minWeeklyProjected = minShiftClock * cap;
+      if (minWeeklyProjected > empWeeklyLimit) {
+        findings.push({
+          code: `employee_weekly_hours_exceeded_${emp.id}`,
+          severity: 'error',
+          layer: 'employee_rules',
+          message: `${emp.display_name} está escalado(a) para ${formatHM(minWeeklyProjected)} na semana (${cap}× ${formatHM(minShiftClock)}), mas sua jornada é de ${formatHM(empWeeklyLimit)}.`,
         });
       }
     }
@@ -231,6 +507,7 @@ export function diagnoseScaleFeasibility(
     isLikelyFeasible: !findings.some((f) => f.severity === 'error'),
     weeklyDemandSlots,
     weeklyCapacitySlots,
+    weeklyOperatingMinutes: scheduleStats.weeklyOperatingMinutes,
     activeSelectedCount: activeSelected.length,
     findings,
   };

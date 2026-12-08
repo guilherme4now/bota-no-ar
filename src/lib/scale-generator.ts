@@ -2,9 +2,10 @@ import { addDays, format, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import solver, { type Model } from 'javascript-lp-solver';
 import { detectRuleConflicts, diagnoseScaleFeasibility } from './scale-feasibility';
+import { buildPeriodDemandSlicesForDay, shiftCoversSliceOnDay } from './scale-operating-engine';
 import { fixedRestDays, restConfigurationIssues } from './scale-rest';
 import { detectUnitRuleConflicts, assignmentCovers } from './scale-unit-rules';
-import { coverageForDate, specialDateIssues } from './scale-special-dates';
+import { closedDate, coverageForDate, specialDateIssues } from './scale-special-dates';
 import { analyzePlan, assignmentAllowed, employeeEffectiveLimits, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
 export function generatePlan(monday:string,c:PlanningContext,variation=0,weekIndex=0):PlanResult {
  const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
@@ -20,7 +21,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
  for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
  for(const e of employees){
   const limits=employeeEffectiveLimits(e.id,dates,c,weekIndex);const targetWorkdays=limits.requiredWorkdays;const maxWeeklyMinutes=limits.maxWeeklyMinutes;
-  model.constraints[`week_${e.id}`]={equal:targetWorkdays};model.constraints[`hours_${e.id}`]={max:maxWeeklyMinutes};
+  model.constraints[`week_${e.id}`]=limits.flexibleWorkdays?{max:targetWorkdays}:{equal:targetWorkdays};model.constraints[`hours_${e.id}`]={max:maxWeeklyMinutes};
   for(const date of dates){model.constraints[`day_${e.id}_${date}`]={max:1};}
   const allowed=c.answers.employee_shifts[e.id];if(!allowed?.length)throw new Error(`Vincule ${e.display_name} a pelo menos um turno.`);
   // Histórico de domingos trabalhados nas semanas anteriores para aplicar rodízio justo (Lei 10.101/00 / CLT Art. 386).
@@ -45,15 +46,46 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
     const key=`x_${e.id}_${d}_${shift.id}`;const cov=`c_${d}_${shift.id}`;const pref=c.answers.preferences[e.id];const rank=pref?.days.indexOf(d)??-1;const applicable=!pref?.start||(pref.start<=date&&(!pref.end||pref.end>=date));
     const shiftRank=allowed.indexOf(shift.id);
     const primaryShiftBonus=shiftRank===0?12:Math.max(0,4-shiftRank*2);
-    const score=10+primaryShiftBonus+(coverageForDate(c.answers,date).find(r=>r.shift_id===shift.id)?.minimum||0)*20-(applicable&&rank>=0?20*(pref?.days.length||1)-rank*4:0)-(d===6?sundayPenalty:0)-(c.answers.unit_rules?.preferred_off_days?.[e.id]?.includes(d)?15:0)+((d+variation+employees.indexOf(e))%7)*0.01;
+    const score=10+primaryShiftBonus+(limits.flexibleWorkdays?40:0)+(coverageForDate(c.answers,date).find(r=>r.shift_id===shift.id)?.minimum||0)*20-(applicable&&rank>=0?20*(pref?.days.length||1)-rank*4:0)-(d===6?sundayPenalty:0)-(c.answers.unit_rules?.preferred_off_days?.[e.id]?.includes(d)?15:0)+((d+variation+employees.indexOf(e))%7)*0.01;
     model.variables[key]={score,[`week_${e.id}`]:1,[`hours_${e.id}`]:netMinutes(a),[`day_${e.id}_${date}`]:1};
     const variable=model.variables[key];if(variable&&model.constraints[cov]){variable[cov]=1;variable[`linked_${cov}`]=-1;}
     if(model.binaries)model.binaries[key]=1;candidates.set(key,a);
    }
   }
  }
+ // Restrições de cobertura por faixa horária (period_demands via sweep-line)
+ const entries=[...candidates];
+ if((c.answers.period_demands?.length??0)>0){
+  const shiftMap=new Map(c.answers.shifts.map(s=>[s.id,s]));
+  for(let day=0;day<7;day++){
+   const date=dates[day];if(!date||!c.answers.operating_days.includes(day)||closedDate(c.answers,date))continue;
+   const slices=buildPeriodDemandSlicesForDay(c.answers,day);
+   for(const [idx,slice]of slices.entries()){
+    if(slice.minimum<=0&&slice.ideal<=0)continue;
+    const pKey=`pslot_${day}_${idx}`;
+    if(slice.minimum>0)model.constraints[pKey]={min:slice.minimum};
+    if(slice.ideal>slice.minimum){
+     model.constraints[`ideal_${pKey}`]={max:slice.ideal};
+     model.constraints[`linked_${pKey}`]={max:0};
+     model.variables[`bonus_${pKey}`]={[`ideal_${pKey}`]:1,score:60,[`linked_${pKey}`]:1};
+    }
+    for(const [candKey,a]of entries){
+     const shiftDay=dates.indexOf(a.date);if(shiftDay<0)continue;
+     const sh=shiftMap.get(a.shift_id);if(!sh)continue;
+     if(slice.sector){
+      const empSector=c.answers.employees_config?.[a.employee_id]?.sector;
+      const shiftSector=sh.sector||empSector||'';
+      if(shiftSector.toLocaleLowerCase('pt-BR')!==slice.sector.toLocaleLowerCase('pt-BR'))continue;
+     }
+     if(!shiftCoversSliceOnDay(sh,shiftDay,day,slice.startMin,slice.endMin))continue;
+     const v=model.variables[candKey];
+     if(v){if(slice.minimum>0)v[pKey]=1;if(slice.ideal>slice.minimum)v[`linked_${pKey}`]=-1;}
+    }
+   }
+  }
+ }
  // Pairwise incompatibility for overlaps, minimum 11h interjourney rest, and 35h DSR+interjourney rest (Súmula 110 TST).
- const entries=[...candidates];let pair=0;let dsrPair=0;const unitRules=c.answers.unit_rules;const unitInterjourneyHours=unitRules?.min_interjourney_hours??unitRules?.scale_5x2?.interjourney.min_hours??0;const restBy=new Map(employees.map(e=>[e.id,Math.max(employeeEffectiveLimits(e.id,dates,c,weekIndex).minRestMinutes,unitInterjourneyHours*60)]));
+ let pair=0;let dsrPair=0;const unitRules=c.answers.unit_rules;const unitInterjourneyHours=unitRules?.min_interjourney_hours??unitRules?.scale_5x2?.interjourney.min_hours??0;const restBy=new Map(employees.map(e=>[e.id,Math.max(employeeEffectiveLimits(e.id,dates,c,weekIndex).minRestMinutes,unitInterjourneyHours*60)]));
  const candidatesByEmpDate=new Map<string,string[]>();
  for(const [k,a]of entries){const mapKey=`${a.employee_id}_${a.date}`;const list=candidatesByEmpDate.get(mapKey)||[];list.push(k);candidatesByEmpDate.set(mapKey,list);}
  for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){const first=entries[i],second=entries[j];if(!first||!second)continue;const [ki,a]=first;const [kj,b]=second;if(a.employee_id!==b.employee_id||a.date===b.date)continue;
@@ -106,7 +138,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
  const raw=solver.Solve(model);const solved=raw&&typeof raw==='object'?raw as Record<string,unknown>:{};
  if(!solved['feasible']){
   const ruleConflicts=[...detectRuleConflicts(c.answers,c.rules),...detectUnitRuleConflicts(c.answers.unit_rules,c.answers.shifts,c.answers.employee_shifts,new Map(employees.map(e=>[e.id,e.display_name])))];
-  const diagnosis=diagnoseScaleFeasibility(c.answers,employees,{dailyLimitMinutes:c.rules.daily,minBreakAbove6h:c.rules.pause,strictShiftLinks:true});
+  const diagnosis=diagnoseScaleFeasibility(c.answers,employees,{dailyLimitMinutes:c.rules.daily,weeklyLimitMinutes:c.rules.weekly,minBreakAbove6h:c.rules.pause,strictShiftLinks:true});
   const detail=[...ruleConflicts,...diagnosis.findings.filter(f=>f.severity==='error').map(f=>f.message)].slice(0,2).join(' ');
   throw new Error(detail?`Não há uma solução 5x2 com estas regras. ${detail} Nenhum turno foi criado.`:'Não há uma solução 5x2 com estas regras. Revise cobertura, equipe, turnos, folgas e indisponibilidades. Nenhum turno foi criado.');
  }

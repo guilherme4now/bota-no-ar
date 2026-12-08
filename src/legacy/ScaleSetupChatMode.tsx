@@ -3,8 +3,9 @@ import { Check, CheckCheck, MessageCircle, Send, Sparkles, UserPlus } from 'luci
 import { Button } from '@/components/ui/button';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
-import { completionIssues, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-setup';
-import { syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
+import { completionIssues, WEEK_DAYS, type DayOperatingSchedule, type SetupAnswers } from '@/lib/scale-setup';
+import { defaultIntervalsFromLegacy, rebalanceShiftsForWorkload } from '@/lib/scale-operating-engine';
+import { defaultRegimeFor, syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
 
 interface ChatMessage {
   id: string;
@@ -51,6 +52,18 @@ function applySegmentToAnswers(answers: SetupAnswers, segmentId: string): SetupA
   const coverage = shifts.flatMap((s) =>
     preset.defaultOperatingDays.map((day) => ({ day, shift_id: s.id, minimum: 1, ideal: 1 })),
   );
+  const segIntervals = defaultIntervalsFromLegacy({
+    opening_time: preset.defaultOpening,
+    closing_time: preset.defaultClosing,
+    lunch_break_enabled: preset.closesForLunch,
+    lunch_break_start: preset.defaultLunchStart || '12:00',
+    lunch_break_end: preset.defaultLunchEnd || '13:00',
+  });
+  const segSchedule: DayOperatingSchedule[] = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+    day,
+    enabled: preset.defaultOperatingDays.includes(day),
+    intervals: segIntervals.map((iv) => ({ ...iv })),
+  }));
   return {
     ...answers,
     model: '5x2',
@@ -58,6 +71,7 @@ function applySegmentToAnswers(answers: SetupAnswers, segmentId: string): SetupA
     opening_time: preset.defaultOpening,
     closing_time: preset.defaultClosing,
     operating_days: preset.defaultOperatingDays,
+    operating_schedule: segSchedule,
     holidays: preset.defaultHolidays,
     lunch_break_enabled: preset.closesForLunch,
     lunch_break_start: preset.defaultLunchStart || '12:00',
@@ -68,6 +82,8 @@ function applySegmentToAnswers(answers: SetupAnswers, segmentId: string): SetupA
     jobs: preset.jobs,
     shifts,
     coverage,
+    daily_minutes: Math.round(preset.cctGuidelines.dailyHours * 60),
+    weekly_minutes: Math.round(preset.cctGuidelines.weeklyHours * 60),
     union_cct: {
       ...answers.union_cct,
       union_name: preset.cctGuidelines.unionName,
@@ -187,10 +203,16 @@ export default function ScaleSetupChatMode({
   }
 
   async function applySchedule(label: string, days: number[], open: string, close: string, holidays: boolean) {
-    const coverage = syncCoverageWithDays(answers, days);
+    const nextSchedule: DayOperatingSchedule[] = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+      day,
+      enabled: days.includes(day),
+      intervals: [{ start: open, end: close }],
+    }));
+    const coverage = syncCoverageWithDays(answers, days, nextSchedule);
     const updated: SetupAnswers = {
       ...answers,
       operating_days: days,
+      operating_schedule: nextSchedule,
       opening_time: open,
       closing_time: close,
       holidays,
@@ -206,18 +228,42 @@ export default function ScaleSetupChatMode({
   }
 
   async function applyWorkload(label: string, weeklyMinutes: number, dailyMinutes: number, restMode: SetupAnswers['rest_mode']) {
+    const rebalanced = rebalanceShiftsForWorkload(answers.shifts, answers.daily_minutes, dailyMinutes);
+    const nextRegime = defaultRegimeFor({ model: '5x2', rest_mode: restMode, weekly_minutes: weeklyMinutes });
+    const nextDailyHours = Math.round((dailyMinutes / 60) * 100) / 100;
+    const nextWeeklyHours = Math.round((weeklyMinutes / 60) * 100) / 100;
+    const nextConfigs = { ...answers.employees_config };
+    for (const [empId, cfg] of Object.entries(nextConfigs)) {
+      if (
+        Math.round(cfg.weekly_hours * 60) === answers.weekly_minutes &&
+        Math.round(cfg.daily_hours * 60) === answers.daily_minutes
+      ) {
+        nextConfigs[empId] = {
+          ...cfg,
+          regime: nextRegime,
+          daily_hours: nextDailyHours,
+          weekly_hours: nextWeeklyHours,
+        };
+      }
+    }
     const updated: SetupAnswers = {
       ...answers,
       model: '5x2',
       weekly_minutes: weeklyMinutes,
       daily_minutes: dailyMinutes,
       rest_mode: restMode,
+      shifts: rebalanced.shifts,
+      employees_config: nextConfigs,
     };
     onChange(updated);
     if (!(await onSaveNow(updated, 2))) return;
+    const adjustNote =
+      rebalanced.adjustedCount > 0
+        ? ` Também já ajustei ${rebalanced.adjustedCount} turno(s) para caber no limite de ${formatMinutesLabel(dailyMinutes)}/dia.`
+        : '';
     pushMessages(
       label,
-      `Salvo! Jornada definida para **${weeklyMinutes / 60}h/semana (${formatMinutesLabel(dailyMinutes)}/dia)** no formato 5x2.\n\n4️⃣ Você prefere gerar a escala para o **mês inteiro** (mais prático para visualizar folgas e domingos) ou **semana a semana**?`,
+      `Salvo! Jornada definida para **${weeklyMinutes / 60}h/semana (${formatMinutesLabel(dailyMinutes)}/dia)** no formato 5x2.${adjustNote}\n\n4️⃣ Você prefere gerar a escala para o **mês inteiro** (mais prático para visualizar folgas e domingos) ou **semana a semana**?`,
     );
     setStage('period');
   }

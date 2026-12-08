@@ -69,8 +69,36 @@ export function shiftDurationDetails(start: string, end: string, pause: number):
  const cltEquivalentMinutes = (clockMinutes - rawNightMinutes) + reducedNightMinutes;
  return { grossMinutes, clockMinutes, rawNightMinutes, reducedNightMinutes, cltEquivalentMinutes, crossesMidnight, isNight: rawNightMinutes > 0 };
 }
+export const timeIntervalSchema = z.object({
+ start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Horário inicial inválido.'),
+ end: z.string().regex(/^(?:([01]\d|2[0-3]):[0-5]\d|24:00)$/, 'Horário final inválido.'),
+});
+export type TimeInterval = z.infer<typeof timeIntervalSchema>;
+
+export const dayOperatingScheduleSchema = z.object({
+ day: z.number().int().min(0).max(6),
+ enabled: z.boolean().default(true),
+ intervals: z.array(timeIntervalSchema).min(1).max(6),
+});
+export type DayOperatingSchedule = z.infer<typeof dayOperatingScheduleSchema>;
+
+export const periodDemandSchema = z.object({
+ id: z.string().min(1).max(80).optional(),
+ day: z.number().int().min(0).max(6),
+ start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Horário inicial inválido.'),
+ end: z.string().regex(/^(?:([01]\d|2[0-3]):[0-5]\d|24:00)$/, 'Horário final inválido.'),
+ minimum: z.number().int().min(0).max(100),
+ ideal: z.number().int().min(0).max(100).optional(),
+ sector: z.string().max(80).optional(),
+ label: z.string().max(80).optional(),
+}).refine(r => r.ideal === undefined || r.ideal >= r.minimum, 'Ideal menor que mínimo.');
+export type PeriodDemand = z.infer<typeof periodDemandSchema>;
+
 export const setupAnswersSchema = z.object({
- model: z.enum(['5x2','unsure','other']).default('5x2'), operating_days: days.default([0,1,2,3,4]), holidays: z.boolean().default(false),
+ model: z.enum(['5x2','6x1','12x36','4x3','flexible','unsure','other']).default('5x2'), operating_days: days.default([0,1,2,3,4]), holidays: z.boolean().default(false),
+ operating_schedule: z.array(dayOperatingScheduleSchema).max(7).default([]),
+ period_demands: z.array(periodDemandSchema).max(200).default([]),
+ allow_prep_outside_operating_hours: z.boolean().default(false),
  planning_mode: z.enum(['month','week']).default('month'),
  planning_month: z.string().default(''),
  planning_week: z.string().default(''),
@@ -95,7 +123,7 @@ export const setupAnswersSchema = z.object({
  peak_extra_staff: z.number().int().min(0).max(50).default(2),
  employees_config: z.record(z.string().uuid(), z.object({
   sector: z.string().default('Geral'),
-  regime: z.enum(['5x2_8h48', '5x2_8h24', '5x2_8h', '5x2_36h', 'alternating_6x1_4x3', 'scale_6h', 'part_time_26h', 'part_time_30h', 'scale_4x3_36h', 'scale_12x36', 'custom']).default('5x2_8h48'),
+  regime: z.enum(['5x2_8h48', '5x2_8h24', '5x2_8h', '5x2_36h', 'scale_6x1', 'alternating_6x1_4x3', 'scale_6h', 'part_time_26h', 'part_time_30h', 'scale_4x3_36h', 'scale_12x36', 'custom']).default('5x2_8h48'),
   daily_hours: z.number().default(8.8),
   weekly_hours: z.number().default(44),
   sunday_rotation_1x1: z.boolean().optional(),
@@ -116,7 +144,7 @@ export interface SetupConfig { id: string; company_id: string; unit_id: string; 
 export const SETUP_QUESTIONS = ['Empresa','Modelo','Funcionamento','Folgas','Jornada diária','Jornada semanal','Setores','Cargos','Turnos','Equipe','Preferências'] as const;
 export function completionIssues(a: SetupAnswers): string[] {
  const issues: string[]=[];
- if(a.model!=='5x2') issues.push('Confirme o modelo 5x2 antes de concluir.');
+ if(a.model==='unsure'||a.model==='other') issues.push('Confirme o modelo 5x2 antes de concluir.');
  if(!a.operating_days.length) issues.push('Selecione os dias de funcionamento.');
  if(!a.sectors.length) issues.push('Inclua pelo menos um setor.');
  if(!a.shifts.length) issues.push('Inclua pelo menos um turno.');
