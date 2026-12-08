@@ -266,17 +266,21 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     }
 
     // Best-effort cleanup of nullable references so member accounts and audit history are preserved.
-    const safeRun = async (op: () => PromiseLike<unknown>) => {
+    const cleanupErrors: string[] = [];
+    const safeRun = async (label: string, op: () => PromiseLike<{ error?: { code?: string; message?: string; details?: string } | null }>) => {
       try {
-        await op();
-      } catch {
-        // Non-fatal; Postgres FK cascade or subsequent cleanup handles remaining references.
+        const res = await op();
+        if (res?.error) {
+          cleanupErrors.push(`${label}: ${res.error.code || ""} ${res.error.message || ""}`.trim());
+        }
+      } catch (err) {
+        cleanupErrors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
       }
     };
 
-    await safeRun(() => adminClient.from("company_members").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id));
-    await safeRun(() => adminClient.from("audit_events").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id));
-    await safeRun(() => adminClient.from("organization_invites").delete().eq("unit_id", unitId).eq("company_id", unit.company_id));
+    await safeRun("company_members", () => adminClient.from("company_members").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id));
+    await safeRun("audit_events", () => adminClient.from("audit_events").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id));
+    await safeRun("organization_invites", () => adminClient.from("organization_invites").delete().eq("unit_id", unitId).eq("company_id", unit.company_id));
 
     let adminDelete = await adminClient
       .from("company_units")
@@ -286,8 +290,8 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
       .select("id")
       .maybeSingle();
 
-    if (adminDelete.error?.code === "23503") {
-      // Explicitly clear unit-scoped scale child tables in dependency order when FK is NO ACTION.
+    if (adminDelete.error && (adminDelete.error.code === "23503" || adminDelete.error.code === "P0001")) {
+      // Explicitly clear unit-scoped scale child tables in strict FK dependency order.
       const [{ data: empRows }, { data: ruleRows }] = await Promise.all([
         adminClient.from("scale_employees").select("id").eq("unit_id", unitId).eq("company_id", unit.company_id),
         adminClient.from("scale_rules").select("id").eq("unit_id", unitId).eq("company_id", unit.company_id),
@@ -295,24 +299,28 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
       const empIds = (empRows ?? []).map((r) => r.id);
       const ruleIds = (ruleRows ?? []).map((r) => r.id);
 
-      await safeRun(() => adminClient.from("scale_shift_confirmations").delete().eq("unit_id", unitId));
-      await safeRun(() => adminClient.from("scale_shift_requests").delete().eq("unit_id", unitId));
-      await safeRun(() => adminClient.from("scale_vacations").delete().eq("unit_id", unitId));
-      await safeRun(() => adminClient.from("scale_shifts").delete().eq("unit_id", unitId));
-      await safeRun(() => adminClient.from("scale_publications").delete().eq("unit_id", unitId));
-      await safeRun(() => adminClient.from("scale_weekly_plans").delete().eq("unit_id", unitId));
-      await safeRun(() => adminClient.from("scale_schedule_versions").delete().eq("unit_id", unitId));
-      await safeRun(() => adminClient.from("scale_employee_availability").delete().eq("unit_id", unitId));
+      await safeRun("scale_shift_confirmations", () => adminClient.from("scale_shift_confirmations").delete().eq("unit_id", unitId));
+      await safeRun("scale_shift_requests", () => adminClient.from("scale_shift_requests").delete().eq("unit_id", unitId));
+      await safeRun("scale_vacations", () => adminClient.from("scale_vacations").delete().eq("unit_id", unitId));
+      await safeRun("scale_shifts", () => adminClient.from("scale_shifts").delete().eq("unit_id", unitId));
+      // scale_schedule_versions references scale_publications(id): must be deleted BEFORE scale_publications.
+      await safeRun("scale_schedule_versions", () => adminClient.from("scale_schedule_versions").delete().eq("unit_id", unitId));
+      await safeRun("scale_publications", () => adminClient.from("scale_publications").delete().eq("unit_id", unitId));
+      await safeRun("scale_weekly_plans", () => adminClient.from("scale_weekly_plans").delete().eq("unit_id", unitId));
+      await safeRun("scale_employee_availability", () => adminClient.from("scale_employee_availability").delete().eq("unit_id", unitId));
       if (empIds.length > 0) {
-        await safeRun(() => adminClient.from("scale_crm_records").delete().in("employee_id", empIds));
+        await safeRun("scale_crm_records", () => adminClient.from("scale_crm_records").delete().in("employee_id", empIds));
       }
-      await safeRun(() => adminClient.from("scale_employees").delete().eq("unit_id", unitId));
-      await safeRun(() => adminClient.from("scale_setup_audit").delete().eq("unit_id", unitId));
-      await safeRun(() => adminClient.from("scale_setup_configs").delete().eq("unit_id", unitId));
+      await safeRun("scale_employees", () => adminClient.from("scale_employees").delete().eq("unit_id", unitId));
+      // Delete scale_setup_configs BEFORE scale_setup_audit so any ON DELETE audit trigger row is also cleared.
+      await safeRun("scale_setup_configs", () => adminClient.from("scale_setup_configs").delete().eq("unit_id", unitId));
+      await safeRun("scale_setup_audit", () => adminClient.from("scale_setup_audit").delete().eq("unit_id", unitId));
       if (ruleIds.length > 0) {
-        await safeRun(() => adminClient.from("scale_rule_versions").delete().in("rule_id", ruleIds));
+        await safeRun("scale_rule_versions", () => adminClient.from("scale_rule_versions").delete().in("rule_id", ruleIds));
       }
-      await safeRun(() => adminClient.from("scale_rules").delete().eq("unit_id", unitId));
+      await safeRun("scale_rules", () => adminClient.from("scale_rules").delete().eq("unit_id", unitId));
+      // Re-null audit_events in case any child delete trigger inserted a unit-scoped audit record.
+      await safeRun("audit_events_recheck", () => adminClient.from("audit_events").update({ unit_id: null }).eq("unit_id", unitId).eq("company_id", unit.company_id));
 
       adminDelete = await adminClient
         .from("company_units")
@@ -324,13 +332,20 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     }
 
     if (adminDelete.error) {
-      console.error("delete unit failed", { unitId, code: adminDelete.error.code, message: adminDelete.error.message });
+      console.error("delete unit failed", {
+        unitId,
+        code: adminDelete.error.code,
+        message: adminDelete.error.message,
+        details: adminDelete.error.details,
+        cleanupErrors,
+      });
+      const detailHint = adminDelete.error.details || adminDelete.error.message || "";
       return response(
         {
           error:
             adminDelete.error.code === "23503"
-              ? "Não foi possível excluir: existem registros protegidos vinculados a esta unidade."
-              : `Não foi possível excluir esta unidade (${adminDelete.error.message || "erro no banco"}).`,
+              ? `Não foi possível excluir: existem registros protegidos vinculados a esta unidade${detailHint ? ` (${detailHint})` : ""}.`
+              : `Não foi possível excluir esta unidade (${detailHint || "erro no banco"}).`,
         },
         409,
       );
@@ -339,7 +354,7 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
       return response({ error: "Empresa/unidade não encontrada." }, 404);
     }
 
-    await safeRun(() =>
+    await safeRun("audit_events_insert", () =>
       adminClient.from("audit_events").insert({
         company_id: unit.company_id,
         unit_id: null,
