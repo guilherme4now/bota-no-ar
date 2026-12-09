@@ -5,8 +5,10 @@ import {
   computeOperatingScheduleStats,
   estimateMinimumTeamSize,
   formatCompactOperatingSummary,
+  generateShiftsFromSchedule,
   rebalanceShiftsForWorkload,
   resolveOperatingSchedule,
+  resolveSectorOperatingSchedule,
 } from '../lib/scale-operating-engine';
 import { diagnoseScaleFeasibility } from '../lib/scale-feasibility';
 import { generatePlan } from '../lib/scale-generator';
@@ -705,5 +707,77 @@ describe('UI — ScaleSetupFields & ScaleSetupWizard per-day schedule and 49h su
     expect(liveBar).toHaveTextContent(/49h\/sem/);
     expect(liveBar).toHaveTextContent(/2 pessoas/);
     expect(liveBar).toHaveTextContent(/2\/2 · OK/);
+  });
+
+  it('inherits unit schedule per sector, validates custom sector schedules without false warnings, and auto-generates shifts from schedule', () => {
+    const bakery = setupAnswersSchema.parse({
+      model: '5x2',
+      operating_days: [0, 1, 2, 3, 4, 5],
+      operating_schedule: [
+        ...[0, 1, 2, 3, 4].map((day) => ({ day, enabled: true, intervals: [{ start: '06:00', end: '20:00' }] })),
+        { day: 5, enabled: true, intervals: [{ start: '06:00', end: '12:00' }] },
+      ],
+      sector_schedules: {
+        Cozinha: [0, 1, 2, 3, 4].map((day) => ({ day, enabled: true, intervals: [{ start: '05:00', end: '14:00' }] })),
+      },
+      daily_minutes: 480,
+      weekly_minutes: 2400,
+      sectors: ['Cozinha', 'Balcão'],
+      shifts: [{ id: shift1, name: 'Padeiro', sector: 'Cozinha', start: '05:00', end: '14:00', pause: 60 }],
+      coverage: [
+        ...[0, 1, 2, 3, 4].map((day) => ({ day, shift_id: shift1, minimum: 1, ideal: 1 })),
+        { day: 5, shift_id: shift1, minimum: 0, ideal: 0 },
+      ],
+      employee_ids: [emp1],
+      employee_shifts: { [emp1]: [shift1] },
+    });
+
+    const cozinhaResolved = resolveSectorOperatingSchedule(bakery, 'Cozinha');
+    expect(cozinhaResolved.isCustom).toBe(true);
+    expect(cozinhaResolved.schedule[0]?.intervals[0]).toEqual({ start: '05:00', end: '14:00' });
+
+    const balcaoResolved = resolveSectorOperatingSchedule(bakery, 'Balcão');
+    expect(balcaoResolved.isCustom).toBe(false);
+    expect(balcaoResolved.schedule[0]?.intervals[0]).toEqual({ start: '06:00', end: '20:00' });
+
+    // Cozinha starts at 05:00 (before store 06:00) -> NO false warning because Cozinha's schedule starts at 05:00
+    const diag = diagnoseScaleFeasibility(bakery, [{ id: emp1, display_name: 'José Padeiro', active: true }]);
+    expect(diag.findings.some((f) => f.code.startsWith('shift_starts_outside_'))).toBe(false);
+
+    // Auto-generate shifts for 49h schedule (Mon-Fri 08-17 + Sat 08-12) under 40h (8h/day)
+    const sched49 = resolveOperatingSchedule(build49hWeekAndSatAnswers());
+    const gen49 = generateShiftsFromSchedule('Loja', sched49, 480, [0, 1, 2, 3, 4, 5]);
+    expect(gen49.shifts).toHaveLength(2);
+    expect(gen49.shifts.some((s) => s.start === '08:00' && s.end === '17:00' && s.pause === 60)).toBe(true);
+    expect(gen49.shifts.some((s) => s.start === '08:00' && s.end === '12:00' && s.pause === 0)).toBe(true);
+
+    // Auto-generate shifts for 14h long day (08:00-22:00) under 40h -> 2 overlapping shifts (08-17 + 13-22)
+    const longDayGen = generateShiftsFromSchedule(
+      'Balcão',
+      [0, 1, 2, 3, 4].map((day) => ({ day, enabled: true, intervals: [{ start: '08:00', end: '22:00' }] })),
+      480,
+      [0, 1, 2, 3, 4],
+    );
+    expect(longDayGen.shifts).toHaveLength(2);
+    expect(longDayGen.shifts.map((s) => `${s.start}-${s.end}`)).toEqual(['08:00-17:00', '13:00-22:00']);
+
+    // UI button on Step 3 generates shifts for Cozinha directly
+    const onChange = vi.fn();
+    render(
+      <ScaleSetupFields
+        step={2}
+        answers={bakery}
+        employees={[]}
+        onChange={onChange}
+        onCrm={vi.fn()}
+        onPreference={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar turnos para Balcão' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const next = onChange.mock.calls[0]?.[0] as SetupAnswers;
+    expect(next.shifts.filter((s) => s.sector === 'Cozinha')).toHaveLength(1);
+    expect(next.shifts.filter((s) => s.sector === 'Balcão').length).toBeGreaterThanOrEqual(2);
   });
 });

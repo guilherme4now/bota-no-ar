@@ -6,6 +6,7 @@ import {
   formatDayIntervals,
   intervalDurationMinutes,
   resolveOperatingSchedule,
+  resolveSectorOperatingSchedule,
   shiftFitsDayOperatingHours,
 } from './scale-operating-engine';
 import type { PlanAssignment } from './scale-planning';
@@ -134,6 +135,12 @@ export function diagnoseScaleFeasibility(
   }
 
   for (const shift of answers.shifts) {
+    const { schedule: shiftSchedule, isCustom: hasCustomSectorSchedule } = resolveSectorOperatingSchedule(
+      answers,
+      shift.sector,
+    );
+    const scopeLabel = hasCustomSectorSchedule ? `do setor "${shift.sector}"` : 'da unidade';
+
     const usedDays = options.assignments
       ? Array.from(
           new Set(
@@ -157,7 +164,7 @@ export function diagnoseScaleFeasibility(
     const uncoveredMiddleDays: number[] = [];
 
     for (const d of usedDays) {
-      const dayRow = schedule.find((x) => x.day === d);
+      const dayRow = shiftSchedule.find((x) => x.day === d);
       if (!dayRow?.enabled) {
         const isRequiredOrAssigned =
           Boolean(options.assignments?.some((a) => a.shift_id === shift.id && (parseISO(a.date).getDay() + 6) % 7 === d)) ||
@@ -167,14 +174,14 @@ export function diagnoseScaleFeasibility(
             code: `shift_on_closed_day_${shift.id}_${d}`,
             severity: 'error',
             layer: 'operating_hours',
-            message: `A unidade não funciona em ${WEEK_DAYS[d]}, mas o turno "${shift.name}" está escalado ou exigido nesse dia.`,
+            message: `${hasCustomSectorSchedule ? `O setor "${shift.sector}"` : 'A unidade'} não funciona em ${WEEK_DAYS[d]}, mas o turno "${shift.name}" está escalado ou exigido nesse dia.`,
           });
         }
         continue;
       }
 
-      if ((hasExplicitSchedule || Boolean(options.assignments)) && !answers.allow_prep_outside_operating_hours) {
-        const fit = shiftFitsDayOperatingHours(shift, d, schedule);
+      if ((hasExplicitSchedule || hasCustomSectorSchedule || Boolean(options.assignments)) && !answers.allow_prep_outside_operating_hours) {
+        const fit = shiftFitsDayOperatingHours(shift, d, shiftSchedule);
         if (fit.reason === 'starts_outside') startsOutsideDays.push(d);
         else if (fit.reason === 'ends_outside') endsOutsideDays.push(d);
         else if (fit.reason === 'uncovered_middle') uncoveredMiddleDays.push(d);
@@ -183,24 +190,24 @@ export function diagnoseScaleFeasibility(
 
     if (startsOutsideDays.length > 0) {
       const sampleDay = startsOutsideDays[0]!;
-      const daySchedule = schedule.find((x) => x.day === sampleDay);
+      const daySchedule = shiftSchedule.find((x) => x.day === sampleDay);
       const dayLabels = startsOutsideDays.map((x) => WEEK_DAYS[x]?.slice(0, 3) ?? '').join(', ');
       findings.push({
         code: `shift_starts_outside_${shift.id}`,
         severity: 'warning',
         layer: 'operating_hours',
-        message: `O turno "${shift.name}" (${shift.start}–${shift.end}) começa fora do horário de funcionamento da unidade (${daySchedule ? formatDayIntervals(daySchedule) : ''} em ${dayLabels}).`,
+        message: `O turno "${shift.name}" (${shift.start}–${shift.end}) começa fora do horário de funcionamento ${scopeLabel} (${daySchedule ? formatDayIntervals(daySchedule) : ''} em ${dayLabels}).`,
       });
     }
     if (endsOutsideDays.length > 0) {
       const sampleDay = endsOutsideDays[0]!;
-      const daySchedule = schedule.find((x) => x.day === sampleDay);
+      const daySchedule = shiftSchedule.find((x) => x.day === sampleDay);
       const dayLabels = endsOutsideDays.map((x) => WEEK_DAYS[x]?.slice(0, 3) ?? '').join(', ');
       findings.push({
         code: `shift_ends_outside_${shift.id}`,
         severity: 'warning',
         layer: 'operating_hours',
-        message: `O turno "${shift.name}" (${shift.start}–${shift.end}) termina fora do horário de funcionamento da unidade (${daySchedule ? formatDayIntervals(daySchedule) : ''} em ${dayLabels}).`,
+        message: `O turno "${shift.name}" (${shift.start}–${shift.end}) termina fora do horário de funcionamento ${scopeLabel} (${daySchedule ? formatDayIntervals(daySchedule) : ''} em ${dayLabels}).`,
       });
     }
     if (uncoveredMiddleDays.length > 0) {
@@ -208,7 +215,7 @@ export function diagnoseScaleFeasibility(
         code: `shift_uncovered_middle_${shift.id}`,
         severity: 'warning',
         layer: 'operating_hours',
-        message: `O turno "${shift.name}" (${shift.start}–${shift.end}) atravessa período em que a unidade está fechada além do intervalo de ${shift.pause} min.`,
+        message: `O turno "${shift.name}" (${shift.start}–${shift.end}) atravessa período em que ${hasCustomSectorSchedule ? `o setor "${shift.sector}"` : 'a unidade'} está fechado(a) além do intervalo de ${shift.pause} min.`,
       });
     }
   }

@@ -858,3 +858,222 @@ export function estimateMinimumTeamSize(answers: SetupAnswers): TeamSizeEstimate
   };
 }
 
+/**
+ * Resolve o horário de funcionamento de um setor específico:
+ * usa o horário personalizado em `answers.sector_schedules[sector]` se existir,
+ * caso contrário herda automaticamente o horário geral da unidade.
+ */
+export function resolveSectorOperatingSchedule(
+  answers: Pick<
+    SetupAnswers,
+    | 'operating_days'
+    | 'operating_schedule'
+    | 'sector_schedules'
+    | 'opening_time'
+    | 'closing_time'
+    | 'lunch_break_enabled'
+    | 'lunch_break_start'
+    | 'lunch_break_end'
+  >,
+  sector: string,
+): { schedule: DayOperatingSchedule[]; isCustom: boolean } {
+  const unitSchedule = resolveOperatingSchedule(answers);
+  const map = answers.sector_schedules || {};
+  const trimmed = sector.trim();
+  const direct = map[trimmed];
+  const matched =
+    direct ??
+    Object.entries(map).find(([k]) => k.trim().toLocaleLowerCase('pt-BR') === trimmed.toLocaleLowerCase('pt-BR'))?.[1];
+
+  if (!matched || matched.length === 0) {
+    return { schedule: unitSchedule, isCustom: false };
+  }
+
+  const byDay = new Map<number, DayOperatingSchedule>();
+  for (const row of matched) byDay.set(row.day, row);
+
+  const normalized = [0, 1, 2, 3, 4, 5, 6].map((day) => {
+    const row = byDay.get(day);
+    if (row && row.intervals.length > 0) {
+      return {
+        day,
+        enabled: row.enabled,
+        intervals: row.intervals.map((iv) => ({ start: iv.start, end: iv.end })),
+      };
+    }
+    const fallback = unitSchedule[day]!;
+    return {
+      day,
+      enabled: false,
+      intervals: fallback.intervals.map((iv) => ({ start: iv.start, end: iv.end })),
+    };
+  });
+
+  return { schedule: normalized, isCustom: true };
+}
+
+export interface GeneratedSectorShifts {
+  shifts: SetupAnswers['shifts'];
+  coverage: SetupAnswers['coverage'];
+}
+
+function buildShiftSpecsForIntervals(
+  intervals: TimeInterval[],
+  dailyMinutes: number,
+): Array<{ suffix: string; start: string; end: string; pause: number }> {
+  const valid = intervals
+    .map((iv) => ({
+      iv,
+      startMin: parseTimeMinutes(iv.start, false),
+      dur: intervalDurationMinutes(iv),
+    }))
+    .filter((x) => Number.isFinite(x.startMin) && x.dur > 0);
+  if (valid.length === 0) return [];
+
+  const targetDaily = Math.max(240, Math.min(720, Math.round(dailyMinutes || 480)));
+  const first = valid[0]!;
+  const last = valid[valid.length - 1]!;
+  const totalOpenMin = valid.reduce((acc, x) => acc + x.dur, 0);
+
+  // Caso 1: múltiplos intervalos (ex.: fecha para almoço 08:00–12:00 e 13:30–17:30)
+  if (valid.length >= 2) {
+    const lastEndMin = (last.startMin + last.dur) % 1440;
+    const span = (lastEndMin - first.startMin + 1440) % 1440 || 1440;
+    const breakGap = span - totalOpenMin;
+    if (totalOpenMin <= targetDaily && breakGap >= 0 && breakGap <= 240) {
+      const pause = totalOpenMin > 360 ? Math.max(60, breakGap) : breakGap;
+      if (span - pause > 0) {
+        return [{ suffix: 'Integral', start: first.iv.start, end: formatTimeMinutes(lastEndMin), pause }];
+      }
+    }
+    // Se aberto mais horas que a jornada diária, cria Abertura + Fechamento
+    const pause = targetDaily > 360 ? 60 : 15;
+    const shiftSpan = Math.min(span, targetDaily + pause);
+    const openEnd = formatTimeMinutes((first.startMin + shiftSpan) % 1440);
+    const closeStart = formatTimeMinutes((lastEndMin - shiftSpan + 1440) % 1440);
+    return [
+      { suffix: 'Abertura', start: first.iv.start, end: openEnd, pause },
+      { suffix: 'Fechamento', start: closeStart, end: formatTimeMinutes(lastEndMin), pause },
+    ];
+  }
+
+  // Caso 2: intervalo contínuo único
+  const gross = first.dur;
+  const startMin = first.startMin;
+  const endMin = (startMin + gross) % 1440;
+
+  // Cabe em 1 turno respeitando jornada diária e intervalo CLT Art. 71
+  if (gross <= targetDaily + 60) {
+    const pause = gross > 360 ? Math.min(120, Math.max(60, gross - targetDaily)) : gross > 240 ? 15 : 0;
+    const safePause = pause < gross ? pause : 0;
+    return [{ suffix: 'Integral', start: first.iv.start, end: formatTimeMinutes(endMin), pause: safePause }];
+  }
+
+  // Operação 24h ou > 2 turnos -> divide em 3 turnos (Manhã, Tarde, Noite)
+  const pause = targetDaily > 360 ? 60 : 15;
+  const singleSpan = targetDaily + pause;
+  if (gross > singleSpan * 2) {
+    const slice = Math.floor(gross / 3);
+    const thirdPause = slice > 360 ? 60 : slice > 240 ? 15 : 0;
+    const t1Start = startMin;
+    const t2Start = (startMin + slice) % 1440;
+    const t3Start = (startMin + slice * 2) % 1440;
+    return [
+      { suffix: 'Manhã', start: formatTimeMinutes(t1Start), end: formatTimeMinutes(t2Start), pause: thirdPause },
+      { suffix: 'Tarde', start: formatTimeMinutes(t2Start), end: formatTimeMinutes(t3Start), pause: thirdPause },
+      { suffix: 'Noite', start: formatTimeMinutes(t3Start), end: formatTimeMinutes(endMin), pause: thirdPause },
+    ];
+  }
+
+  // Dia longo (ex.: 08:00–22:00) -> 2 turnos sobrepostos (Abertura + Fechamento)
+  const openEnd = formatTimeMinutes((startMin + singleSpan) % 1440);
+  const closeStart = formatTimeMinutes((endMin - singleSpan + 1440) % 1440);
+  return [
+    { suffix: 'Abertura', start: first.iv.start, end: openEnd, pause },
+    { suffix: 'Fechamento', start: closeStart, end: formatTimeMinutes(endMin), pause },
+  ];
+}
+
+/**
+ * Gera automaticamente os turnos e a cobertura mínima (1 nos dias aplicáveis, 0 nos demais dias abertos)
+ * de um setor a partir do seu horário de funcionamento e da jornada diária contratual.
+ */
+export function generateShiftsFromSchedule(
+  sector: string,
+  schedule: DayOperatingSchedule[],
+  dailyMinutes: number,
+  unitOperatingDays?: number[],
+): GeneratedSectorShifts {
+  const openRows = schedule.filter((d) => d.enabled && d.intervals.length > 0);
+  if (openRows.length === 0) return { shifts: [], coverage: [] };
+
+  // Agrupa dias com a mesma assinatura de intervalos
+  const patternMap = new Map<string, { intervals: TimeInterval[]; days: number[] }>();
+  for (const row of openRows) {
+    const sig = row.intervals.map((iv) => `${iv.start}-${iv.end}`).join('|');
+    const existing = patternMap.get(sig);
+    if (existing) existing.days.push(row.day);
+    else patternMap.set(sig, { intervals: row.intervals, days: [row.day] });
+  }
+
+  const patterns = Array.from(patternMap.values());
+  const multiPattern = patterns.length > 1;
+  const allCoverageDays = Array.from(
+    new Set([...(unitOperatingDays ?? openRows.map((r) => r.day)), ...openRows.map((r) => r.day)]),
+  ).sort((a, b) => a - b);
+
+  const shifts: SetupAnswers['shifts'] = [];
+  const shiftDaysById = new Map<string, Set<number>>();
+
+  for (const pat of patterns) {
+    const specs = buildShiftSpecsForIntervals(pat.intervals, dailyMinutes);
+    const dayTag =
+      !multiPattern
+        ? ''
+        : pat.days.length === 1
+          ? ` (${WEEK_DAYS[pat.days[0]!]?.slice(0, 3) ?? ''})`
+          : pat.days.length === 5 && pat.days[0] === 0 && pat.days[4] === 4
+            ? ' (Seg–Sex)'
+            : ` (${pat.days.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join('/')})`;
+
+    for (const spec of specs) {
+      const existingShift = shifts.find(
+        (s) => s.start === spec.start && s.end === spec.end && s.pause === spec.pause,
+      );
+      if (existingShift) {
+        const daySet = shiftDaysById.get(existingShift.id)!;
+        for (const d of pat.days) daySet.add(d);
+        continue;
+      }
+      const id = crypto.randomUUID();
+      const name = `${sector} — ${spec.suffix}${dayTag}`.slice(0, 80);
+      shifts.push({
+        id,
+        name,
+        sector,
+        start: spec.start,
+        end: spec.end,
+        pause: spec.pause,
+      });
+      shiftDaysById.set(id, new Set(pat.days));
+    }
+  }
+
+  const coverage: SetupAnswers['coverage'] = [];
+  for (const s of shifts) {
+    const activeDays = shiftDaysById.get(s.id) ?? new Set<number>();
+    for (const day of allCoverageDays) {
+      const applies = activeDays.has(day);
+      coverage.push({
+        day,
+        shift_id: s.id,
+        minimum: applies ? 1 : 0,
+        ideal: applies ? 1 : 0,
+      });
+    }
+  }
+
+  return { shifts, coverage };
+}
+
+

@@ -17,8 +17,10 @@ import {
   defaultIntervalsFromLegacy,
   formatCompactOperatingSummary,
   formatEngineHoursMinutes,
+  generateShiftsFromSchedule,
   rebalanceShiftsForWorkload,
   resolveOperatingSchedule,
+  resolveSectorOperatingSchedule,
   shiftFitsDayOperatingHours,
 } from '@/lib/scale-operating-engine';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
@@ -321,6 +323,287 @@ function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswe
         />
         <span>Permitir turnos de preparação/fechamento fora do horário de funcionamento</span>
       </label>
+    </div>
+  );
+}
+
+function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
+  const [editingSector, setEditingSector] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState('');
+
+  if (a.sectors.length === 0) return null;
+
+  function updateSectorSchedule(
+    sector: string,
+    updater: (day: number, current: DayOperatingSchedule) => DayOperatingSchedule,
+  ) {
+    const { schedule } = resolveSectorOperatingSchedule(a, sector);
+    const nextSchedule = schedule.map((row) => updater(row.day, row));
+    const nextMap = { ...(a.sector_schedules || {}), [sector]: nextSchedule };
+    const nextOpenDays = Array.from(
+      new Set([...a.operating_days, ...nextSchedule.filter((d) => d.enabled).map((d) => d.day)]),
+    ).sort((x, y) => x - y);
+    onChange({
+      ...a,
+      operating_days: nextOpenDays,
+      sector_schedules: nextMap,
+      coverage: syncCoverageWithDays({ ...a, operating_days: nextOpenDays, sector_schedules: nextMap }, nextOpenDays),
+    });
+  }
+
+  function resetSectorToUnit(sector: string) {
+    const nextMap = { ...(a.sector_schedules || {}) };
+    delete nextMap[sector];
+    setEditingSector((cur) => (cur === sector ? null : cur));
+    onChange({ ...a, sector_schedules: nextMap });
+  }
+
+  function generateForSectors(targetSectors: string[]) {
+    const targetSet = new Set(targetSectors);
+    const keptShifts = a.shifts.filter((s) => !targetSet.has(s.sector));
+    const keptShiftIds = new Set(keptShifts.map((s) => s.id));
+    const keptCoverage = a.coverage.filter((r) => keptShiftIds.has(r.shift_id));
+
+    const allOpenDays = new Set<number>(a.operating_days);
+    for (const sec of targetSectors) {
+      const { schedule } = resolveSectorOperatingSchedule(a, sec);
+      for (const row of schedule) if (row.enabled) allOpenDays.add(row.day);
+    }
+    const mergedOpenDays = Array.from(allOpenDays).sort((x, y) => x - y);
+
+    const newShifts: SetupAnswers['shifts'] = [];
+    const newCoverage: SetupAnswers['coverage'] = [];
+    for (const sec of targetSectors) {
+      const { schedule } = resolveSectorOperatingSchedule(a, sec);
+      const gen = generateShiftsFromSchedule(sec, schedule, a.daily_minutes, mergedOpenDays);
+      newShifts.push(...gen.shifts);
+      newCoverage.push(...gen.coverage);
+    }
+
+    const combinedShifts = [...keptShifts, ...newShifts];
+    // Ensure kept shifts also have coverage rows for any newly added operating days
+    const normalizedKeptCoverage = syncCoverageWithDays(
+      { ...a, shifts: keptShifts, coverage: keptCoverage },
+      mergedOpenDays,
+    );
+    const combinedCoverage = [...normalizedKeptCoverage, ...newCoverage];
+
+    // Remap employees whose shifts were replaced so they automatically link to the new shifts of their sector
+    const validIds = new Set(combinedShifts.map((s) => s.id));
+    const nextEmpShifts: SetupAnswers['employee_shifts'] = {};
+    for (const [empId, list] of Object.entries(a.employee_shifts)) {
+      const kept = list.filter((id) => validIds.has(id));
+      if (kept.length > 0) {
+        nextEmpShifts[empId] = kept;
+      } else {
+        const empSector = a.employees_config?.[empId]?.sector;
+        const sectorShiftIds = combinedShifts.filter((s) => s.sector === empSector).map((s) => s.id);
+        if (sectorShiftIds.length > 0) nextEmpShifts[empId] = sectorShiftIds;
+      }
+    }
+
+    setFeedback(
+      `${newShifts.length} turno(s) gerado(s) automaticamente para ${targetSectors.length === 1 ? `o setor "${targetSectors[0]}"` : `${targetSectors.length} setores`} (limite ${formatHoursMinutes(a.daily_minutes)}/dia).`,
+    );
+    onChange({
+      ...a,
+      operating_days: mergedOpenDays,
+      shifts: combinedShifts,
+      coverage: combinedCoverage,
+      employee_shifts: nextEmpShifts,
+    });
+  }
+
+  return (
+    <div className="mt-4 rounded-xl border border-border bg-muted/15 p-3.5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="text-xs font-semibold text-foreground block">
+            Funcionamento por setor & geração automática de turnos
+            <HelpTip text="Por padrão cada setor herda o horário da unidade. Personalize apenas os setores que abrem em horários diferentes (ex.: Cozinha às 05h) e clique em 'Gerar turnos' para criar e vincular automaticamente." />
+          </span>
+          <span className="text-[11px] text-muted-foreground">
+            Cada setor herda o horário da unidade — personalize só se algum setor abrir diferente.
+          </span>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs"
+          onClick={() => generateForSectors(a.sectors)}
+        >
+          <Sparkles className="h-3.5 w-3.5 mr-1" /> Gerar turnos pelo funcionamento
+        </Button>
+      </div>
+
+      {feedback && (
+        <p
+          role="status"
+          className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5"
+        >
+          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          <span>{feedback}</span>
+        </p>
+      )}
+
+      <div className="divide-y divide-border rounded-lg border border-border bg-card">
+        {a.sectors.map((sector) => {
+          const { schedule, isCustom } = resolveSectorOperatingSchedule(a, sector);
+          const stats = computeOperatingScheduleStats(schedule);
+          const isOpen = editingSector === sector;
+          const sectorShiftCount = a.shifts.filter((s) => s.sector === sector).length;
+
+          return (
+            <div key={sector} className="p-2.5 sm:px-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <strong className="text-xs font-semibold text-foreground">{sector}</strong>
+                    <span
+                      className={cn(
+                        'rounded-full px-2 py-0.5 text-[10px] font-medium',
+                        isCustom
+                          ? 'bg-primary/15 text-primary border border-primary/30'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {isCustom ? `Horário próprio · ${formatEngineHoursMinutes(stats.weeklyOperatingMinutes)}/sem` : 'Segue horário da unidade'}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      · {sectorShiftCount} turno(s)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                    {formatCompactOperatingSummary(schedule)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs"
+                    aria-label={`Personalizar horário do setor ${sector}`}
+                    onClick={() => setEditingSector(isOpen ? null : sector)}
+                  >
+                    {isOpen ? 'Fechar horário' : 'Personalizar horário'}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    aria-label={`Gerar turnos para ${sector}`}
+                    onClick={() => generateForSectors([sector])}
+                  >
+                    <Sparkles className="h-3 w-3 mr-1" /> Gerar turnos
+                  </Button>
+                </div>
+              </div>
+
+              {isOpen && (
+                <div className="mt-2 pt-2 border-t border-border/60 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-muted-foreground">
+                      Defina os dias e intervalos de funcionamento específicos de <strong>{sector}</strong>:
+                    </span>
+                    {isCustom && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-2 text-[11px] text-muted-foreground"
+                        onClick={() => resetSectorToUnit(sector)}
+                      >
+                        Voltar a herdar da unidade
+                      </Button>
+                    )}
+                  </div>
+                  <div className="divide-y divide-border/60 rounded-lg border border-border/80 bg-muted/10">
+                    {schedule.map((dayRow) => {
+                      const dayName = WEEK_DAYS[dayRow.day] || '';
+                      return (
+                        <div key={`${sector}-${dayRow.day}`} className="px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <label className="flex items-center gap-1.5 font-medium min-w-20 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              aria-label={`${sector} funciona em ${dayName}`}
+                              checked={dayRow.enabled}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                updateSectorSchedule(sector, (d, cur) => (d === dayRow.day ? { ...cur, enabled: checked } : cur));
+                              }}
+                            />
+                            <span>{dayName.slice(0, 3)}</span>
+                          </label>
+                          {dayRow.enabled ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {dayRow.intervals.map((iv, idx) => (
+                                <div key={`${sector}-${dayRow.day}-${idx}`} className="flex items-center gap-1">
+                                  <input
+                                    type="time"
+                                    aria-label={`Abertura ${sector} ${dayName} faixa ${idx + 1}`}
+                                    className="!w-auto !min-h-7 !px-1.5 !py-0.5 text-xs"
+                                    value={iv.start}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (!val) return;
+                                      updateSectorSchedule(sector, (d, cur) =>
+                                        d === dayRow.day
+                                          ? { ...cur, intervals: cur.intervals.map((item, k) => (k === idx ? { ...item, start: val } : item)) }
+                                          : cur,
+                                      );
+                                    }}
+                                  />
+                                  <span className="text-muted-foreground">–</span>
+                                  <input
+                                    type="time"
+                                    aria-label={`Fechamento ${sector} ${dayName} faixa ${idx + 1}`}
+                                    className="!w-auto !min-h-7 !px-1.5 !py-0.5 text-xs"
+                                    value={iv.end === '24:00' ? '00:00' : iv.end}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      if (!raw) return;
+                                      const val = iv.start === '00:00' && raw === '00:00' ? '24:00' : raw;
+                                      updateSectorSchedule(sector, (d, cur) =>
+                                        d === dayRow.day
+                                          ? { ...cur, intervals: cur.intervals.map((item, k) => (k === idx ? { ...item, end: val } : item)) }
+                                          : cur,
+                                      );
+                                    }}
+                                  />
+                                </div>
+                              ))}
+                              {dayRow.intervals.length === 1 && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-6 px-1.5 text-[11px] text-muted-foreground"
+                                  onClick={() =>
+                                    updateSectorSchedule(sector, (d, cur) =>
+                                      d === dayRow.day ? { ...cur, intervals: [{ start: '00:00', end: '24:00' }] } : cur,
+                                    )
+                                  }
+                                >
+                                  24h
+                                </Button>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">Fechado</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -1430,6 +1713,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             <HelpTip text="Áreas da empresa que precisam de escala (ex.: Vendas, Caixa, Cozinha). Clique em um setor para remover ou digite para adicionar." />
           </h4>
           <Names label="Nome do setor (ex: Cozinha, Balcão, Caixa)" values={a.sectors} onChange={(v) => set('sectors', v)} />
+          <SectorSchedulesPanel answers={a} onChange={onChange} />
         </div>
         <div className="border-t border-border pt-4">
           <h4 className="text-sm font-semibold mb-2">

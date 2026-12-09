@@ -97,6 +97,7 @@ export type PeriodDemand = z.infer<typeof periodDemandSchema>;
 export const setupAnswersSchema = z.object({
  model: z.enum(['5x2','6x1','12x36','4x3','flexible','unsure','other']).default('5x2'), operating_days: days.default([0,1,2,3,4]), holidays: z.boolean().default(false),
  operating_schedule: z.array(dayOperatingScheduleSchema).max(7).default([]),
+ sector_schedules: z.record(z.string().min(1).max(80), z.array(dayOperatingScheduleSchema).max(7)).default({}),
  period_demands: z.array(periodDemandSchema).max(200).default([]),
  allow_prep_outside_operating_hours: z.boolean().default(false),
  planning_mode: z.enum(['month','week']).default('month'),
