@@ -140,7 +140,7 @@ export const Route = createFileRoute('/api/public/pix/webhook')({
 
             const nowIso = new Date().toISOString();
             const nextMonthIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
-            await supabaseAdmin
+            const { error: subErr } = await supabaseAdmin
               .from('user_subscriptions' as never)
               .upsert(
                 {
@@ -151,8 +151,14 @@ export const Route = createFileRoute('/api/public/pix/webhook')({
                   updated_at: nowIso,
                 } as never,
                 { onConflict: 'user_id' },
-              )
-              .then((r) => r, () => null);
+              );
+            if (subErr) {
+              console.error('[pix-webhook] subscription activation failed', { eventId, message: subErr.message });
+              return new Response(JSON.stringify({ error: 'Subscription activation failed' }), {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+              });
+            }
           }
         }
 

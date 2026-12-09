@@ -70,13 +70,22 @@ export const handler = (async (req: Request) => {
     if (req.method !== "GET") return respond({ error: "Method not allowed" }, 405);
 
     const authHeader = req.headers.get("Authorization");
-    if (!authHeader) return respond({ error: "Unauthorized" }, 401);
+    if (!authHeader || !authHeader.startsWith("Bearer ") || authHeader.slice(7).trim().length === 0) {
+      return respond({ error: "Unauthorized" }, 401);
+    }
 
     const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
       global: { headers: { Authorization: authHeader } },
     });
     const { data: isAdmin, error: adminError } = await userClient.rpc("is_platform_admin");
-    if (adminError) throw adminError;
+    if (adminError) {
+      const code = String((adminError as { code?: string }).code || "");
+      const msg = String(adminError.message || "").toLowerCase();
+      if (code === "PGRST301" || code === "401" || msg.includes("jwt") || msg.includes("expired") || msg.includes("unauthorized")) {
+        return respond({ error: "Session expired or invalid token" }, 401);
+      }
+      throw adminError;
+    }
     if (!isAdmin) return respond({ error: "Platform administrator access required" }, 403);
 
     return respond({ data: await integrationStatus() });

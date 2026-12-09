@@ -1,17 +1,20 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { supabaseAdmin } from '@/integrations/supabase/client.server';
 
 function verifyStripeSignature(payload: string, sigHeader: string | null, secret: string): boolean {
   if (!sigHeader || !secret) return false;
-  const parts = Object.fromEntries(
-    sigHeader.split(',').map((p) => {
-      const idx = p.indexOf('=');
-      return idx > 0 ? [p.slice(0, idx).trim(), p.slice(idx + 1).trim()] : ['', ''];
-    }),
-  );
-  const timestamp = parts['t'];
-  const signature = parts['v1'];
-  if (!timestamp || !signature) return false;
+  let timestamp = '';
+  const signatures: string[] = [];
+  for (const part of sigHeader.split(',')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key === 't' && !timestamp) timestamp = val;
+    if (key === 'v1' && val) signatures.push(val);
+  }
+  if (!timestamp || signatures.length === 0) return false;
 
   const tsNum = Number(timestamp);
   if (!Number.isFinite(tsNum) || Math.abs(Date.now() / 1000 - tsNum) > 300) {
@@ -19,11 +22,15 @@ function verifyStripeSignature(payload: string, sigHeader: string | null, secret
   }
 
   const expected = createHmac('sha256', secret).update(`${timestamp}.${payload}`, 'utf8').digest('hex');
-  try {
-    return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(signature, 'hex'));
-  } catch {
-    return false;
-  }
+  const expectedBuf = Buffer.from(expected, 'hex');
+  return signatures.some((sig) => {
+    try {
+      const sigBuf = Buffer.from(sig, 'hex');
+      return sigBuf.length === expectedBuf.length && timingSafeEqual(expectedBuf, sigBuf);
+    } catch {
+      return false;
+    }
+  });
 }
 
 export const Route = createFileRoute('/api/public/stripe/webhook')({
@@ -48,14 +55,20 @@ export const Route = createFileRoute('/api/public/stripe/webhook')({
           });
         }
 
-        let event: { id: string; type: string; data?: { object?: any } };
+        let event: { id?: string; type?: string; data?: { object?: any } };
         try {
           event = JSON.parse(rawBody);
         } catch {
-          return new Response(JSON.stringify({ error: 'Invalid JSON' }), { status: 400 });
+          return new Response(JSON.stringify({ error: 'Invalid JSON' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
         }
 
-        const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+        if (!event || typeof event !== 'object' || typeof event.id !== 'string' || !event.id.trim() || typeof event.type !== 'string' || !event.type.trim()) {
+          return new Response(JSON.stringify({ error: 'Missing Stripe event id or type' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+
         // Strict idempotency check: duplicate (23505) returns 200, unexpected DB error returns 500 so Stripe retries safely.
         const { error: claimErr } = await supabaseAdmin
           .from('stripe_webhook_events' as never)
@@ -152,7 +165,7 @@ export const Route = createFileRoute('/api/public/stripe/webhook')({
 
             const nowIso = new Date().toISOString();
             const nextMonthIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
-            await supabaseAdmin
+            const { error: subErr } = await supabaseAdmin
               .from('user_subscriptions' as never)
               .upsert(
                 {
@@ -163,8 +176,14 @@ export const Route = createFileRoute('/api/public/stripe/webhook')({
                   updated_at: nowIso,
                 } as never,
                 { onConflict: 'user_id' },
-              )
-              .then((r) => r, () => null);
+              );
+            if (subErr) {
+              console.error('[stripe-webhook] subscription activation failed', { eventId: event.id, message: subErr.message });
+              return new Response(JSON.stringify({ error: 'Subscription activation failed' }), {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+              });
+            }
           }
         }
 
@@ -173,11 +192,17 @@ export const Route = createFileRoute('/api/public/stripe/webhook')({
           const metaUserId = String(obj?.metadata?.user_id || obj?.subscription_details?.metadata?.user_id || '');
           const nextStatus = event.type === 'customer.subscription.deleted' ? 'canceled' : 'past_due';
           if (metaUserId) {
-            await supabaseAdmin
+            const { error: updErr } = await supabaseAdmin
               .from('user_subscriptions' as never)
               .update({ status: nextStatus, updated_at: new Date().toISOString() } as never)
-              .eq('user_id', metaUserId)
-              .then((r) => r, () => null);
+              .eq('user_id', metaUserId);
+            if (updErr) {
+              console.error('[stripe-webhook] subscription status update failed', { eventId: event.id, message: updErr.message });
+              return new Response(JSON.stringify({ error: 'Subscription update failed' }), {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+              });
+            }
           }
         }
 
@@ -187,11 +212,17 @@ export const Route = createFileRoute('/api/public/stripe/webhook')({
           if (metaUserId) {
             const nowIso = new Date().toISOString();
             const nextMonthIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
-            await supabaseAdmin
+            const { error: renewErr } = await supabaseAdmin
               .from('user_subscriptions' as never)
               .update({ status: 'active', current_period_end: nextMonthIso, updated_at: nowIso } as never)
-              .eq('user_id', metaUserId)
-              .then((r) => r, () => null);
+              .eq('user_id', metaUserId);
+            if (renewErr) {
+              console.error('[stripe-webhook] subscription renewal failed', { eventId: event.id, message: renewErr.message });
+              return new Response(JSON.stringify({ error: 'Subscription renewal failed' }), {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+              });
+            }
           }
         }
 

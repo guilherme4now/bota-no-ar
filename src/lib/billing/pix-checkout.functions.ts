@@ -8,6 +8,7 @@ function sanitizeOrigin(origin?: string): string {
     process.env["APP_URL"],
     process.env["VITE_APP_URL"],
     'https://atentai.com.br',
+    'https://www.atentai.com.br',
     'https://bota-no-ar.lovable.app',
     'http://localhost:3000',
     'http://localhost:5173',
