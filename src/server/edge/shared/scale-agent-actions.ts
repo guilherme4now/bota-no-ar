@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { z } from 'zod';
 import { getSegmentPreset } from '../../../lib/scale-segments';
-import { setupAnswersSchema } from '../../../lib/scale-setup';
+import { dayOperatingScheduleSchema, setupAnswersSchema } from '../../../lib/scale-setup';
+import { defaultIntervalsFromLegacy, rebalanceShiftsForWorkload } from '../../../lib/scale-operating-engine';
 import { normalizeEmployeePhone } from '../../../legacy/lib/scaleCrm';
 
 const actionSchema = z.discriminatedUnion('type', [
@@ -34,6 +35,17 @@ const actionSchema = z.discriminatedUnion('type', [
     type: z.literal('set_rest_days'),
     employee_name: z.string().trim().min(1).max(160),
     days: z.array(z.number().int().min(0).max(6)).min(1).max(2),
+  }),
+  z.object({
+    type: z.literal('set_workload'),
+    weekly_hours: z.number().min(4).max(60),
+    daily_hours: z.number().min(1).max(24).optional(),
+    model: z.enum(['5x2', '6x1', '12x36', '4x3', 'flexible']).optional(),
+  }),
+  z.object({
+    type: z.literal('set_operating_schedule'),
+    sector: z.string().trim().max(80).optional(),
+    days: z.array(dayOperatingScheduleSchema).min(1).max(7),
   }),
 ]);
 
@@ -184,12 +196,26 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
       preset.defaultOperatingDays.map((day) => ({ day, shift_id: s.id, minimum: 1, ideal: 1 })),
     );
 
+    const segIntervals = defaultIntervalsFromLegacy({
+      opening_time: preset.defaultOpening,
+      closing_time: preset.defaultClosing,
+      lunch_break_enabled: preset.closesForLunch,
+      lunch_break_start: preset.defaultLunchStart || '12:00',
+      lunch_break_end: preset.defaultLunchEnd || '13:00',
+    });
+    const operating_schedule = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+      day,
+      enabled: preset.defaultOperatingDays.includes(day),
+      intervals: segIntervals.map((iv) => ({ ...iv })),
+    }));
+
     const nextAnswers = setupAnswersSchema.parse({
       ...baseAnswers,
       segment: preset.id,
       opening_time: preset.defaultOpening,
       closing_time: preset.defaultClosing,
       operating_days: preset.defaultOperatingDays,
+      operating_schedule,
       holidays: preset.defaultHolidays,
       lunch_break_enabled: preset.closesForLunch,
       lunch_break_start: preset.defaultLunchStart || '12:00',
@@ -320,6 +346,122 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
     }
     const dayNames = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
     return `Folga fixa atualizada para ${emp.display_name}: ${uniqueDays.map((d) => dayNames[d]).join(' e ')}.`;
+  }
+
+  if (act.type === 'set_workload') {
+    const { data: current } = await admin
+      .from('scale_setup_configs')
+      .select('id, answers, version')
+      .eq('unit_id', unitId)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    const baseAnswers = setupAnswersSchema.parse(current?.answers || {});
+    const nextModel = act.model ?? baseAnswers.model;
+    const nextWeekly = Math.max(60, Math.min(3600, Math.round(act.weekly_hours * 60)));
+    const defaultDaily =
+      nextModel === '12x36'
+        ? 720
+        : nextModel === '4x3'
+          ? Math.round(nextWeekly / 4)
+          : nextModel === '6x1'
+            ? Math.min(480, Math.round(nextWeekly / 6))
+            : Math.round(nextWeekly / 5);
+    const nextDaily = Math.max(60, Math.min(720, Math.round((act.daily_hours ? act.daily_hours * 60 : defaultDaily))));
+    const rebalanced = rebalanceShiftsForWorkload(baseAnswers.shifts, baseAnswers.daily_minutes, nextDaily);
+
+    const nextConfigs = { ...baseAnswers.employees_config };
+    for (const [empId, cfg] of Object.entries(nextConfigs)) {
+      if (Math.round(cfg.weekly_hours * 60) === baseAnswers.weekly_minutes) {
+        nextConfigs[empId] = {
+          ...cfg,
+          daily_hours: Math.round((nextDaily / 60) * 100) / 100,
+          weekly_hours: Math.round((nextWeekly / 60) * 100) / 100,
+        };
+      }
+    }
+
+    const nextAnswers = setupAnswersSchema.parse({
+      ...baseAnswers,
+      model: nextModel,
+      daily_minutes: nextDaily,
+      weekly_minutes: nextWeekly,
+      shifts: rebalanced.shifts,
+      employees_config: nextConfigs,
+    });
+
+    if (current) {
+      const { error: updErr } = await admin
+        .from('scale_setup_configs')
+        .update({ answers: nextAnswers })
+        .eq('id', current.id)
+        .eq('version', current.version);
+      if (updErr) return 'Não foi possível salvar a jornada.';
+    } else {
+      const { error: insErr } = await admin
+        .from('scale_setup_configs')
+        .insert({ company_id: companyId, unit_id: unitId, answers: nextAnswers, step: 1, status: 'draft' });
+      if (insErr) return 'Não foi possível criar a configuração de jornada.';
+    }
+    const rebalanceMsg = rebalanced.adjustedCount > 0 ? ` (${rebalanced.adjustedCount} turno(s) reajustado(s) automaticamente)` : '';
+    return `Jornada atualizada para ${act.weekly_hours}h/sem (${Math.round((nextDaily / 60) * 100) / 100}h/dia · modelo ${nextModel})${rebalanceMsg}.`;
+  }
+
+  if (act.type === 'set_operating_schedule') {
+    const { data: current } = await admin
+      .from('scale_setup_configs')
+      .select('id, answers, version')
+      .eq('unit_id', unitId)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    const baseAnswers = setupAnswersSchema.parse(current?.answers || {});
+    const byDay = new Map(act.days.map((d) => [d.day, d]));
+    const normalizedDays = [0, 1, 2, 3, 4, 5, 6].map((day) => {
+      const row = byDay.get(day);
+      if (row) return row;
+      return { day, enabled: false, intervals: [{ start: baseAnswers.opening_time || '08:00', end: baseAnswers.closing_time || '18:00' }] };
+    });
+    const enabledDays = normalizedDays.filter((d) => d.enabled).map((d) => d.day);
+    const sectorName = act.sector?.trim();
+
+    let nextAnswers;
+    if (sectorName) {
+      const sectors = baseAnswers.sectors.includes(sectorName) ? baseAnswers.sectors : [...baseAnswers.sectors, sectorName];
+      const mergedOperatingDays = Array.from(new Set([...baseAnswers.operating_days, ...enabledDays])).sort((a, b) => a - b);
+      nextAnswers = setupAnswersSchema.parse({
+        ...baseAnswers,
+        sectors,
+        operating_days: mergedOperatingDays,
+        sector_schedules: { ...(baseAnswers.sector_schedules || {}), [sectorName]: normalizedDays },
+      });
+    } else {
+      const firstOpen = normalizedDays.find((d) => d.enabled);
+      nextAnswers = setupAnswersSchema.parse({
+        ...baseAnswers,
+        operating_days: enabledDays.length ? enabledDays : baseAnswers.operating_days,
+        operating_schedule: normalizedDays,
+        opening_time: firstOpen?.intervals[0]?.start ?? baseAnswers.opening_time,
+        closing_time: firstOpen?.intervals[firstOpen.intervals.length - 1]?.end === '24:00' ? '23:59' : (firstOpen?.intervals[firstOpen.intervals.length - 1]?.end ?? baseAnswers.closing_time),
+      });
+    }
+
+    if (current) {
+      const { error: updErr } = await admin
+        .from('scale_setup_configs')
+        .update({ answers: nextAnswers })
+        .eq('id', current.id)
+        .eq('version', current.version);
+      if (updErr) return 'Não foi possível salvar o horário de funcionamento.';
+    } else {
+      const { error: insErr } = await admin
+        .from('scale_setup_configs')
+        .insert({ company_id: companyId, unit_id: unitId, answers: nextAnswers, step: 1, status: 'draft' });
+      if (insErr) return 'Não foi possível criar a configuração de horários.';
+    }
+    return sectorName
+      ? `Horário de funcionamento do setor "${sectorName}" atualizado (${enabledDays.length} dia(s) ativo(s)).`
+      : `Horário de funcionamento da unidade atualizado (${enabledDays.length} dia(s) ativo(s)).`;
   }
 
   return 'Ação não suportada.';

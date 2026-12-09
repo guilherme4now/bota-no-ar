@@ -120,6 +120,8 @@ Explique o motivo de cada alerta e ofereça a próxima ação prática.
   3. Definir segmento: [[SCALE_ACTION:{"type":"set_segment","segment":"padaria"}]] (padaria, restaurante, supermercado, loja, farmacia, geral).
   4. Adicionar turno: [[SCALE_ACTION:{"type":"add_shift","name":"Manhã","sector":"Balcão","start":"06:00","end":"14:48","pause":60}]]
   5. Folga fixa: [[SCALE_ACTION:{"type":"set_rest_days","employee_name":"Nome","days":[6]}]] (0=Seg a 6=Dom).
+  6. Jornada e modelo: [[SCALE_ACTION:{"type":"set_workload","weekly_hours":40,"daily_hours":8,"model":"5x2"}]] (40h, 42h, 44h; modelos: 5x2, 6x1, 12x36, 4x3, flexible).
+  7. Horário de funcionamento (unidade ou setor): [[SCALE_ACTION:{"type":"set_operating_schedule","sector":"Cozinha","days":[{"day":0,"enabled":true,"intervals":[{"start":"05:00","end":"14:00"}]}]}]] (omitir "sector" para horário geral da unidade; 0=Seg a 6=Dom).
   Nunca diga que gravou sem emitir a tag após o SIM.
 
 LIMITES:

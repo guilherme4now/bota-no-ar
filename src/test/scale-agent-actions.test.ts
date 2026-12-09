@@ -107,4 +107,64 @@ describe('processScaleAgentActions', () => {
     const shiftId = savedPayload?.answers?.shifts?.[0]?.id;
     expect(savedPayload?.answers?.coverage?.filter((c) => c.shift_id === shiftId)).toHaveLength(5);
   });
+
+  it('registers set_workload (40h with auto-rebalance) and set_operating_schedule (per-sector) through assistant chat', async () => {
+    const savedPayloads: Array<{ answers?: Record<string, unknown> }> = [];
+    let currentAnswers: Record<string, unknown> = {
+      operating_days: [0, 1, 2, 3, 4],
+      daily_minutes: 528,
+      weekly_minutes: 2640,
+      sectors: ['Balcão'],
+      shifts: [
+        { id: '33333333-3333-4333-8333-333333333333', name: 'Comercial', sector: 'Balcão', start: '08:00', end: '17:48', pause: 60 },
+      ],
+      coverage: [],
+    };
+    const admin = {
+      from(table: string) {
+        if (table === 'company_units') {
+          const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { id: unitB }, error: null }) };
+          return chain;
+        }
+        if (table === 'scale_setup_configs') {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            is: () => chain,
+            maybeSingle: async () => ({ data: { id: 'cfg-1', version: 1, answers: currentAnswers }, error: null }),
+            update: (payload: { answers?: Record<string, unknown> }) => {
+              savedPayloads.push(payload);
+              if (payload.answers) currentAnswers = payload.answers;
+              const u = { eq: () => u, then: (resolve: (v: { error: null }) => unknown) => Promise.resolve({ error: null }).then(resolve) };
+              return u;
+            },
+          };
+          return chain;
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+
+    const reply1 = await processScaleAgentActions(
+      admin,
+      companyId,
+      true,
+      'Atualizando.\n[[SCALE_ACTION:{"type":"set_workload","weekly_hours":40,"daily_hours":8,"model":"5x2"}]]',
+      unitB,
+    );
+    expect(reply1).toContain('Jornada atualizada para 40h/sem');
+    expect(savedPayloads[0]?.answers?.['weekly_minutes']).toBe(2400);
+    expect((savedPayloads[0]?.answers?.['shifts'] as Array<{ end: string }>)[0]?.end).toBe('17:00');
+
+    const reply2 = await processScaleAgentActions(
+      admin,
+      companyId,
+      true,
+      'Salvando horário da cozinha.\n[[SCALE_ACTION:{"type":"set_operating_schedule","sector":"Cozinha","days":[{"day":0,"enabled":true,"intervals":[{"start":"05:00","end":"14:00"}]}]}]]',
+      unitB,
+    );
+    expect(reply2).toContain('Horário de funcionamento do setor "Cozinha" atualizado');
+    const secSched = savedPayloads[1]?.answers?.['sector_schedules'] as Record<string, unknown[]>;
+    expect(secSched?.['Cozinha']).toHaveLength(7);
+  });
 });

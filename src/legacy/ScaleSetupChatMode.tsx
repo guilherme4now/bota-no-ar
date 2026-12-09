@@ -298,9 +298,33 @@ export default function ScaleSetupChatMode({
     return nextShifts;
   }
 
+  function buildEmployeeConfigs(ids: string[]): SetupAnswers['employees_config'] {
+    const nextConfigs = { ...answers.employees_config };
+    const regime = defaultRegimeFor(answers);
+    const defaultSector = answers.sectors[0] || 'Geral';
+    const dailyHours = Math.round((answers.daily_minutes / 60) * 100) / 100;
+    const weeklyHours = Math.round((answers.weekly_minutes / 60) * 100) / 100;
+    for (const id of ids) {
+      if (!nextConfigs[id]) {
+        nextConfigs[id] = {
+          sector: defaultSector,
+          regime,
+          daily_hours: dailyHours,
+          weekly_hours: weeklyHours,
+        };
+      }
+    }
+    return nextConfigs;
+  }
+
   async function selectAllEmployees() {
     const allIds = employees.map((e) => e.id);
-    const updated: SetupAnswers = { ...answers, employee_ids: allIds, employee_shifts: buildLinkedShifts(allIds) };
+    const updated: SetupAnswers = {
+      ...answers,
+      employee_ids: allIds,
+      employee_shifts: buildLinkedShifts(allIds),
+      employees_config: buildEmployeeConfigs(allIds),
+    };
     onChange(updated);
     if (!(await onSaveNow(updated, 3))) return;
     pushMessages(
@@ -340,6 +364,8 @@ export default function ScaleSetupChatMode({
         await applyWorkload(raw, 2520, 504, rest);
       } else if (q.includes('36')) {
         await applyWorkload(raw, 2160, 432, rest);
+      } else if (q.includes('compens') || q.includes('9h')) {
+        await applyWorkload(raw, 2640, 540, rest);
       } else {
         await applyWorkload(raw, 2640, 528, rest);
       }
@@ -365,7 +391,12 @@ export default function ScaleSetupChatMode({
       try {
         const createdIds = await onCreateEmployees(names);
         const merged = Array.from(new Set([...answers.employee_ids, ...createdIds]));
-        const updated: SetupAnswers = { ...answers, employee_ids: merged, employee_shifts: buildLinkedShifts(merged) };
+        const updated: SetupAnswers = {
+          ...answers,
+          employee_ids: merged,
+          employee_shifts: buildLinkedShifts(merged),
+          employees_config: buildEmployeeConfigs(merged),
+        };
         onChange(updated);
         if (!(await onSaveNow(updated, 3))) return;
         pushMessages(
@@ -493,10 +524,10 @@ export default function ScaleSetupChatMode({
             <Button variant="outline"
               type="button"
               disabled={saving}
-              onClick={() => void applyWorkload('44h/sem (8h48/dia) · CLT padrão', 2640, 528, 'suggest')}
+              onClick={() => void applyWorkload('40h/sem (8h/dia) · 5x2 padrão', 2400, 480, 'suggest')}
               className="rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
             >
-              44h/sem · 8h48/dia (CLT atual)
+              40h/sem · 8h/dia (5x2 padrão)
             </Button>
             <Button variant="outline"
               type="button"
@@ -509,10 +540,18 @@ export default function ScaleSetupChatMode({
             <Button variant="outline"
               type="button"
               disabled={saving}
-              onClick={() => void applyWorkload('40h/sem (8h/dia) · Meta 5x2', 2400, 480, 'suggest')}
+              onClick={() => void applyWorkload('44h/sem (8h48/dia) · CLT padrão', 2640, 528, 'suggest')}
               className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
-              40h/sem · 8h/dia (5x2 padrão)
+              44h/sem · 8h48/dia (CLT atual)
+            </Button>
+            <Button variant="outline"
+              type="button"
+              disabled={saving}
+              onClick={() => void applyWorkload('44h/sem (até 9h/dia) · Compensada', 2640, 540, 'suggest')}
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
+            >
+              44h/sem · até 9h/dia (Compensada)
             </Button>
           </div>
         )}

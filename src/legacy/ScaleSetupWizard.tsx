@@ -8,15 +8,20 @@ import {
   defaultPrimaryShiftId,
   setupAnswersSchema,
   shiftDurationDetails,
+  type DayOperatingSchedule,
   type SetupAnswers,
   type SetupConfig,
 } from '@/lib/scale-setup';
 import {
+  defaultIntervalsFromLegacy,
   estimateMinimumTeamSize,
   formatCompactOperatingSummary,
   formatEngineHoursMinutes,
+  rebalanceShiftsForWorkload,
   resolveOperatingSchedule,
 } from '@/lib/scale-operating-engine';
+import { getSegmentPreset } from '@/lib/scale-segments';
+import { readLatestScaleOnboardingSeed } from '@/lib/onboarding/onboarding-modules';
 import { diagnoseScaleFeasibility } from '@/lib/scale-feasibility';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { apiFetch } from './lib/api';
@@ -125,8 +130,59 @@ interface SetupSessionProps extends ScaleSetupWizardProps {
 
 function buildInitialAnswers(initial: SetupConfig | null): SetupAnswers {
   // Se já existe rascunho/configuração salva para ESTA empresa/unidade, carrega exatamente ela.
-  // Se for uma nova empresa/unidade, inicia 100% limpa para nunca misturar segmentos de outra empresa.
   if (initial?.answers) return setupAnswersSchema.parse(initial.answers);
+
+  // Para uma unidade nova, reaproveita segmento e jornada (40h/42h/44h) escolhidos no Onboarding da Aline, se houver.
+  const seed = readLatestScaleOnboardingSeed();
+  if (seed) {
+    const preset = getSegmentPreset(seed.segmentId);
+    const baseDaily = Math.round(preset.cctGuidelines.dailyHours * 60);
+    const rawShifts = preset.suggestedShifts.map((s) => ({
+      id: crypto.randomUUID(),
+      name: s.name,
+      sector: s.sector,
+      start: s.start,
+      end: s.end,
+      pause: s.pause,
+    }));
+    const { shifts } = rebalanceShiftsForWorkload(rawShifts, baseDaily, seed.dailyMinutes);
+    const coverage = shifts.flatMap((s) =>
+      preset.defaultOperatingDays.map((day) => ({ day, shift_id: s.id, minimum: 1, ideal: 1 })),
+    );
+    const intervals = defaultIntervalsFromLegacy({
+      opening_time: preset.defaultOpening,
+      closing_time: preset.defaultClosing,
+      lunch_break_enabled: preset.closesForLunch,
+      lunch_break_start: preset.defaultLunchStart || '12:00',
+      lunch_break_end: preset.defaultLunchEnd || '13:00',
+    });
+    const operating_schedule: DayOperatingSchedule[] = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+      day,
+      enabled: preset.defaultOperatingDays.includes(day),
+      intervals: intervals.map((iv) => ({ ...iv })),
+    }));
+    return setupAnswersSchema.parse({
+      model: '5x2',
+      segment: preset.id,
+      opening_time: preset.defaultOpening,
+      closing_time: preset.defaultClosing,
+      operating_days: preset.defaultOperatingDays,
+      operating_schedule,
+      holidays: preset.defaultHolidays,
+      lunch_break_enabled: preset.closesForLunch,
+      lunch_break_start: preset.defaultLunchStart || '12:00',
+      lunch_break_end: preset.defaultLunchEnd || '13:00',
+      peak_hours_start: preset.peakHours.start,
+      peak_hours_end: preset.peakHours.end,
+      sectors: preset.sectors,
+      jobs: preset.jobs,
+      shifts,
+      coverage,
+      daily_minutes: seed.dailyMinutes,
+      weekly_minutes: seed.weeklyMinutes,
+    });
+  }
+
   return setupAnswersSchema.parse({});
 }
 
