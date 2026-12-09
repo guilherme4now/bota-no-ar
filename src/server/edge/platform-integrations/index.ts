@@ -1,11 +1,12 @@
 // @ts-nocheck
 import { Deno } from "../_shim";
 import { createClient } from "../_shim";
+import { corsHeadersFor } from "../_cors";
 
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+  Vary: "Origin",
 };
 
 const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
@@ -63,7 +64,7 @@ async function integrationStatus(): Promise<IntegrationStatus[]> {
 }
 
 export const handler = (async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
+  if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeadersFor(req) });
 
   try {
     if (req.method !== "GET") return respond({ error: "Method not allowed" }, 405);

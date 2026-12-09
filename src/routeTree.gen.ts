@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as PrivacidadeRouteImport } from './routes/privacidade'
 import { Route as ProtegeRouteImport } from './routes/protege'
 import { Route as TermosRouteImport } from './routes/termos'
+import { Route as ApiPublicHealthRouteImport } from './routes/api/public/health'
 import { Route as ApiPublicFnSplatRouteImport } from './routes/api/public/fn/$'
 import { Route as ApiPublicPixWebhookRouteImport } from './routes/api/public/pix/webhook'
 import { Route as ApiPublicStripeWebhookRouteImport } from './routes/api/public/stripe/webhook'
@@ -37,6 +38,11 @@ const TermosRoute = TermosRouteImport.update({
   path: '/termos',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicHealthRoute = ApiPublicHealthRouteImport.update({
+  id: '/api/public/health',
+  path: '/api/public/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicFnSplatRoute = ApiPublicFnSplatRouteImport.update({
   id: '/api/public/fn/$',
   path: '/api/public/fn/$',
@@ -58,6 +64,7 @@ export interface FileRoutesByFullPath {
   '/privacidade': typeof PrivacidadeRoute
   '/protege': typeof ProtegeRoute
   '/termos': typeof TermosRoute
+  '/api/public/health': typeof ApiPublicHealthRoute
   '/api/public/fn/$': typeof ApiPublicFnSplatRoute
   '/api/public/pix/webhook': typeof ApiPublicPixWebhookRoute
   '/api/public/stripe/webhook': typeof ApiPublicStripeWebhookRoute
@@ -67,6 +74,7 @@ export interface FileRoutesByTo {
   '/privacidade': typeof PrivacidadeRoute
   '/protege': typeof ProtegeRoute
   '/termos': typeof TermosRoute
+  '/api/public/health': typeof ApiPublicHealthRoute
   '/api/public/fn/$': typeof ApiPublicFnSplatRoute
   '/api/public/pix/webhook': typeof ApiPublicPixWebhookRoute
   '/api/public/stripe/webhook': typeof ApiPublicStripeWebhookRoute
@@ -77,6 +85,7 @@ export interface FileRoutesById {
   '/privacidade': typeof PrivacidadeRoute
   '/protege': typeof ProtegeRoute
   '/termos': typeof TermosRoute
+  '/api/public/health': typeof ApiPublicHealthRoute
   '/api/public/fn/$': typeof ApiPublicFnSplatRoute
   '/api/public/pix/webhook': typeof ApiPublicPixWebhookRoute
   '/api/public/stripe/webhook': typeof ApiPublicStripeWebhookRoute
@@ -88,6 +97,7 @@ export interface FileRouteTypes {
     | '/privacidade'
     | '/protege'
     | '/termos'
+    | '/api/public/health'
     | '/api/public/fn/$'
     | '/api/public/pix/webhook'
     | '/api/public/stripe/webhook'
@@ -97,6 +107,7 @@ export interface FileRouteTypes {
     | '/privacidade'
     | '/protege'
     | '/termos'
+    | '/api/public/health'
     | '/api/public/fn/$'
     | '/api/public/pix/webhook'
     | '/api/public/stripe/webhook'
@@ -106,6 +117,7 @@ export interface FileRouteTypes {
     | '/privacidade'
     | '/protege'
     | '/termos'
+    | '/api/public/health'
     | '/api/public/fn/$'
     | '/api/public/pix/webhook'
     | '/api/public/stripe/webhook'
@@ -116,6 +128,7 @@ export interface RootRouteChildren {
   PrivacidadeRoute: typeof PrivacidadeRoute
   ProtegeRoute: typeof ProtegeRoute
   TermosRoute: typeof TermosRoute
+  ApiPublicHealthRoute: typeof ApiPublicHealthRoute
   ApiPublicFnSplatRoute: typeof ApiPublicFnSplatRoute
   ApiPublicPixWebhookRoute: typeof ApiPublicPixWebhookRoute
   ApiPublicStripeWebhookRoute: typeof ApiPublicStripeWebhookRoute
@@ -151,6 +164,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TermosRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/health': {
+      id: '/api/public/health'
+      path: '/api/public/health'
+      fullPath: '/api/public/health'
+      preLoaderRoute: typeof ApiPublicHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/fn/$': {
       id: '/api/public/fn/$'
       path: '/api/public/fn/$'
@@ -180,6 +200,7 @@ const rootRouteChildren: RootRouteChildren = {
   PrivacidadeRoute: PrivacidadeRoute,
   ProtegeRoute: ProtegeRoute,
   TermosRoute: TermosRoute,
+  ApiPublicHealthRoute: ApiPublicHealthRoute,
   ApiPublicFnSplatRoute: ApiPublicFnSplatRoute,
   ApiPublicPixWebhookRoute: ApiPublicPixWebhookRoute,
   ApiPublicStripeWebhookRoute: ApiPublicStripeWebhookRoute,

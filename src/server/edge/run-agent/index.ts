@@ -10,11 +10,12 @@ import { processScaleAgentActions } from '../shared/scale-agent-actions';
 import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
 import { LEGAL_BASE_UPDATED_AT } from '../../../lib/scale/scale-transition-rules';
 import { routeSmartAiInference } from '../shared/smart-ai-router';
+import { corsHeadersFor } from '../_cors';
 
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+  Vary: "Origin",
 };
 
 function json(body: Record<string, unknown>, status = 200): Response {
@@ -209,7 +210,7 @@ async function releaseClaim(requestId: string) {
 
 export const handler = (async (req: Request) => {
   if (req.method === "OPTIONS") {
-    return new Response(null, { status: 200, headers: corsHeaders });
+    return new Response(null, { status: 200, headers: corsHeadersFor(req, "GET, POST, OPTIONS") });
   }
 
   let claimedRequestId = "";

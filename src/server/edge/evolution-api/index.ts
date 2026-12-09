@@ -1,8 +1,8 @@
 // @ts-nocheck
 import { Deno } from "../_shim";
+import { corsHeadersFor } from "../_cors";
 import {
   authenticate,
-  corsHeaders,
   getAdminClient,
   HttpError,
   log,
@@ -40,7 +40,7 @@ async function route(req: Request): Promise<Response> {
 }
 
 export const handler = (async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
+  if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeadersFor(req) });
   try {
     return await route(req);
   } catch (error) {

@@ -3,9 +3,9 @@ import { Deno } from "../_shim";
 import { createClient } from "../_shim";
 
 export const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+  Vary: "Origin",
 };
 
 const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };

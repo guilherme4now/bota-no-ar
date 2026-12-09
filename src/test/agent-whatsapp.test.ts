@@ -73,6 +73,8 @@ function testClient(): AdminClient {
         select: () => chain,
         like: () => chain,
         eq: () => chain,
+        neq: () => chain,
+        not: () => chain,
         is: () => chain,
         gte: () => chain,
         order: () => chain,

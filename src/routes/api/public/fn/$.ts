@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { withCors } from "@/server/edge/_cors";
 
 // Hosts the original AtentAI backend functions. Each function verifies the caller itself
 // (user token, or a signed token for the WhatsApp webhook), so this prefix is safe to expose.
@@ -15,9 +16,10 @@ const loaders: Record<string, () => Promise<{ handler: Handler }>> = {
 async function dispatch({ request, params }: { request: Request; params: { _splat?: string } }) {
   const name = (params._splat ?? "").split("/")[0] ?? "";
   const load = loaders[name];
-  if (!load) return Response.json({ error: "Not found" }, { status: 404 });
+  if (!load) return withCors(Response.json({ error: "Not found" }, { status: 404 }), request);
   const { handler } = await load();
-  return handler(request);
+  const res = await handler(request);
+  return withCors(res, request);
 }
 
 export const Route = createFileRoute("/api/public/fn/$")({

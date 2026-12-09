@@ -56,19 +56,25 @@ export const Route = createFileRoute('/api/public/stripe/webhook')({
         }
 
         const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
-        // Idempotency check
+        // Strict idempotency check: duplicate (23505) returns 200, unexpected DB error returns 500 so Stripe retries safely.
         const { error: claimErr } = await supabaseAdmin
           .from('stripe_webhook_events' as never)
           .insert({
             event_id: event.id,
             event_type: event.type,
             payload: event.data?.object ?? null,
-          } as never)
-          .then((r) => r, () => ({ error: null }));
+          } as never);
 
-        if ((claimErr as { code?: string } | null)?.code === '23505') {
-          return new Response(JSON.stringify({ received: true, duplicate: true }), {
-            status: 200,
+        if (claimErr) {
+          if ((claimErr as { code?: string }).code === '23505') {
+            return new Response(JSON.stringify({ received: true, duplicate: true }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          console.error('[stripe-webhook] idempotency claim failed', { eventId: event.id, code: claimErr.code, message: claimErr.message });
+          return new Response(JSON.stringify({ error: 'Webhook persistence unavailable' }), {
+            status: 500,
             headers: { 'Content-Type': 'application/json' },
           });
         }
@@ -79,27 +85,40 @@ export const Route = createFileRoute('/api/public/stripe/webhook')({
           const userId = String(meta.user_id || session?.client_reference_id || '');
 
           if (userId && meta.kind === 'token_pack') {
-            const tokens = Math.max(0, Number(meta.tokens || 0));
+            const tokens = Math.max(0, Math.round(Number(meta.tokens || 0)));
             if (tokens > 0) {
-              const { data: current } = await supabaseAdmin
-                .from('user_token_balances' as never)
-                .select('balance_tokens')
-                .eq('user_id', userId)
-                .maybeSingle()
-                .then((r) => r, () => ({ data: null }));
-
-              const nextBalance = Number((current as any)?.balance_tokens ?? 0) + tokens;
-              await supabaseAdmin
-                .from('user_token_balances' as never)
-                .upsert({ user_id: userId, balance_tokens: nextBalance } as never, { onConflict: 'user_id' });
-
-              await supabaseAdmin.from('token_ledger' as never).insert({
-                user_id: userId,
-                kind: 'recharge',
-                tokens,
-                balance_after: nextBalance,
-                note: `Stripe Checkout (${meta.pack_id || 'pacote'}) · ${session.id}`,
-              } as never);
+              const note = `Stripe Checkout (${meta.pack_id || 'pacote'}) · ${session.id}`;
+              const { error: rpcErr } = await supabaseAdmin.rpc('admin_recharge_tokens', {
+                p_user: userId,
+                p_tokens: tokens,
+                p_note: note,
+              });
+              if (rpcErr) {
+                const { data: current, error: readErr } = await supabaseAdmin
+                  .from('user_token_balances' as never)
+                  .select('balance_tokens')
+                  .eq('user_id', userId)
+                  .maybeSingle();
+                if (readErr) {
+                  console.error('[stripe-webhook] token balance read failed', { eventId: event.id, message: readErr.message });
+                  return new Response(JSON.stringify({ error: 'Token credit failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+                }
+                const nextBalance = Number((current as any)?.balance_tokens ?? 0) + tokens;
+                const { error: upErr } = await supabaseAdmin
+                  .from('user_token_balances' as never)
+                  .upsert({ user_id: userId, balance_tokens: nextBalance } as never, { onConflict: 'user_id' });
+                if (upErr) {
+                  console.error('[stripe-webhook] token balance upsert failed', { eventId: event.id, message: upErr.message });
+                  return new Response(JSON.stringify({ error: 'Token credit failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+                }
+                await supabaseAdmin.from('token_ledger' as never).insert({
+                  user_id: userId,
+                  kind: 'recharge',
+                  tokens,
+                  balance_after: nextBalance,
+                  note,
+                } as never);
+              }
             }
           }
 

@@ -6,11 +6,12 @@ import { handleScaleCrm } from '../shared/scale-crm';
 import { handleScaleSetup } from '../shared/scale-setup';
 import { handleScalePlanning } from '../shared/scale-planning-api';
 import { handleScaleVacations } from '../shared/scale-vacations-api';
+import { corsHeadersFor } from '../_cors';
 
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+  Vary: "Origin",
 };
 
 const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
@@ -1660,7 +1661,7 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
 }
 
 export const handler = (async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
+  if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeadersFor(req) });
   try {
     const context = await authenticate(req);
     return await handle(context, req);
