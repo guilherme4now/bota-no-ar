@@ -313,4 +313,43 @@ describe('Onda 1 UX guards in ScaleSetupFields', () => {
     expect(screen.getByText('2/2 definida(s)')).toBeInTheDocument();
     expect(latest.fixed_rest_days[empId]).toEqual([5, 6]);
   });
+
+  it('opens inline shift editor directly inside the clicked shift card and saves changes', () => {
+    let latest: SetupAnswers = buildSampleAnswers();
+    function Harness() {
+      const [answers, setAnswers] = useState<SetupAnswers>(latest);
+      return (
+        <ScaleSetupFields
+          step={2}
+          answers={answers}
+          employees={sampleEmployees}
+          onChange={(next) => {
+            latest = next;
+            setAnswers(next);
+          }}
+          onCrm={vi.fn()}
+          onPreference={vi.fn()}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    const editBtn = screen.getByRole('button', { name: 'Editar turno Portaria Manhã' });
+    fireEvent.click(editBtn);
+
+    const inlineEditor = screen.getByLabelText('Editando turno Portaria Manhã');
+    const nameInput = inlineEditor.querySelector('input[maxlength="80"]') as HTMLInputElement;
+    const timeInputs = inlineEditor.querySelectorAll('input[type="time"]');
+    expect(nameInput.value).toBe('Portaria Manhã');
+    fireEvent.change(nameInput, { target: { value: 'Portaria Dia' } });
+    fireEvent.change(timeInputs[0]!, { target: { value: '07:00' } });
+    fireEvent.change(timeInputs[1]!, { target: { value: '19:00' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar alterações do turno/i }));
+
+    expect(screen.queryByLabelText('Editando turno Portaria Manhã')).not.toBeInTheDocument();
+    const updated = latest.shifts.find((s) => s.id === shift2);
+    expect(updated).toMatchObject({ name: 'Portaria Dia', start: '07:00', end: '19:00' });
+  });
 });

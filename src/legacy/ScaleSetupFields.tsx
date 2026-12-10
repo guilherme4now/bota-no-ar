@@ -1010,8 +1010,21 @@ function Names({ label, values, onChange }: { label: string; values: string[]; o
   );
 }
 
-function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
+function ShiftInput({
+  answers,
+  onChange,
+}: {
+  answers: SetupAnswers;
+  onChange: (a: SetupAnswers) => void;
+}) {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState({
+    name: '',
+    sector: answers.sectors[0] || '',
+    start: '08:00',
+    end: '17:00',
+    pauseStr: '60',
+  });
   const [draft, setDraft] = useState({
     name: '',
     sector: answers.sectors[0] || '',
@@ -1025,9 +1038,20 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
   const draftDetails = shiftDurationDetails(draft.start, draft.end, pauseNum);
   const minutes = draftDetails.clockMinutes;
 
+  const editEffectiveSector = answers.sectors.includes(editDraft.sector) ? editDraft.sector : answers.sectors[0] || '';
+  const editPauseNum = Math.max(0, Math.min(240, parseInt(editDraft.pauseStr, 10) || 0));
+  const editDetails = shiftDurationDetails(editDraft.start, editDraft.end, editPauseNum);
+  const editMinutes = editDetails.clockMinutes;
+
+  const openDaySet = new Set(answers.operating_days);
+
   function startEdit(s: SetupAnswers['shifts'][number]) {
+    if (editingId === s.id) {
+      cancelEdit();
+      return;
+    }
     setEditingId(s.id);
-    setDraft({
+    setEditDraft({
       name: s.name,
       sector: s.sector,
       start: s.start,
@@ -1038,29 +1062,30 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
 
   function cancelEdit() {
     setEditingId(null);
-    setDraft({
-      name: '',
-      sector: answers.sectors[0] || '',
-      start: '08:00',
-      end: '17:00',
-      pauseStr: '60',
-    });
   }
 
-  function saveDraft() {
+  function saveInlineEdit() {
+    if (!editingId || !editDraft.name.trim() || !editEffectiveSector || editMinutes <= 0) return;
+    onChange({
+      ...answers,
+      shifts: answers.shifts.map((s) =>
+        s.id === editingId
+          ? {
+              ...s,
+              name: editDraft.name.trim(),
+              sector: editEffectiveSector,
+              start: editDraft.start,
+              end: editDraft.end,
+              pause: editPauseNum,
+            }
+          : s,
+      ),
+    });
+    cancelEdit();
+  }
+
+  function saveNewShift() {
     if (!draft.name.trim() || !effectiveSector || minutes <= 0) return;
-    if (editingId) {
-      onChange({
-        ...answers,
-        shifts: answers.shifts.map((s) =>
-          s.id === editingId
-            ? { ...s, name: draft.name.trim(), sector: effectiveSector, start: draft.start, end: draft.end, pause: pauseNum }
-            : s,
-        ),
-      });
-      cancelEdit();
-      return;
-    }
     const newId = crypto.randomUUID();
     const newShift = { id: newId, name: draft.name.trim(), sector: effectiveSector, start: draft.start, end: draft.end, pause: pauseNum };
     const sched = resolveOperatingSchedule(answers);
@@ -1083,106 +1108,220 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
       {answers.shifts.map((s) => {
         const details = shiftDurationDetails(s.start, s.end, s.pause);
         const isEditingThis = editingId === s.id;
+        const weeklySlots = answers.coverage
+          .filter((r) => r.shift_id === s.id && openDaySet.has(r.day))
+          .reduce((acc, r) => acc + r.minimum, 0);
+        const linkedCount = answers.employee_ids.filter((empId) =>
+          resolveEmployeeShiftIds(answers, empId).includes(s.id),
+        ).length;
         return (
           <div
             className={cn(
-              'flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5',
+              'rounded-lg border px-3 py-2.5 space-y-3',
               isEditingThis ? 'border-primary bg-primary/5' : 'border-border bg-card',
             )}
             key={s.id}
           >
-            <span>
-              <strong>{s.name}</strong> · {s.sector}
-              {details.isNight && (
-                <span className="ml-2 inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
-                  <Moon className="h-3 w-3" />
-                  Noturno{details.crossesMidnight ? ' · Meia-noite' : ''}
-                </span>
-              )}
-              <small className="block text-muted-foreground">
-                {s.start}–{s.end}
-                {details.crossesMidnight ? ' (dia seguinte)' : ''} · {s.pause} min de intervalo ·{' '}
-                {details.isNight ? (
-                  <>
-                    {formatHoursMinutes(details.clockMinutes)} no relógio ·{' '}
-                    <strong className="font-medium text-foreground">
-                      {formatHoursMinutes(details.cltEquivalentMinutes)} equiv. CLT Art. 73 §1º (52m30s)
-                    </strong>
-                  </>
-                ) : (
-                  `${formatHoursMinutes(details.clockMinutes)} de trabalho`
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0">
+                <strong>{s.name}</strong> · {s.sector}
+                {details.isNight && (
+                  <span className="ml-2 inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+                    <Moon className="h-3 w-3" />
+                    Noturno{details.crossesMidnight ? ' · Meia-noite' : ''}
+                  </span>
                 )}
-              </small>
-            </span>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                title={`Editar turno ${s.name}`}
-                aria-label={`Editar turno ${s.name}`}
-                onClick={() => startEdit(s)}
-              >
-                <Pencil className="h-4 w-4 text-primary" />
-              </Button>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                title={`Duplicar turno ${s.name}`}
-                aria-label={`Duplicar turno ${s.name}`}
-                onClick={() => {
-                  const copyId = crypto.randomUUID();
-                  const copyCov = answers.operating_days.map((day) => ({ day, shift_id: copyId, minimum: 1, ideal: 1 }));
-                  onChange({
-                    ...answers,
-                    shifts: [...answers.shifts, { ...s, id: copyId, name: `${s.name} (cópia)`.slice(0, 80) }],
-                    coverage: [...answers.coverage, ...copyCov],
-                  });
-                }}
-              >
-                <Copy className="h-4 w-4" />
-              </Button>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                title={`Remover turno ${s.name}`}
-                aria-label={`Remover turno ${s.name}`}
-                onClick={() => {
-                  if (editingId === s.id) cancelEdit();
-                  const nextEmployeeShifts: SetupAnswers['employee_shifts'] = {};
-                  for (const [empId, shiftIds] of Object.entries(answers.employee_shifts)) {
-                    const remaining = shiftIds.filter((id) => id !== s.id);
-                    if (remaining.length > 0) nextEmployeeShifts[empId] = remaining;
-                  }
-                  onChange({
-                    ...answers,
-                    shifts: answers.shifts.filter((x) => x.id !== s.id),
-                    coverage: answers.coverage.filter((c) => c.shift_id !== s.id),
-                    employee_shifts: nextEmployeeShifts,
-                  });
-                }}
-              >
-                <Trash2 className="h-4 w-4 text-destructive" />
-              </Button>
+                <small className="block text-muted-foreground">
+                  {s.start}–{s.end}
+                  {details.crossesMidnight ? ' (dia seguinte)' : ''} · {s.pause} min de intervalo ·{' '}
+                  {details.isNight ? (
+                    <>
+                      {formatHoursMinutes(details.clockMinutes)} no relógio ·{' '}
+                      <strong className="font-medium text-foreground">
+                        {formatHoursMinutes(details.cltEquivalentMinutes)} equiv. CLT Art. 73 §1º (52m30s)
+                      </strong>
+                    </>
+                  ) : (
+                    `${formatHoursMinutes(details.clockMinutes)} de trabalho`
+                  )}
+                </small>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground tabular-nums">
+                    Cobertura: {weeklySlots} turno(s)/sem
+                  </span>
+                  {answers.employee_ids.length > 0 && (
+                    <span
+                      className={cn(
+                        'rounded px-1.5 py-0.5 tabular-nums',
+                        weeklySlots > 0 && linkedCount === 0
+                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 font-medium'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {linkedCount} colaborador(es) vinculado(s)
+                    </span>
+                  )}
+                </div>
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant={isEditingThis ? 'secondary' : 'ghost'}
+                  title={isEditingThis ? `Fechar edição de ${s.name}` : `Editar turno ${s.name}`}
+                  aria-label={`Editar turno ${s.name}`}
+                  aria-expanded={isEditingThis}
+                  onClick={() => startEdit(s)}
+                >
+                  <Pencil className="h-4 w-4 text-primary" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  title={`Duplicar turno ${s.name}`}
+                  aria-label={`Duplicar turno ${s.name}`}
+                  onClick={() => {
+                    const copyId = crypto.randomUUID();
+                    const copyCov = answers.operating_days.map((day) => ({ day, shift_id: copyId, minimum: 1, ideal: 1 }));
+                    onChange({
+                      ...answers,
+                      shifts: [...answers.shifts, { ...s, id: copyId, name: `${s.name} (cópia)`.slice(0, 80) }],
+                      coverage: [...answers.coverage, ...copyCov],
+                    });
+                  }}
+                >
+                  <Copy className="h-4 w-4" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  title={`Remover turno ${s.name}`}
+                  aria-label={`Remover turno ${s.name}`}
+                  onClick={() => {
+                    if (editingId === s.id) cancelEdit();
+                    const nextEmployeeShifts: SetupAnswers['employee_shifts'] = {};
+                    for (const [empId, shiftIds] of Object.entries(answers.employee_shifts)) {
+                      const remaining = shiftIds.filter((id) => id !== s.id);
+                      if (remaining.length > 0) nextEmployeeShifts[empId] = remaining;
+                    }
+                    onChange({
+                      ...answers,
+                      shifts: answers.shifts.filter((x) => x.id !== s.id),
+                      coverage: answers.coverage.filter((c) => c.shift_id !== s.id),
+                      employee_shifts: nextEmployeeShifts,
+                    });
+                  }}
+                >
+                  <Trash2 className="h-4 w-4 text-destructive" />
+                </Button>
+              </div>
             </div>
+
+            {isEditingThis && (
+              <div className="border-t border-primary/25 pt-3 space-y-3" aria-label={`Editando turno ${s.name}`}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block text-sm">
+                    Nome do turno
+                    <input
+                      maxLength={80}
+                      value={editDraft.name}
+                      onChange={(e) => setEditDraft({ ...editDraft, name: e.target.value })}
+                    />
+                  </label>
+                  <label className="block text-sm">
+                    Setor
+                    <select
+                      value={editEffectiveSector}
+                      onChange={(e) => setEditDraft({ ...editDraft, sector: e.target.value })}
+                    >
+                      {answers.sectors.map((sec) => (
+                        <option key={sec}>{sec}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="text-sm">
+                    Entrada
+                    <input
+                      type="time"
+                      value={editDraft.start}
+                      onChange={(e) => setEditDraft({ ...editDraft, start: e.target.value })}
+                    />
+                  </label>
+                  <label className="text-sm">
+                    Saída
+                    <input
+                      type="time"
+                      value={editDraft.end}
+                      onChange={(e) => setEditDraft({ ...editDraft, end: e.target.value })}
+                    />
+                  </label>
+                  <label className="text-sm">
+                    Intervalo (min)
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="60"
+                      value={editDraft.pauseStr}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+                        setEditDraft({ ...editDraft, pauseStr: digits.slice(0, 3) });
+                      }}
+                    />
+                  </label>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {editDetails.clockMinutes > 0 ? (
+                    editDetails.isNight ? (
+                      <>
+                        {formatHoursMinutes(editDetails.clockMinutes)} no relógio
+                        {editDetails.crossesMidnight ? ' · atravessa meia-noite' : ''} ·{' '}
+                        <strong className="font-medium text-foreground">
+                          {formatHoursMinutes(editDetails.cltEquivalentMinutes)} equiv. CLT Art. 73 §1º (52m30s)
+                        </strong>
+                      </>
+                    ) : (
+                      `${formatHoursMinutes(editDetails.clockMinutes)} de trabalho`
+                    )
+                  ) : (
+                    'Confira os horários e o intervalo.'
+                  )}
+                </p>
+                {editDetails.clockMinutes > 360 && editPauseNum < 60 && (
+                  <p role="alert" className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    Atenção (CLT Art. 71): jornadas acima de 6h líquidas exigem no mínimo 60 min de intervalo.
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!editDraft.name.trim() || !editEffectiveSector || editMinutes <= 0}
+                    onClick={saveInlineEdit}
+                  >
+                    <Check className="h-4 w-4 mr-1" /> Salvar alterações do turno
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={cancelEdit}>
+                    <X className="h-3.5 w-3.5 mr-1" /> Cancelar edição
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         );
       })}
 
-      {/* Add or Edit Shift Box */}
+      {/* Add Shift Box */}
       <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <strong className="text-sm text-foreground">
-            {editingId ? 'Editando turno selecionado' : 'Adicionar novo turno'}
-            <HelpTip text="Você pode criar quantos turnos quiser ou clicar no lápis acima para editar um turno existente (nome, setor, entrada, saída e intervalo em minutos)." />
+            Adicionar novo turno
+            <HelpTip text="Você pode criar quantos turnos precisar ou clicar no lápis de qualquer turno acima para editar nome, setor, entrada, saída e intervalo diretamente no card." />
           </strong>
-          {editingId && (
-            <Button type="button" variant="ghost" size="sm" onClick={cancelEdit}>
-              <X className="h-3.5 w-3.5 mr-1" /> Cancelar edição
-            </Button>
-          )}
         </div>
         <label className="block text-sm">
           Nome do turno
@@ -1254,9 +1393,9 @@ function ShiftInput({ answers, onChange }: { answers: SetupAnswers; onChange: (a
             Atenção (CLT Art. 71): jornadas de 4h a 6h exigem no mínimo 15 min de intervalo.
           </p>
         )}
-        <Button type="button" variant={editingId ? 'default' : 'outline'} disabled={!draft.name.trim() || !effectiveSector || minutes <= 0} onClick={saveDraft}>
-          {editingId ? <Check className="h-4 w-4 mr-1" /> : <Plus className="h-4 w-4 mr-1" />}
-          {editingId ? 'Salvar alterações do turno' : 'Adicionar turno'}
+        <Button type="button" variant="outline" disabled={!draft.name.trim() || !effectiveSector || minutes <= 0} onClick={saveNewShift}>
+          <Plus className="h-4 w-4 mr-1" />
+          Adicionar turno
         </Button>
       </div>
     </div>

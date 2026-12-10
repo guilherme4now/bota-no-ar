@@ -8,6 +8,7 @@ type Handler = (req: Request) => Response | Promise<Response>;
 const loaders: Record<string, () => Promise<{ handler: Handler }>> = {
   "atentai-api": () => import("@/server/edge/atentai-api/index"),
   "evolution-api": () => import("@/server/edge/evolution-api/index"),
+  "nfse-api": () => import("@/server/edge/nfse-api/index"),
   "platform-integrations": () => import("@/server/edge/platform-integrations/index"),
   "run-agent": () => import("@/server/edge/run-agent/index"),
   "whatsapp-webhook": () => import("@/server/edge/whatsapp-webhook/index"),

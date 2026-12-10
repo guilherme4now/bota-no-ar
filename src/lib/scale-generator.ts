@@ -10,7 +10,7 @@ import { analyzePlan, assignmentAllowed, employeeEffectiveLimits, completeCovera
 export function generatePlan(monday:string,c:PlanningContext,variation=0,weekIndex=0):PlanResult {
  const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  if(!employees.length)throw new Error('Selecione colaboradores ativos na configuração.');
- if(employees.length>40||c.answers.shifts.length>8)throw new Error('Gere por unidade com até 40 colaboradores e oito turnos.');
+ if(employees.length>40||c.answers.shifts.length>16)throw new Error('Gere por unidade com até 40 colaboradores e 16 turnos.');
  const restIssues=restConfigurationIssues(c.answers,employees.map(e=>e.id),new Map(employees.map(e=>[e.id,e.display_name])));
  if(restIssues.length)throw new Error(`Confirme as folgas fixas de cada colaborador (${restIssues[0]}).`);
  const model:Model={optimize:'score',opType:'max',constraints:{},variables:{},binaries:{},options:{timeout:1800,tolerance:0.01,presolve:true}};

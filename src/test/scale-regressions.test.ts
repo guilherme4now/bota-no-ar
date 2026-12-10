@@ -102,4 +102,42 @@ describe('Scale audit regressions', () => {
     expect(nightCheck?.description).toContain('5h 24min no relógio');
     expect(nightCheck?.description).toContain('6h 10min equiv. CLT');
   });
+
+  it('alternates 4+3 and 3+4 shifts for a pair of 12x36 employees covering 7 days/week across even and odd weeks', () => {
+    const douglas = '11111111-1111-4111-8111-111111111111';
+    const thiago = '22222222-2222-4222-8222-222222222222';
+    const c = context();
+    c.employees = [
+      { id: douglas, display_name: 'Douglas', active: true },
+      { id: thiago, display_name: 'Thiago', active: true },
+    ];
+    c.rules = { ...c.rules, daily: 720, weekly: 2880 };
+    c.answers = setupAnswersSchema.parse({
+      model: '12x36',
+      operating_days: [0, 1, 2, 3, 4, 5, 6],
+      daily_minutes: 720,
+      weekly_minutes: 2520,
+      sectors: ['Operacional'],
+      shifts: [{ id: shift, name: 'Operacional — Noite', sector: 'Operacional', start: '19:00', end: '07:00', pause: 60 }],
+      coverage: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, shift_id: shift, minimum: 1, ideal: 1 })),
+      employee_ids: [douglas, thiago],
+      employee_shifts: { [douglas]: [shift], [thiago]: [shift] },
+      employees_config: {
+        [douglas]: { sector: 'Operacional', regime: 'scale_12x36', daily_hours: 12, weekly_hours: 42 },
+        [thiago]: { sector: 'Operacional', regime: 'scale_12x36', daily_hours: 12, weekly_hours: 42 },
+      },
+    });
+
+    const week0 = generatePlan('2026-11-23', c, 0, 0);
+    expect(week0.issues).toEqual([]);
+    expect(week0.coverage_percent).toBe(100);
+    expect(week0.assignments.filter((a) => a.employee_id === douglas)).toHaveLength(4);
+    expect(week0.assignments.filter((a) => a.employee_id === thiago)).toHaveLength(3);
+
+    const week1 = generatePlan('2026-11-30', { ...c, existing: week0.assignments.map((a) => ({ ...a, status: 'published' })) }, 0, 1);
+    expect(week1.issues).toEqual([]);
+    expect(week1.coverage_percent).toBe(100);
+    expect(week1.assignments.filter((a) => a.employee_id === douglas)).toHaveLength(3);
+    expect(week1.assignments.filter((a) => a.employee_id === thiago)).toHaveLength(4);
+  });
 });

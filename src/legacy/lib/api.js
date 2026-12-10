@@ -24,3 +24,7 @@ export function apiFetch(path, options = {}) {
 export function evolutionApiFetch(path, options = {}) {
   return authorizedFetch('evolution-api', path, options);
 }
+
+export function nfseApiFetch(path, options = {}) {
+  return authorizedFetch('nfse-api', path, options);
+}

@@ -292,12 +292,12 @@ export function diagnoseScaleFeasibility(
       message: `A geração automática aceita até 40 colaboradores por unidade (você selecionou ${activeSelected.length}).`,
     });
   }
-  if (answers.shifts.length > 8) {
+  if (answers.shifts.length > 16) {
     findings.push({
       code: 'too_many_shifts',
       severity: 'error',
       layer: 'coverage',
-      message: `A geração automática aceita até 8 turnos por unidade (você cadastrou ${answers.shifts.length}).`,
+      message: `A geração automática aceita até 16 turnos por unidade (você cadastrou ${answers.shifts.length}).`,
     });
   }
 
@@ -419,11 +419,15 @@ export function diagnoseScaleFeasibility(
     );
 
     if (shiftDemand > 0 && shiftDemand > shiftCapacity) {
+      const linkedNames =
+        linkedEmployees.length > 0 && linkedEmployees.length <= 4
+          ? ` (${linkedEmployees.map((e) => e.display_name).join(', ')})`
+          : '';
       findings.push({
         code: `shift_capacity_${shift.id}`,
         severity: 'error',
         layer: 'coverage',
-        message: `Turno "${shift.name}" exige ${shiftDemand} posto(s)/semana, mas apenas ${linkedEmployees.length} colaborador(es) estão vinculados (máx. ${shiftCapacity} posto(s)/semana). Vincule mais pessoas na Etapa 4 ou ajuste a cobertura.`,
+        message: `Turno "${shift.name}" exige ${shiftDemand} posto(s)/semana, mas apenas ${linkedEmployees.length} colaborador(es)${linkedNames} estão vinculados (máx. ${shiftCapacity} posto(s)/semana). Vincule mais pessoas na Etapa 4 ou ajuste a cobertura.`,
       });
     }
 

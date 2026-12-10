@@ -565,6 +565,9 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
                         Demanda: {feasibility.weeklyDemandSlots} posto(s)/sem · Equipe: {feasibility.weeklyCapacitySlots} posto(s)/sem
                       </span>
                     </div>
+                    <p className="text-[11px] opacity-80">
+                      Cada "posto/sem" equivale a 1 turno preenchido em 1 dia da semana (soma de todos os turnos × dias abertos — não é o número de pessoas necessárias).
+                    </p>
                     {feasibility.findings.length > 0 && (
                       <ul className="space-y-1 pl-4 list-disc">
                         {feasibility.findings.map((f) => (

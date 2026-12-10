@@ -48,7 +48,20 @@ export function employeeEffectiveLimits(employeeId:string,dates:string[],c:Plann
  let maxWeeklyMinutes=regimeWeekly??c.rules.weekly;
  let requiredWorkdays=base;let maxStreak=5;let minRestMinutes=c.rules.rest;let flexibleWorkdays=false;
  if(alternating){const longWeek=weekIndex%2===0;requiredWorkdays=longWeek?Math.min(6,available,base+1):Math.min(4,base);maxStreak=longWeek?6:5;if(longWeek)maxWeeklyMinutes=Math.max(maxWeeklyMinutes,maxDailyMinutes*6);}
- else if(cfg?.regime==='scale_12x36'||(!cfg&&a.model==='12x36')){requiredWorkdays=Math.min(available,weekIndex%2===0?4:3);minRestMinutes=Math.max(minRestMinutes,2160);maxWeeklyMinutes=Math.max(maxWeeklyMinutes,maxDailyMinutes*requiredWorkdays);}
+ else if(cfg?.regime==='scale_12x36'||(!cfg&&a.model==='12x36')){
+  const myPrimaryShift=a.employee_shifts?.[employeeId]?.[0]??'';
+  const peers12x36=a.employee_ids.filter(id=>{
+   const pCfg=a.employees_config?.[id];
+   const is12x36=pCfg?.regime==='scale_12x36'||(!pCfg&&a.model==='12x36');
+   if(!is12x36)return false;
+   return !myPrimaryShift||(a.employee_shifts?.[id]?.[0]??'')===myPrimaryShift;
+  });
+  const peerIdx=peers12x36.indexOf(employeeId);
+  const phase=peerIdx>=0?peerIdx%2:0;
+  requiredWorkdays=Math.min(available,(weekIndex+phase)%2===0?4:3);
+  minRestMinutes=Math.max(minRestMinutes,2160);
+  maxWeeklyMinutes=Math.max(maxWeeklyMinutes,maxDailyMinutes*requiredWorkdays);
+ }
  else if(cfg?.regime==='scale_6x1'||(!cfg&&a.model==='6x1')){requiredWorkdays=Math.min(6,available);maxStreak=6;}
  else if(cfg?.regime==='scale_4x3_36h'||(!cfg&&a.model==='4x3')){requiredWorkdays=Math.min(base,4);}
  else if(cfg?.regime==='custom'||a.model==='flexible'){flexibleWorkdays=true;requiredWorkdays=Math.min(available,6);maxStreak=6;}
