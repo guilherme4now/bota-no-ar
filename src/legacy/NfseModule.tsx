@@ -1,12 +1,27 @@
 import { useEffect, useState } from 'react';
-import { FileText, ShieldCheck, Settings, Download, XCircle, CheckCircle2, AlertTriangle, Upload } from 'lucide-react';
+import {
+  FileText,
+  ShieldCheck,
+  Settings,
+  Download,
+  XCircle,
+  CheckCircle2,
+  AlertTriangle,
+  Upload,
+  MessageCircle,
+  Send,
+  Sparkles,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { nfseApiFetch } from './lib/api';
 
 export interface NfseModuleProps {
   companyId: string;
   companyName: string;
+  initialSection?: string | undefined;
 }
+
+type NfseTab = 'issue' | 'invoices' | 'config' | 'simulation';
 
 interface NfseConfigRow {
   company_id: string;
@@ -50,14 +65,31 @@ function formatBRL(cents: number): string {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-export default function NfseModule({ companyId, companyName }: NfseModuleProps) {
-  const [tab, setTab] = useState<'issue' | 'invoices' | 'config'>('issue');
+function resolveTab(section?: string): NfseTab {
+  if (section === 'invoices' || section === 'config' || section === 'simulation' || section === 'issue') return section;
+  return 'issue';
+}
+
+export default function NfseModule({ companyId, companyName, initialSection }: NfseModuleProps) {
+  const [tab, setTab] = useState<NfseTab>(() => resolveTab(initialSection));
   const [config, setConfig] = useState<NfseConfigRow | null>(null);
   const [invoices, setInvoices] = useState<NfseInvoiceRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [backendReady, setBackendReady] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  // WhatsApp simulation state (non-mutating preview)
+  const [simInput, setSimInput] = useState('Emitir NF de R$ 450,00 para Clínica Central (CNPJ 12.345.678/0001-90) por manutenção preventiva');
+  const [simMessages, setSimMessages] = useState<Array<{ id: number; sender: 'user' | 'agent'; text: string }>>([
+    {
+      id: 1,
+      sender: 'agent',
+      text: 'Olá! Aqui você testa como será emitir NFS-e Nacional direto pelo WhatsApp. Envie um pedido abaixo (ex.: valor, cliente e serviço). Nenhuma nota real é emitida na simulação.',
+    },
+  ]);
+  const [simInvoices, setSimInvoices] = useState<NfseInvoiceRow[]>([]);
 
   // Fiscal config form state
   const [cfgForm, setCfgForm] = useState({
@@ -90,6 +122,12 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
   });
 
   async function loadAll() {
+    if (!companyId) {
+      setBackendReady(false);
+      setLoading(false);
+      if (!initialSection) setTab('simulation');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -97,11 +135,16 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
         nfseApiFetch(`/config?company_id=${companyId}`),
         nfseApiFetch(`/invoices?company_id=${companyId}`),
       ]);
-      const cfgBody = await cfgRes.json();
-      const invBody = await invRes.json();
-      if (!cfgRes.ok) throw new Error(cfgBody.error || 'Erro ao carregar configuração fiscal.');
-      if (!invRes.ok) throw new Error(invBody.error || 'Erro ao carregar notas.');
+      const cfgBody = await cfgRes.json().catch(() => ({}));
+      const invBody = await invRes.json().catch(() => ({}));
+      if (!cfgRes.ok || !invRes.ok) {
+        // Tables/secrets not yet provisioned in Lovable Cloud — keep module usable in preview mode
+        setBackendReady(false);
+        if (!initialSection) setTab('simulation');
+        return;
+      }
 
+      setBackendReady(true);
       const c = (cfgBody.data ?? null) as NfseConfigRow | null;
       setConfig(c);
       setInvoices((invBody.data ?? []) as NfseInvoiceRow[]);
@@ -125,11 +168,12 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
             nbs_code: prev.nbs_code || c.default_nbs_code || '',
           }));
         }
-      } else {
+      } else if (!initialSection) {
         setTab('config');
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível carregar o módulo NFS-e.');
+    } catch {
+      setBackendReady(false);
+      if (!initialSection) setTab('simulation');
     } finally {
       setLoading(false);
     }
@@ -138,6 +182,51 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
   useEffect(() => {
     void loadAll();
   }, [companyId]);
+
+  function runWhatsappSimulation(e: React.FormEvent) {
+    e.preventDefault();
+    const text = simInput.trim();
+    if (!text) return;
+
+    const valMatch = text.match(/R\$\s*([\d.,]+)/i) || text.match(/\b(\d+(?:[.,]\d{1,2})?)\b/);
+    const parsedVal = valMatch?.[1] ? Number(valMatch[1].replace(/\./g, '').replace(',', '.')) : 450;
+    const valueCents = Number.isFinite(parsedVal) && parsedVal > 0 ? Math.round(parsedVal * 100) : 45000;
+    const cnpjMatch = text.match(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}|\d{3}\.?\d{3}\.?\d{3}-?\d{2}/);
+    const num = 202600042 + simInvoices.length;
+    const fakeKey = `3550308221234567800019000001${String(num).padStart(22, '0')}`;
+
+    const created: NfseInvoiceRow = {
+      id: `sim-${Date.now()}`,
+      environment: 'restricted',
+      dps_series: '1',
+      dps_number: num,
+      access_key: fakeKey,
+      nfse_number: String(num),
+      status: 'authorized',
+      competence: new Date().toISOString().slice(0, 10),
+      service_code: '010701',
+      description: text,
+      value_cents: valueCents,
+      taker_tax_id: cnpjMatch ? cnpjMatch[0].replace(/\D/g, '') : '12345678000190',
+      taker_name: 'Cliente da Simulação',
+      error_message: null,
+      issued_at: new Date().toISOString(),
+      cancelled_at: null,
+      created_at: new Date().toISOString(),
+    };
+
+    setSimInvoices((prev) => [created, ...prev]);
+    setSimMessages((prev) => [
+      ...prev,
+      { id: prev.length + 1, sender: 'user', text },
+      {
+        id: prev.length + 2,
+        sender: 'agent',
+        text: `[SIMULAÇÃO] NFS-e #${num} autorizada no valor de ${formatBRL(valueCents)} (código 010701). Chave simulada: ${fakeKey.slice(0, 16)}… — PDF DANFSe pronto para envio ao cliente.`,
+      },
+    ]);
+    setSimInput('');
+  }
 
   async function saveConfig(e: React.FormEvent) {
     e.preventDefault();
@@ -152,6 +241,7 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || 'Erro ao salvar configuração fiscal.');
       setConfig(body.data);
+      setBackendReady(true);
       setNotice('Configuração fiscal salva com sucesso.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao salvar configuração.');
@@ -284,16 +374,24 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
     return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando módulo NFS-e Nacional…</p>;
   }
 
-  const readyToIssue = Boolean(config?.has_certificate);
+  const readyToIssue = backendReady && Boolean(config?.has_certificate);
 
   return (
     <section className="max-w-4xl mx-auto p-4 sm:p-6 space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <span className="text-xs uppercase tracking-wide text-muted-foreground">{companyName}</span>
-          <h2 className="text-xl font-semibold">NFS-e Nacional (Simples Nacional / MEI)</h2>
+          <h2 className="text-xl font-semibold flex items-center gap-2">
+            NFS-e Nacional
+            <span className="rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
+              Em breve via WhatsApp
+            </span>
+          </h2>
         </div>
-        <div className="inline-flex gap-1 rounded-lg bg-muted p-1">
+        <div className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1">
+          <Button type="button" size="sm" variant={tab === 'simulation' ? 'default' : 'ghost'} onClick={() => setTab('simulation')}>
+            <MessageCircle className="h-4 w-4 mr-1" /> Simulação WhatsApp
+          </Button>
           <Button type="button" size="sm" variant={tab === 'issue' ? 'default' : 'ghost'} onClick={() => setTab('issue')}>
             <FileText className="h-4 w-4 mr-1" /> Emitir
           </Button>
@@ -305,6 +403,15 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
           </Button>
         </div>
       </header>
+
+      {!backendReady && (
+        <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2.5">
+          <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+          <div>
+            <strong>Modo demonstração ativo (Em breve na sua conta):</strong> você já pode testar a <strong>Simulação WhatsApp</strong> abaixo. Para emitir notas reais no Sistema Nacional NFS-e, conclua a criação das tabelas fiscais e dos 3 Secrets (`NFSE_SIGNER_URL`, `NFSE_SIGNER_TOKEN`, `NFSE_CERT_ENCRYPTION_KEY`) no Lovable Cloud.
+          </div>
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive flex items-center gap-2">
@@ -319,11 +426,74 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
         </div>
       )}
 
+      {tab === 'simulation' && (
+        <div className="grid grid-cols-1 lg:grid-cols-[1.3fr_1fr] gap-4">
+          <div className="rounded-xl border border-border bg-card p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+              <strong className="text-sm flex items-center gap-1.5">
+                <MessageCircle className="h-4 w-4 text-primary" /> Simulador: Emita NF através do WhatsApp
+              </strong>
+              <span className="text-[11px] text-muted-foreground">Simulação · sem valor fiscal</span>
+            </div>
+            <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1" role="log" aria-live="polite">
+              {simMessages.map((m) => (
+                <div
+                  key={m.id}
+                  className={
+                    m.sender === 'user'
+                      ? 'ml-auto max-w-[85%] rounded-xl bg-primary text-primary-foreground px-3 py-2 text-xs'
+                      : 'mr-auto max-w-[90%] rounded-xl bg-muted text-foreground px-3 py-2 text-xs'
+                  }
+                >
+                  {m.text}
+                </div>
+              ))}
+            </div>
+            <form onSubmit={runWhatsappSimulation} className="flex gap-2 pt-2 border-t border-border">
+              <input
+                className="flex-1 min-w-0 text-xs"
+                aria-label="Mensagem de simulação de NFS-e"
+                placeholder="Ex.: Emitir NF de R$ 320,00 para João Silva por consultoria"
+                value={simInput}
+                onChange={(e) => setSimInput(e.target.value)}
+              />
+              <Button type="submit" size="sm">
+                <Send className="h-3.5 w-3.5 mr-1" /> Simular
+              </Button>
+            </form>
+          </div>
+
+          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+            <strong className="text-sm block">Notas geradas na simulação ({simInvoices.length})</strong>
+            {simInvoices.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Envie uma mensagem ao lado para ver a prévia da NFS-e Nacional sendo gerada instantaneamente.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {simInvoices.map((inv) => (
+                  <div key={inv.id} className="rounded-lg border border-border bg-muted/20 p-2.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong>NFS-e #{inv.nfse_number}</strong>
+                      <span className="rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-medium">
+                        Simulada
+                      </span>
+                    </div>
+                    <p className="text-muted-foreground">{formatBRL(inv.value_cents)} · {inv.competence}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">{inv.description}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {tab === 'issue' && (
         <form onSubmit={(e) => void issueInvoice(e)} className="rounded-xl border border-border bg-card p-5 space-y-4">
           {!readyToIssue && (
             <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
-              Complete os dados fiscais e envie o certificado digital A1 na aba <strong>Fiscal &amp; A1</strong> antes de emitir.
+              Complete os dados fiscais e envie o certificado digital A1 na aba <strong>Fiscal &amp; A1</strong> antes de emitir notas reais.
             </p>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -409,7 +579,7 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
       {tab === 'invoices' && (
         <div className="rounded-xl border border-border bg-card divide-y divide-border">
           {invoices.length === 0 ? (
-            <p className="p-6 text-sm text-muted-foreground">Nenhuma nota fiscal emitida ainda.</p>
+            <p className="p-6 text-sm text-muted-foreground">Nenhuma nota fiscal real emitida ainda.</p>
           ) : (
             invoices.map((inv) => (
               <div key={inv.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
@@ -507,7 +677,7 @@ export default function NfseModule({ companyId, companyName }: NfseModuleProps) 
                 />
               </label>
             </div>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || !companyId}>
               Salvar dados fiscais
             </Button>
           </form>

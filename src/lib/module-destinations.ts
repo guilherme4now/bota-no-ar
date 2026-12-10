@@ -231,6 +231,36 @@ export const moduleAreas: Record<string, readonly ModuleArea[]> = {
       keywords: "whatsapp simulacao",
     },
   ],
+  NFSe: [
+    {
+      key: "issue",
+      label: "Emitir NF",
+      group: "Fiscal",
+      detail: "Emitir NFS-e Nacional",
+      keywords: "nf nfse nota fiscal emitir dps",
+    },
+    {
+      key: "invoices",
+      label: "Notas emitidas",
+      group: "Fiscal",
+      detail: "Histórico, DANFSe PDF e cancelamento",
+      keywords: "notas emitidas danfse pdf cancelar xml",
+    },
+    {
+      key: "config",
+      label: "Fiscal e Certificado A1",
+      group: "Ajustes",
+      detail: "CNPJ, Simples Nacional e arquivo .pfx",
+      keywords: "certificado a1 pfx cnpj simples nacional fiscal",
+    },
+    {
+      key: "simulation",
+      label: "Simulação WhatsApp",
+      group: "Prévia",
+      detail: "Testar emissão de NF pelo WhatsApp",
+      keywords: "simulacao whatsapp nf previa",
+    },
+  ],
 };
 export function workspaceAreas(
   items: readonly WorkspaceDestination[],
@@ -242,9 +272,11 @@ export function workspaceAreas(
         ? "Bolso"
         : item.view === "scale"
           ? "Escala"
-          : item.view === "protege"
-            ? "Protege"
-            : "";
+          : item.view === "nfse"
+            ? "NFSe"
+            : item.view === "protege"
+              ? "Protege"
+              : "";
     const areas = item.view === "scale" && !manager ? [] : (moduleAreas[name] ?? []);
     return [
       item,

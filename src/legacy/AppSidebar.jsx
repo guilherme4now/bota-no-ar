@@ -8,7 +8,7 @@ import './app-sidebar.css';
 export default function AppSidebar({ navItems, view, isOpen, onNavigate, onSignOut }) {
   const [collapsed, setCollapsed] = useState(false);
 
-  const primaryOrder = ['home', 'bolso', 'scale', 'protege', 'whatsapp-inbox'];
+  const primaryOrder = ['home', 'bolso', 'scale', 'nfse', 'protege', 'whatsapp-inbox'];
   const accountOrder = ['profile', 'company-admin', 'platform-admin'];
 
   const primary = primaryOrder

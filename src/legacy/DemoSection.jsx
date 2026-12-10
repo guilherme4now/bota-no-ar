@@ -38,6 +38,7 @@ function DemoIcon({ name, size = 18 }) {
     check: <path d="m5 12 5 5L20 7" />,
     arrow: <path d="m9 18 6-6-6-6" />,
     refresh: <><path d="M3 12a9 9 0 0 1 15-6.7L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-15 6.7L3 16" /><path d="M3 21v-5h5" /></>,
+    document: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 12h6M9 16h6" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -368,6 +369,166 @@ function ScaleDemo({ onAuth, reducedMotion }) {
   );
 }
 
+function NfseDemo({ onAuth, reducedMotion }) {
+  const [phase, setPhase] = useState('idle');
+  const [messages, setMessages] = useState([]);
+  const [typing, setTyping] = useState(false);
+  const [valueBrl, setValueBrl] = useState(450.0);
+  const [issued, setIssued] = useState(false);
+  const [pdfSent, setPdfSent] = useState(false);
+  const msgId = useRef(0);
+  const timer = useRef(null);
+  const chatRef = useRef(null);
+  const qrRef = useRef(null);
+
+  const DELAY = reducedMotion ? 0 : 1200;
+
+  useEffect(() => { if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight; }, [messages, typing]);
+  useEffect(() => { if (phase !== 'idle' && !typing && qrRef.current) { const b = qrRef.current.querySelector('button'); b?.focus(); } }, [phase, typing]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  function push(sender, text) {
+    setMessages((prev) => [...prev, { id: ++msgId.current, sender, text }]);
+  }
+
+  function agentSays(text, after) {
+    setTyping(true);
+    timer.current = setTimeout(() => {
+      push('agent', text);
+      setTyping(false);
+      if (after) after();
+    }, DELAY);
+  }
+
+  function start() {
+    push('user', 'Emitir NF de R$ 450,00 para Clínica Central (CNPJ 12.345.678/0001-90) por manutenção preventiva.');
+    agentSays(
+      'Confira os dados da NFS-e Nacional: Tomador Clínica Central (12.345.678/0001-90), Serviço 010701 (Manutenção preventiva), Valor R$ 450,00. Posso emitir agora?',
+      () => setPhase('await-confirm'),
+    );
+  }
+
+  function adjustValue() {
+    setValueBrl(600.0);
+    push('user', 'Alterar valor para R$ 600,00');
+    agentSays(
+      'Atualizei o valor para R$ 600,00 para Clínica Central (12.345.678/0001-90). Posso emitir agora?',
+      () => setPhase('await-confirm'),
+    );
+  }
+
+  function confirmIssue() {
+    push('user', 'Confirmar e emitir');
+    agentSays(
+      `NFS-e #202600042 autorizada no Sistema Nacional! Valor ${formatBRL(valueBrl)}. Quer que eu envie o PDF (DANFSe) para o cliente no WhatsApp?`,
+      () => {
+        setIssued(true);
+        setPhase('await-send');
+      },
+    );
+  }
+
+  function sendPdf() {
+    push('user', 'Enviar PDF para o cliente');
+    agentSays(
+      'Pronto! Enviei o PDF DANFSe e o XML autorizado para Clínica Central. Tudo salvo no seu painel fiscal.',
+      () => {
+        setPdfSent(true);
+        setPhase('done');
+      },
+    );
+  }
+
+  function reset() {
+    clearTimeout(timer.current);
+    setMessages([]);
+    setTyping(false);
+    setPhase('idle');
+    setValueBrl(450.0);
+    setIssued(false);
+    setPdfSent(false);
+  }
+
+  let quickReplies = [];
+  if (!typing) {
+    if (phase === 'await-confirm') {
+      quickReplies = [
+        { label: 'Confirmar e emitir', onClick: confirmIssue },
+        ...(valueBrl === 450 ? [{ label: 'Alterar valor (R$ 600,00)', onClick: adjustValue }] : []),
+      ];
+    } else if (phase === 'await-send') {
+      quickReplies = [{ label: 'Enviar PDF para o cliente', onClick: sendPdf }];
+    }
+  }
+
+  const isDone = phase === 'done';
+  const stepNum = phase === 'idle' ? 0 : isDone ? 3 : phase === 'await-send' ? 2 : 1;
+
+  return (
+    <div className="demo-stage">
+      <div className="demo-chat-wrap">
+        <div className="demo-chat-header">
+          <span className="demo-agent-avatar"><DemoIcon name="document" size={14} /></span>
+          <div><strong>Atentai NFS-e (WhatsApp)</strong><span>em breve · simulação</span></div>
+        </div>
+        <div className="demo-chat" ref={chatRef} role="log" aria-live="polite" aria-label="Simulação de emissão de NF pelo WhatsApp">
+          {messages.map((msg) =>
+            msg.sender === 'user' ? <UserBubble key={msg.id}>{msg.text}</UserBubble> : <AgentBubble key={msg.id}>{msg.text}</AgentBubble>,
+          )}
+          {typing && <AgentBubble><TypingDots /></AgentBubble>}
+        </div>
+        <div className="demo-chat-actions" ref={qrRef}>
+          {phase === 'idle' && (
+            <button className="demo-start-btn" onClick={start}>
+              <DemoIcon name="send" size={16} /> Simular emissão de NF no WhatsApp
+            </button>
+          )}
+          {quickReplies.length > 0 && (
+            <div className="demo-quick-replies" role="group" aria-label="Opções de resposta">
+              {quickReplies.map((qr) => (
+                <button key={qr.label} className="demo-qr" onClick={qr.onClick}>{qr.label}</button>
+              ))}
+            </div>
+          )}
+          {isDone && (
+            <div className="demo-cta-area">
+              <button className="primary-cta demo-cta-btn" onClick={() => onAuth('signup')}>
+                Criar minha conta <DemoIcon name="arrow" size={15} />
+              </button>
+              <button className="demo-reset" onClick={reset}>
+                <DemoIcon name="refresh" size={14} /> Recomeçar
+              </button>
+            </div>
+          )}
+        </div>
+        {phase !== 'idle' && (
+          <div className="demo-step-bar">
+            <span className="demo-step">Etapa {stepNum} de 3</span>
+            {!isDone && <button className="demo-reset-sm" onClick={reset}>Recomeçar</button>}
+          </div>
+        )}
+      </div>
+      <div className="demo-context">
+        {issued ? (
+          <div className="demo-request-card">
+            <div className="demo-card-title"><DemoIcon name="document" size={16} /> NFS-e Nacional #202600042</div>
+            <div className="demo-req-row"><span>Tomador</span><strong>Clínica Central</strong></div>
+            <div className="demo-req-row"><span>CNPJ</span><strong>12.345.678/0001-90</strong></div>
+            <div className="demo-req-row"><span>Valor</span><strong>{formatBRL(valueBrl)}</strong></div>
+            <div className="demo-req-row"><span>Status</span><span className="demo-status approved">{pdfSent ? 'Autorizada · PDF enviado' : 'Autorizada no exemplo'}</span></div>
+            <p className="demo-card-note">Simulação ilustrativa — em breve disponível para Simples Nacional e MEI via WhatsApp</p>
+          </div>
+        ) : (
+          <div className="demo-context-empty">
+            <DemoIcon name="document" size={28} />
+            <p>Inicie a conversa para ver a NFS-e Nacional sendo emitida pelo WhatsApp aqui.</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function DemoSection({ onAuth }) {
   const [activeDemo, setActiveDemo] = useState('wallet');
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -399,6 +560,11 @@ function DemoSection({ onAuth }) {
           <small>Monte e ajuste a escala com sua equipe.</small>
         </button>
         <Button role="tab" variant="outline" aria-selected={activeDemo === 'protege'} className={`demo-tab ${activeDemo === 'protege' ? 'active' : ''}`} onClick={() => setActiveDemo('protege')}><ShieldCheck size={18}/><span className="demo-tab-label">Atentai Protege</span><small>Golpes, bens e seguros em um só lugar.</small></Button>
+        <button role="tab" aria-selected={activeDemo === 'nfse'} className={`demo-tab ${activeDemo === 'nfse' ? 'active' : ''}`} onClick={() => setActiveDemo('nfse')}>
+          <DemoIcon name="document" size={18} />
+          <span className="demo-tab-label">Emita NF · Em breve</span>
+          <small>Emita NF através do WhatsApp.</small>
+        </button>
       </div>
       <div className="demo-badge-line">
         <span className="demo-badge"><DemoIcon name="spark" size={12} /> Demonstração fictícia — nenhuma mensagem é enviada</span>
@@ -406,6 +572,7 @@ function DemoSection({ onAuth }) {
       {activeDemo === 'wallet' && <WalletDemo onAuth={onAuth} reducedMotion={reducedMotion} />}
       {activeDemo === 'scale' && <ScaleDemo onAuth={onAuth} reducedMotion={reducedMotion} />}
       {activeDemo === 'protege' && <PublicProtege onAuth={onAuth}/>}
+      {activeDemo === 'nfse' && <NfseDemo onAuth={onAuth} reducedMotion={reducedMotion} />}
     </section>
   );
 }
