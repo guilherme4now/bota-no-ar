@@ -3,7 +3,7 @@ import { Check, CheckCheck, MessageCircle, Send, Sparkles, UserPlus } from 'luci
 import { Button } from '@/components/ui/button';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
-import { completionIssues, WEEK_DAYS, type DayOperatingSchedule, type SetupAnswers } from '@/lib/scale-setup';
+import { completionIssues, defaultPrimaryShiftId, WEEK_DAYS, type DayOperatingSchedule, type SetupAnswers } from '@/lib/scale-setup';
 import { defaultIntervalsFromLegacy, rebalanceShiftsForWorkload } from '@/lib/scale-operating-engine';
 import { defaultRegimeFor, syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
 
@@ -29,6 +29,14 @@ interface ScaleSetupChatModeProps {
 
 type Stage = 'segment' | 'schedule' | 'workload' | 'period' | 'team' | 'done';
 
+const CHAT_STAGES: { id: Exclude<Stage, 'done'>; label: string }[] = [
+  { id: 'segment', label: '1. Segmento' },
+  { id: 'schedule', label: '2. Horários' },
+  { id: 'workload', label: '3. Jornada' },
+  { id: 'period', label: '4. Período' },
+  { id: 'team', label: '5. Equipe' },
+];
+
 function nowTime() {
   return new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
@@ -39,7 +47,7 @@ export function formatMinutesLabel(minutes: number): string {
   return m > 0 ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`;
 }
 
-function applySegmentToAnswers(answers: SetupAnswers, segmentId: string): SetupAnswers {
+function applySegmentToAnswers(answers: SetupAnswers, segmentId: string, customSegment?: string): SetupAnswers {
   const preset = getSegmentPreset(segmentId);
   const shifts = preset.suggestedShifts.map((s) => ({
     id: crypto.randomUUID(),
@@ -68,6 +76,7 @@ function applySegmentToAnswers(answers: SetupAnswers, segmentId: string): SetupA
     ...answers,
     model: '5x2',
     segment: preset.id,
+    segment_custom: preset.id === 'geral' ? (customSegment?.trim() || answers.segment_custom || '') : '',
     opening_time: preset.defaultOpening,
     closing_time: preset.defaultClosing,
     operating_days: preset.defaultOperatingDays,
@@ -107,10 +116,9 @@ function matchSegmentFromText(text: string): string | null {
   if (q.includes('mercado') || q.includes('mercearia') || q.includes('atacarejo')) return 'supermercado';
   if (q.includes('varejo') || q.includes('comercio') || q.includes('comércio') || q.includes('roupa')) return 'loja';
   if (q.includes('drogaria') || q.includes('farmacia')) return 'farmacia';
-  if (q.includes('mecanica') || q.includes('mecânica') || q.includes('auto')) return 'oficina';
+  if (q.includes('mecanica') || q.includes('mecânica') || q.includes('oficina') || q.includes('auto')) return 'mecanica';
   if (q.includes('clinica') || q.includes('clínica') || q.includes('consultorio')) return 'clinica';
   if (q.includes('salao') || q.includes('salão') || q.includes('barbearia') || q.includes('estetica')) return 'salao';
-  if (q.includes('escritorio') || q.includes('escritório') || q.includes('agencia')) return 'escritorio';
   return null;
 }
 
@@ -189,24 +197,33 @@ export default function ScaleSetupChatMode({
     ]);
   }
 
-  async function selectSegment(segmentId: string, userLabel?: string) {
-    const updated = applySegmentToAnswers(answers, segmentId);
+  const activeEmployees = employees.filter((e) => e.active !== false);
+
+  async function selectSegment(segmentId: string, userLabel?: string, customSegment?: string) {
+    const updated = applySegmentToAnswers(answers, segmentId, customSegment);
     const preset = getSegmentPreset(segmentId);
     onChange(updated);
     if (!(await onSaveNow(updated, 1))) return;
     const daysText = preset.defaultOperatingDays.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ');
     pushMessages(
       userLabel || `${preset.icon} ${preset.name}`,
-      `Perfeito! Já gravei o modelo de **${preset.name}** com ${preset.sectors.length} setores e ${preset.suggestedShifts.length} turnos sugeridos.\n\n2️⃣ Para este segmento, o padrão é funcionar **${daysText}**, das **${preset.defaultOpening} às ${preset.defaultClosing}**. Quer manter assim ou prefere ajustar dias e horários?`,
+      `Perfeito! Já gravei o modelo de **${customSegment || preset.name}** com ${preset.sectors.length} setores e ${preset.suggestedShifts.length} turnos sugeridos.\n\n2️⃣ Para este segmento, o padrão é funcionar **${daysText}**, das **${preset.defaultOpening} às ${preset.defaultClosing}**. Quer manter assim ou prefere ajustar dias e horários?`,
     );
     setStage('schedule');
   }
 
   async function applySchedule(label: string, days: number[], open: string, close: string, holidays: boolean) {
+    const intervals = defaultIntervalsFromLegacy({
+      opening_time: open,
+      closing_time: close,
+      lunch_break_enabled: answers.lunch_break_enabled,
+      lunch_break_start: answers.lunch_break_start || '12:00',
+      lunch_break_end: answers.lunch_break_end || '13:00',
+    });
     const nextSchedule: DayOperatingSchedule[] = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
       day,
       enabled: days.includes(day),
-      intervals: [{ start: open, end: close }],
+      intervals: intervals.map((iv) => ({ ...iv })),
     }));
     const coverage = syncCoverageWithDays(answers, days, nextSchedule);
     const updated: SetupAnswers = {
@@ -222,7 +239,7 @@ export default function ScaleSetupChatMode({
     if (!(await onSaveNow(updated, 1))) return;
     pushMessages(
       label,
-      `Anotado e salvo! Funcionamento: **${days.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ')}** das **${open} às ${close}**.\n\n3️⃣ Agora sobre a **jornada 5x2**: qual carga horária semanal sua empresa adota hoje?`,
+      `Anotado e salvo! Funcionamento: **${days.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ')}** das **${open} às ${close}**.\n\n3️⃣ Agora sobre a **jornada 5x2**: qual carga horária semanal sua empresa vai adotar? (Pela EC 141/2026, a partir de 16/12/2026 o limite geral passa para 42h/sem · 8h24/dia.)`,
     );
     setStage('workload');
   }
@@ -277,25 +294,14 @@ export default function ScaleSetupChatMode({
     };
     onChange(updated);
     if (!(await onSaveNow(updated, 3))) return;
-    const existingCount = employees.length;
+    const existingCount = activeEmployees.length;
     pushMessages(
       mode === 'month' ? 'Planejar o mês inteiro' : 'Planejar por semana',
       existingCount > 0
-        ? `Perfeito! Modo **${mode === 'month' ? 'Mensal' : 'Semanal'}** salvo.\n\n5️⃣ Encontrei **${existingCount} colaborador(es)** já cadastrados na sua unidade. Você pode incluir todos com 1 clique abaixo, cadastrar novos digitando os nomes separados por vírgula (ex.: *João, Maria, Carlos*) ou concluir agora!`
-        : `Perfeito! Modo **${mode === 'month' ? 'Mensal' : 'Semanal'}** salvo.\n\n5️⃣ Por último, quem faz parte da equipe? **Digite os nomes separados por vírgula** aqui no chat (ex.: *João, Maria, Carlos*) que eu já cadastro e vinculo todos automaticamente, ou clique em "Cadastrar com detalhes"!`,
+        ? `Perfeito! Modo **${mode === 'month' ? 'Mensal' : 'Semanal'}** salvo.\n\n5️⃣ Encontrei **${existingCount} colaborador(es) ativo(s)** na sua unidade. Você pode incluir todos com 1 clique abaixo, cadastrar novos digitando os nomes separados por vírgula (ex.: *João, Maria, Carlos*) ou ajustar cada detalhe nos cards!`
+        : `Perfeito! Modo **${mode === 'month' ? 'Mensal' : 'Semanal'}** salvo.\n\n5️⃣ Por último, quem faz parte da equipe? **Digite os nomes separados por vírgula** aqui no chat (ex.: *João, Maria, Carlos*) que eu já cadastro e vinculo automaticamente, ou clique em "Cadastrar com detalhes"!`,
     );
     setStage('team');
-  }
-
-  function buildLinkedShifts(ids: string[]): SetupAnswers['employee_shifts'] {
-    const nextShifts = { ...answers.employee_shifts };
-    const defaultShiftIds = answers.shifts.map((s) => s.id);
-    for (const id of ids) {
-      if (!nextShifts[id] || nextShifts[id].length === 0) {
-        nextShifts[id] = defaultShiftIds;
-      }
-    }
-    return nextShifts;
   }
 
   function buildEmployeeConfigs(ids: string[]): SetupAnswers['employees_config'] {
@@ -317,19 +323,36 @@ export default function ScaleSetupChatMode({
     return nextConfigs;
   }
 
+  function buildLinkedShifts(ids: string[], configs: SetupAnswers['employees_config']): SetupAnswers['employee_shifts'] {
+    const nextShifts = { ...answers.employee_shifts };
+    for (const id of ids) {
+      if (!nextShifts[id] || nextShifts[id].length === 0) {
+        const primary = defaultPrimaryShiftId(
+          { shifts: answers.shifts, sectors: answers.sectors, employees_config: configs },
+          id,
+        );
+        if (primary) {
+          nextShifts[id] = [primary];
+        }
+      }
+    }
+    return nextShifts;
+  }
+
   async function selectAllEmployees() {
-    const allIds = employees.map((e) => e.id);
+    const allIds = activeEmployees.map((e) => e.id);
+    const nextConfigs = buildEmployeeConfigs(allIds);
     const updated: SetupAnswers = {
       ...answers,
       employee_ids: allIds,
-      employee_shifts: buildLinkedShifts(allIds),
-      employees_config: buildEmployeeConfigs(allIds),
+      employees_config: nextConfigs,
+      employee_shifts: buildLinkedShifts(allIds, nextConfigs),
     };
     onChange(updated);
     if (!(await onSaveNow(updated, 3))) return;
     pushMessages(
-      `Incluir todos (${allIds.length} colaboradores)`,
-      `Show! Todos os **${allIds.length} colaboradores** foram vinculados aos turnos e salvos. Sua configuração está pronta! Clique no botão verde abaixo para **Confirmar e gerar sua escala 5x2**.`,
+      `Incluir todos ativos (${allIds.length} colaboradores)`,
+      `Show! Os **${allIds.length} colaboradores ativos** foram vinculados ao turno principal e salvos. Se quiser ajustar setores, horários por setor, folgas fixas ou regra de domingo 1×1 (CLT Art. 386), clique em **Ver no modo cards**; ou clique abaixo para **Confirmar e gerar escala 5x2**.`,
     );
     setStage('done');
   }
@@ -341,8 +364,8 @@ export default function ScaleSetupChatMode({
     setInput('');
 
     if (stage === 'segment') {
-      const matched = matchSegmentFromText(raw) || 'geral';
-      await selectSegment(matched, raw);
+      const matched = matchSegmentFromText(raw);
+      await selectSegment(matched || 'geral', raw, matched ? undefined : raw);
       return;
     }
 
@@ -360,14 +383,14 @@ export default function ScaleSetupChatMode({
       const rest: SetupAnswers['rest_mode'] = q.includes('fixa') ? 'fixed' : q.includes('misto') ? 'mixed' : 'suggest';
       if (q.includes('40')) {
         await applyWorkload(raw, 2400, 480, rest);
-      } else if (q.includes('42')) {
-        await applyWorkload(raw, 2520, 504, rest);
+      } else if (q.includes('44') && (q.includes('compens') || q.includes('9h'))) {
+        await applyWorkload(raw, 2640, 540, rest);
+      } else if (q.includes('44')) {
+        await applyWorkload(raw, 2640, 528, rest);
       } else if (q.includes('36')) {
         await applyWorkload(raw, 2160, 432, rest);
-      } else if (q.includes('compens') || q.includes('9h')) {
-        await applyWorkload(raw, 2640, 540, rest);
       } else {
-        await applyWorkload(raw, 2640, 528, rest);
+        await applyWorkload(raw, 2520, 504, rest);
       }
       return;
     }
@@ -391,57 +414,87 @@ export default function ScaleSetupChatMode({
       try {
         const createdIds = await onCreateEmployees(names);
         const merged = Array.from(new Set([...answers.employee_ids, ...createdIds]));
+        const nextConfigs = buildEmployeeConfigs(merged);
         const updated: SetupAnswers = {
           ...answers,
           employee_ids: merged,
-          employee_shifts: buildLinkedShifts(merged),
-          employees_config: buildEmployeeConfigs(merged),
+          employees_config: nextConfigs,
+          employee_shifts: buildLinkedShifts(merged, nextConfigs),
         };
         onChange(updated);
         if (!(await onSaveNow(updated, 3))) return;
         pushMessages(
           raw,
-          `Cadastrei e vinculei **${createdIds.length} colaborador(es)** automaticamente (${names.join(', ')})! Tudo salvo no banco.\n\nAgora é só clicar em **Confirmar e gerar escala 5x2** abaixo.`,
+          `Cadastrei e vinculei **${createdIds.length} colaborador(es)** automaticamente (${names.join(', ')})! Tudo salvo no banco.\n\nAgora é só clicar em **Confirmar e gerar escala 5x2** abaixo ou abrir **Ver no modo cards** para ajustes finos.`,
         );
         setStage('done');
       } catch {
-        pushMessages(raw, 'Não consegui cadastrar automaticamente agora — você pode usar o botão "+ Cadastrar colaborador" abaixo.');
+        pushMessages(raw, 'Não consegui cadastrar automaticamente agora — você pode usar o botão "+ Cadastrar com detalhes" abaixo.');
       } finally {
         setCreatingTeam(false);
       }
       return;
     }
 
-    pushMessages(raw, 'Tudo já está salvo! Clique em **Confirmar e gerar escala 5x2** ou alterne para o **Modo visual** se quiser revisar algum detalhe.');
+    pushMessages(raw, 'Tudo já está salvo! Clique em **Confirmar e gerar escala 5x2** ou alterne para o **Modo cards** se quiser revisar algum detalhe.');
   }
 
   const issues = completionIssues(answers);
-  const topSegments = Object.values(BUSINESS_SEGMENTS).slice(0, 8);
+  const allSegments = Object.values(BUSINESS_SEGMENTS);
+  const stageIdx = stage === 'done' ? CHAT_STAGES.length : CHAT_STAGES.findIndex((s) => s.id === stage);
+  const missingTeam = answers.employee_ids.length === 0;
 
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-      {/* WhatsApp-style Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted px-4 py-3">
-        <div className="flex items-center gap-3">
-          <div className="relative grid h-10 w-10 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
-            TI
-            <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#f0f2f5] bg-primary" />
+      {/* Intuitive Guided Card Header */}
+      <div className="border-b border-border bg-muted/60 px-4 py-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <div className="relative grid h-9 w-9 place-items-center rounded-xl bg-primary text-xs font-bold text-primary-foreground">
+              TI
+              <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-emerald-500" />
+            </div>
+            <div>
+              <strong className="block text-sm font-bold text-foreground">Tina · Assistente guiado 5x2</strong>
+              <span className="text-[11px] text-muted-foreground">
+                {saving || creatingTeam ? 'Gravando suas respostas…' : 'Respostas salvas automaticamente · edite detalhes finos nos Cards quando quiser'}
+              </span>
+            </div>
           </div>
-          <div>
-            <strong className="block text-sm font-bold text-foreground">Tina · Assistente Escala 5x2</strong>
-            <span className="text-[11px] text-muted-foreground">
-              {saving || creatingTeam ? 'Gravando suas respostas…' : 'Tudo o que você responde aqui é salvo automaticamente'}
-            </span>
-          </div>
+          <Button type="button" variant="outline" size="sm" onClick={onSwitchToVisual}>
+            Ajustar nos Cards
+          </Button>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={onSwitchToVisual}>
-          Ver no modo cards
-        </Button>
+
+        <div className="flex flex-wrap gap-1.5" aria-label="Etapas do chat guiado">
+          {CHAT_STAGES.map((st, idx) => {
+            const isCurrent = stage === st.id;
+            const isDone = idx < stageIdx;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                disabled={saving}
+                onClick={() => setStage(st.id)}
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                  isCurrent
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : isDone
+                      ? 'border-primary/30 bg-primary/10 text-foreground hover:border-primary/60'
+                      : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {isDone ? '✓ ' : ''}
+                {st.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Chat Body */}
       <div
-        className="flex min-h-[300px] max-h-[380px] flex-col gap-2.5 overflow-y-auto bg-muted/40 px-4 py-4"
+        className="flex min-h-[260px] max-h-[340px] flex-col gap-2.5 overflow-y-auto bg-muted/30 px-4 py-4"
       >
         {messages.map((m) => {
           const isUser = m.role === 'user';
@@ -468,7 +521,7 @@ export default function ScaleSetupChatMode({
       <div className="border-t border-border bg-muted/40 px-4 py-3 space-y-2.5">
         {stage === 'segment' && (
           <div className="flex flex-wrap gap-1.5">
-            {topSegments.map((seg) => (
+            {allSegments.map((seg) => (
               <Button variant="outline"
                 key={seg.id}
                 type="button"
@@ -524,26 +577,26 @@ export default function ScaleSetupChatMode({
             <Button variant="outline"
               type="button"
               disabled={saving}
-              onClick={() => void applyWorkload('40h/sem (8h/dia) · 5x2 padrão', 2400, 480, 'suggest')}
+              onClick={() => void applyWorkload('42h/sem (8h24/dia) · EC 141/2026', 2520, 504, 'suggest')}
               className="rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
             >
-              40h/sem · 8h/dia (5x2 padrão)
+              ✓ 42h/sem · 8h24/dia (EC 141/2026)
             </Button>
             <Button variant="outline"
               type="button"
               disabled={saving}
-              onClick={() => void applyWorkload('42h/sem (8h24/dia) · Transição', 2520, 504, 'suggest')}
+              onClick={() => void applyWorkload('40h/sem (8h/dia) · 5x2 etapa final', 2400, 480, 'suggest')}
               className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
-              42h/sem · 8h24/dia (Transição)
+              40h/sem · 8h/dia (Etapa final)
             </Button>
             <Button variant="outline"
               type="button"
               disabled={saving}
-              onClick={() => void applyWorkload('44h/sem (8h48/dia) · CLT padrão', 2640, 528, 'suggest')}
+              onClick={() => void applyWorkload('44h/sem (8h48/dia) · Histórico até 15/12', 2640, 528, 'suggest')}
               className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
-              44h/sem · 8h48/dia (CLT atual)
+              44h/sem · 8h48/dia (Histórico)
             </Button>
             <Button variant="outline"
               type="button"
@@ -579,14 +632,14 @@ export default function ScaleSetupChatMode({
 
         {stage === 'team' && (
           <div className="flex flex-wrap items-center gap-2">
-            {employees.length > 0 && (
+            {activeEmployees.length > 0 && (
               <Button variant="outline"
                 type="button"
                 disabled={saving}
                 onClick={() => void selectAllEmployees()}
                 className="rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
               >
-                ✓ Incluir todos ({employees.length})
+                ✓ Incluir todos ativos ({activeEmployees.length})
               </Button>
             )}
             <Button variant="outline"
@@ -616,16 +669,31 @@ export default function ScaleSetupChatMode({
                 Tudo gravado! {answers.sectors.length} setores · {answers.shifts.length} turnos · {answers.weekly_minutes / 60}h/sem ({formatMinutesLabel(answers.daily_minutes)}/dia)
               </strong>
               {issues.length > 0 && <span className="block text-destructive mt-0.5">{issues[0]}</span>}
+              {missingTeam && (
+                <span className="block text-amber-700 dark:text-amber-300 mt-0.5">
+                  Nenhum colaborador vinculado ainda — vincule a equipe antes de gerar a escala.
+                </span>
+              )}
             </div>
-            <Button
-              type="button"
-              disabled={saving || issues.length > 0}
-              onClick={async () => {
-                if (await onSaveNow(answers, 4, true)) onComplete();
-              }}
-            >
-              <Check className="h-4 w-4 mr-1" /> Confirmar e gerar escala 5x2
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {missingTeam ? (
+                <Button type="button" variant="outline" size="sm" onClick={() => setStage('team')}>
+                  Vincular equipe
+                </Button>
+              ) : null}
+              <Button type="button" variant="outline" size="sm" onClick={onSwitchToVisual}>
+                Revisar nos Cards
+              </Button>
+              <Button
+                type="button"
+                disabled={saving || issues.length > 0 || missingTeam}
+                onClick={async () => {
+                  if (await onSaveNow(answers, 4, true)) onComplete();
+                }}
+              >
+                <Check className="h-4 w-4 mr-1" /> Confirmar e gerar escala 5x2
+              </Button>
+            </div>
           </div>
         )}
       </div>

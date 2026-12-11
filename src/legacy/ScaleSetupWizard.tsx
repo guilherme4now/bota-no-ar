@@ -334,33 +334,78 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
         </Button>
       </header>
 
-      {/* Dual-Mode Selector: Visual Cards vs Guided Agent Chat */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex gap-1 rounded-md bg-muted/80 p-1" role="group" aria-label="Modo de configuração">
-          <Button
+      {/* Dual-Mode Selector: Intuitive Side-by-Side Cards (Visual Cards vs Guided Chat) */}
+      <div className="mb-5 space-y-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="group" aria-label="Modo de configuração">
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
             aria-pressed={mode === 'visual'}
             onClick={() => setMode('visual')}
-            className={cn('text-xs', mode === 'visual' ? 'bg-card text-foreground' : 'text-muted-foreground')}
+            className={cn(
+              'flex items-start gap-3 rounded-xl border p-3 text-left transition cursor-pointer',
+              mode === 'visual'
+                ? 'border-primary bg-primary/5 ring-1 ring-primary/40 shadow-xs'
+                : 'border-border bg-card hover:border-primary/40',
+            )}
           >
-            <LayoutGrid className="h-3.5 w-3.5" /> Visual
-          </Button>
-          <Button
+            <span
+              className={cn(
+                'grid h-8 w-8 shrink-0 place-items-center rounded-lg',
+                mode === 'visual' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
+              )}
+            >
+              <LayoutGrid className="h-4 w-4" />
+            </span>
+            <span className="min-w-0">
+              <strong className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                Visual (Cards)
+                <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  Completo
+                </span>
+              </strong>
+              <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                Setores, horários por setor, dias de cada turno, folgas fixas e CLT Art. 386.
+              </span>
+            </span>
+          </button>
+
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
             aria-pressed={mode === 'chat'}
             onClick={() => setMode('chat')}
-            className={cn('text-xs', mode === 'chat' ? 'bg-card text-foreground' : 'text-muted-foreground')}
+            className={cn(
+              'flex items-start gap-3 rounded-xl border p-3 text-left transition cursor-pointer',
+              mode === 'chat'
+                ? 'border-primary bg-primary/5 ring-1 ring-primary/40 shadow-xs'
+                : 'border-border bg-card hover:border-primary/40',
+            )}
           >
-            <MessageCircle className="h-3.5 w-3.5" /> Chat
-          </Button>
+            <span
+              className={cn(
+                'grid h-8 w-8 shrink-0 place-items-center rounded-lg',
+                mode === 'chat' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
+              )}
+            >
+              <MessageCircle className="h-4 w-4" />
+            </span>
+            <span className="min-w-0">
+              <strong className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                Chat guiado (Tina)
+                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                  Atalho rápido
+                </span>
+              </strong>
+              <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                5 perguntas rápidas para montar a base em 1 minuto e depois ajustar nos cards.
+              </span>
+            </span>
+          </button>
         </div>
-        <span role="status" className="px-2 text-xs text-muted-foreground">
-          {saving ? 'Salvando…' : error ? 'Não salvo' : dirty ? 'Aguardando salvar' : 'Respostas salvas'}
-        </span>
+        <div className="flex justify-end">
+          <span role="status" className="px-1 text-xs text-muted-foreground">
+            {saving ? 'Salvando…' : error ? 'Não salvo' : dirty ? 'Aguardando salvar' : 'Respostas salvas'}
+          </span>
+        </div>
       </div>
 
       {error && (

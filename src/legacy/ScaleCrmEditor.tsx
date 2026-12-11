@@ -149,8 +149,6 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
         <label>Etapa<select className="admin-select w-full" value={form.stage} onChange={(e) => update('stage', e.target.value)}>{Object.entries(CRM_STAGES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       </div>
 
-      <label>Próximo acompanhamento<input type="date" value={form.follow_up_at} onChange={(e) => update('follow_up_at', e.target.value)} /></label>
-
       <label>Observações do Colaborador<textarea maxLength={4000} rows={3} placeholder="Restrições médicas, preferências acordadas, etc." value={form.notes} onChange={(e) => update('notes', e.target.value)} /></label>
 
       {confirming && <div role="status" className="border border-border rounded-md p-3">
