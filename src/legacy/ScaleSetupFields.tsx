@@ -453,6 +453,27 @@ function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers;
           const stats = computeOperatingScheduleStats(schedule);
           const isOpen = editingSector === sector;
           const sectorShiftCount = a.shifts.filter((s) => s.sector === sector).length;
+          const isSector24h = schedule.some(
+            (d) =>
+              d.enabled &&
+              d.intervals.some((iv) => iv.start === '00:00' && (iv.end === '24:00' || iv.end === '00:00')),
+          );
+
+          function toggleSector24h(enable24h: boolean) {
+            const fallbackStart = a.opening_time && a.opening_time !== '00:00' ? a.opening_time : '08:00';
+            const fallbackEnd =
+              a.closing_time && a.closing_time !== '00:00' && a.closing_time !== '24:00'
+                ? a.closing_time
+                : '17:00';
+            updateSectorSchedule(sector, (_d, cur) => ({
+              ...cur,
+              intervals: cur.enabled
+                ? enable24h
+                  ? [{ start: '00:00', end: '24:00' }]
+                  : [{ start: fallbackStart, end: fallbackEnd }]
+                : [],
+            }));
+          }
 
           return (
             <div key={sector} className="p-2.5 sm:px-3 space-y-2">
@@ -460,6 +481,11 @@ function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers;
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <strong className="text-xs font-semibold text-foreground">{sector}</strong>
+                    {isSector24h && (
+                      <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                        24h
+                      </span>
+                    )}
                     <span
                       className={cn(
                         'rounded-full px-2 py-0.5 text-[10px] font-medium',
@@ -468,7 +494,9 @@ function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers;
                           : 'bg-muted text-muted-foreground',
                       )}
                     >
-                      {isCustom ? `Horário próprio · ${formatEngineHoursMinutes(stats.weeklyOperatingMinutes)}/sem` : 'Segue horário da unidade'}
+                      {isCustom
+                        ? `Horário próprio · ${formatEngineHoursMinutes(stats.weeklyOperatingMinutes)}/sem`
+                        : 'Segue horário da unidade'}
                     </span>
                     <span className="text-[10px] text-muted-foreground">
                       · {sectorShiftCount} turno(s)
@@ -479,6 +507,15 @@ function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers;
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <label className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/30 px-2 py-1 text-[11px] font-medium text-foreground cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      aria-label={`Setor ${sector} funciona 24 horas`}
+                      checked={isSector24h}
+                      onChange={(ev) => toggleSector24h(ev.target.checked)}
+                    />
+                    <span>24h</span>
+                  </label>
                   <Button
                     type="button"
                     size="sm"
@@ -506,7 +543,7 @@ function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers;
                 <div className="mt-2 pt-2 border-t border-border/60 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <span className="text-muted-foreground">
-                      Defina os dias e intervalos de funcionamento específicos de <strong>{sector}</strong>:
+                      Defina os dias e horários reais de <strong>{sector}</strong> (marcar Seg–Dom não ativa 24h automaticamente):
                     </span>
                     {isCustom && (
                       <Button
@@ -1423,23 +1460,49 @@ export function defaultRegimeFor(
   return byWeekly[a.weekly_minutes] ?? '5x2_8h48';
 }
 
-/** Keeps coverage rows aligned with the operating days: adds rows for new days, drops rows for removed days. */
+/** Keeps coverage rows aligned with the operating days and each shift's sector schedule: zeroes closed sector days, adds rows for new days, drops rows for removed days. */
 export function syncCoverageWithDays(
   a: SetupAnswers,
   days: number[],
   scheduleOverride?: DayOperatingSchedule[],
 ): SetupAnswers['coverage'] {
-  const kept = a.coverage.filter((r) => days.includes(r.day));
-  const sched = scheduleOverride ?? resolveOperatingSchedule(a);
-  const hasExplicit = (a.operating_schedule?.length ?? 0) > 0 || Boolean(scheduleOverride);
+  const shiftById = new Map(a.shifts.map((s) => [s.id, s]));
+  const hasExplicitUnit = (a.operating_schedule?.length ?? 0) > 0 || Boolean(scheduleOverride);
+  const resolveForShift = (shift: SetupAnswers['shifts'][number]) => {
+    const sectorRes = resolveSectorOperatingSchedule(a, shift.sector);
+    if (sectorRes.isCustom) return sectorRes;
+    if (scheduleOverride) return { schedule: scheduleOverride, isCustom: false };
+    return sectorRes;
+  };
+  const kept = a.coverage
+    .filter((r) => days.includes(r.day))
+    .map((r) => {
+      const shift = shiftById.get(r.shift_id);
+      if (!shift) return r;
+      const { schedule: shiftSched, isCustom } = resolveForShift(shift);
+      if (isCustom || hasExplicitUnit) {
+        const dayRow = shiftSched.find((d) => d.day === r.day);
+        if (!dayRow?.enabled) {
+          return { ...r, minimum: 0, ideal: 0 };
+        }
+      }
+      return r;
+    });
   const added = days.flatMap((day) =>
     a.shifts
       .filter((shift) => !kept.some((r) => r.day === day && r.shift_id === shift.id))
       .map((shift) => {
-        const sample = a.coverage.find((r) => r.shift_id === shift.id);
-        if (hasExplicit) {
-          const fitsThisDay = shiftFitsDayOperatingHours(shift, day, sched).fits;
-          const fitsAnotherOpenDay = days.some((d) => d !== day && shiftFitsDayOperatingHours(shift, d, sched).fits);
+        const sample =
+          a.coverage.find((r) => r.shift_id === shift.id && (r.minimum > 0 || r.ideal > 0)) ??
+          a.coverage.find((r) => r.shift_id === shift.id);
+        const { schedule: shiftSched, isCustom } = resolveForShift(shift);
+        if (isCustom || hasExplicitUnit) {
+          const dayRow = shiftSched.find((d) => d.day === day);
+          if (!dayRow?.enabled) {
+            return { day, shift_id: shift.id, minimum: 0, ideal: 0 };
+          }
+          const fitsThisDay = shiftFitsDayOperatingHours(shift, day, shiftSched).fits;
+          const fitsAnotherOpenDay = days.some((d) => d !== day && shiftFitsDayOperatingHours(shift, d, shiftSched).fits);
           if (!fitsThisDay && fitsAnotherOpenDay) {
             return { day, shift_id: shift.id, minimum: 0, ideal: 0 };
           }
@@ -1982,6 +2045,11 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
   }
 
   if (step === 3) {
+    const activeEmployees = employees.filter((e) => e.active);
+    const activeIdsSet = new Set(activeEmployees.map((e) => e.id));
+    const selectedActiveIds = a.employee_ids.filter((id) => activeIdsSet.has(id));
+    const inactiveCount = employees.length - activeEmployees.length;
+
     const linkShiftsFor = (ids: string[], configs = a.employees_config) => {
       const nextShifts = { ...a.employee_shifts };
       const validIds = new Set(a.shifts.map((s) => s.id));
@@ -2005,8 +2073,8 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
     return (
       <div className="space-y-4">
         <p className="text-muted-foreground">
-          Selecione os colaboradores, defina setor, regime, turno principal e clique em "Preferência de folga" apenas se alguém tiver preferência (é totalmente opcional):
-          <HelpTip text="Você NÃO precisa preencher preferência de folga para ninguém. Só clique no botão se algum colaborador pedir um dia específico." />
+          Selecione os colaboradores ativos, defina setor, regime, turno principal e clique em "Preferência de folga" apenas se alguém tiver preferência (é totalmente opcional):
+          <HelpTip text="Você NÃO precisa preencher preferência de folga para ninguém. Colaboradores inativados são preservados no histórico e não aparecem para novas escalas." />
         </p>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="relative min-w-0 flex-1">
@@ -2026,8 +2094,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {[
-            { label: 'Todos', ids: () => employees.map((e) => e.id) },
-            { label: 'Somente ativos', ids: () => employees.filter((e) => e.active).map((e) => e.id) },
+            { label: 'Todos ativos', ids: () => activeEmployees.map((e) => e.id) },
             { label: 'Limpar seleção', ids: () => [] as string[] },
           ].map((chip) => (
             <button
@@ -2042,26 +2109,31 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
               {chip.label}
             </button>
           ))}
-          {a.employee_ids.length >= 3 && (
+          {selectedActiveIds.length >= 3 && (
             <button
               type="button"
               className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground"
               onClick={() => {
-                const allExpanded = a.employee_ids.every((id) => expandedEmpIds[id] === true);
+                const allExpanded = selectedActiveIds.every((id) => expandedEmpIds[id] === true);
                 const next: Record<string, boolean> = {};
-                for (const id of a.employee_ids) next[id] = !allExpanded;
+                for (const id of selectedActiveIds) next[id] = !allExpanded;
                 setExpandedEmpIds(next);
               }}
             >
-              {a.employee_ids.every((id) => expandedEmpIds[id] === true) ? 'Recolher todos' : 'Expandir todos'}
+              {selectedActiveIds.every((id) => expandedEmpIds[id] === true) ? 'Recolher todos' : 'Expandir todos'}
             </button>
           )}
           <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-            {a.employee_ids.length} de {employees.length} selecionado(s)
+            {selectedActiveIds.length} de {activeEmployees.length} ativo(s) selecionado(s)
           </span>
         </div>
+        {inactiveCount > 0 && (
+          <p className="text-[11px] text-muted-foreground">
+            {inactiveCount} colaborador(es) inativado(s) preservado(s) no histórico e oculto(s) de novas escalas.
+          </p>
+        )}
         <div className="divide-y divide-border rounded-xl border border-border bg-card">
-          {employees
+          {activeEmployees
             .filter((e) => {
               const crmMeta = extractCrmEmployeeMeta(e);
               return `${e.display_name} ${e.job_title} ${crmMeta.sector || ''}`.toLowerCase().includes(search.toLowerCase());
@@ -2512,8 +2584,8 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
               );
             })}
         </div>
-        {!employees.length && <p className="text-muted-foreground">Você pode cadastrar colaboradores no CRM antes ou durante o uso.</p>}
-        <ScaleUnitRulesEditor answers={a} employees={employees} onChange={onChange} />
+        {!activeEmployees.length && <p className="text-muted-foreground">Você pode cadastrar colaboradores ativos no CRM antes ou durante o uso.</p>}
+        <ScaleUnitRulesEditor answers={a} employees={activeEmployees} onChange={onChange} />
       </div>
     );
   }

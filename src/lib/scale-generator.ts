@@ -2,7 +2,7 @@ import { addDays, format, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import solver, { type Model } from 'javascript-lp-solver';
 import { detectRuleConflicts, diagnoseScaleFeasibility } from './scale-feasibility';
-import { buildPeriodDemandSlicesForDay, shiftCoversSliceOnDay } from './scale-operating-engine';
+import { buildPeriodDemandSlicesForDay, isShiftOpenOnDay, shiftCoversSliceOnDay } from './scale-operating-engine';
 import { fixedRestDays, restConfigurationIssues } from './scale-rest';
 import { detectUnitRuleConflicts, assignmentCovers } from './scale-unit-rules';
 import { closedDate, coverageForDate, specialDateIssues } from './scale-special-dates';
@@ -18,7 +18,8 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
  if(specialDateIssues(c.answers).length)throw new Error('Confira a cobertura das datas especiais.');
  const sundayMaxWeeks=c.answers.union_cct?.sunday_rotation_max_weeks??3;
  const candidates=new Map<string,PlanAssignment>();
- for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
+ const shiftById=new Map(c.answers.shifts.map(s=>[s.id,s]));
+ for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
  for(const e of employees){
   const limits=employeeEffectiveLimits(e.id,dates,c,weekIndex);const targetWorkdays=limits.requiredWorkdays;const maxWeeklyMinutes=limits.maxWeeklyMinutes;
   model.constraints[`week_${e.id}`]=limits.flexibleWorkdays?{max:targetWorkdays}:{equal:targetWorkdays};model.constraints[`hours_${e.id}`]={max:maxWeeklyMinutes};
@@ -40,7 +41,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
   for(let d=0;d<7;d++){const date=dates[d];if(!date)continue;if(!c.answers.operating_days.includes(d))continue;
    if(fixedRestDays(c.answers,e.id).includes(d))continue;
    if((c.rules.restDay==='sabado_domingo'&&(d===5||d===6))||(c.rules.restDay==='domingo'&&d===6)||(c.rules.restDay==='segunda'&&d===0))continue;
-   for(const shift of c.answers.shifts.filter(s=>allowed.includes(s.id))){const a=makeAssignment(e.id,shift,date,c.timezone);if(!assignmentAllowed(a,c))continue;
+   for(const shift of c.answers.shifts.filter(s=>allowed.includes(s.id))){if(!isShiftOpenOnDay(c.answers,shift,d))continue;const a=makeAssignment(e.id,shift,date,c.timezone);if(!assignmentAllowed(a,c))continue;
     // Virada de semana (Súmula 110 TST): se trabalhou sábado e folgou domingo, segunda precisa respeitar >= 35h de descanso.
     if(d===0&&prevSatShifts.length>0&&prevSunShifts.length===0&&prevSatShifts.some(prev=>(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000<2100))continue;
     const key=`x_${e.id}_${d}_${shift.id}`;const cov=`c_${d}_${shift.id}`;const pref=c.answers.preferences[e.id];const rank=pref?.days.indexOf(d)??-1;const applicable=!pref?.start||(pref.start<=date&&(!pref.end||pref.end>=date));

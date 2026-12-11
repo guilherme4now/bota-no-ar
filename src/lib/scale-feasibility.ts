@@ -5,6 +5,8 @@ import {
   findUncoveredOperatingWindows,
   formatDayIntervals,
   intervalDurationMinutes,
+  isShiftOpenOnDay,
+  resolveEmployeeEffectiveOpenDays,
   resolveOperatingSchedule,
   resolveSectorOperatingSchedule,
   shiftFitsDayOperatingHours,
@@ -58,8 +60,8 @@ function formatHM(totalMinutes: number): string {
   return m > 0 ? `${h}h ${String(m).padStart(2, '0')}min` : `${h}h`;
 }
 
-function expectedWorkdaysForEmployee(a: SetupAnswers, employeeId: string): number {
-  const openCount = a.operating_days.length;
+function expectedWorkdaysForEmployee(a: SetupAnswers, employeeId: string, openCountOverride?: number): number {
+  const openCount = openCountOverride ?? a.operating_days.length;
   const cfg = a.employees_config?.[employeeId];
   const alternating = cfg ? cfg.regime === 'alternating_6x1_4x3' : a.rest_mode === 'alternating_6x1_4x3';
   if (alternating) return Math.min(openCount, 5);
@@ -108,7 +110,6 @@ export function diagnoseScaleFeasibility(
   const activeSelected = employees.filter((e) => e.active && answers.employee_ids.includes(e.id));
   const empNames = new Map(activeSelected.map((e) => [e.id, e.display_name]));
   const openDays = answers.operating_days;
-  const openDaySet = new Set(openDays);
   const unitDailyLimit = options.dailyLimitMinutes ?? answers.daily_minutes;
   const unitWeeklyLimit = options.weeklyLimitMinutes ?? answers.weekly_minutes;
   const minBreakAbove6h = options.minBreakAbove6h ?? 60;
@@ -231,41 +232,89 @@ export function diagnoseScaleFeasibility(
       });
     }
 
-    // Alerta de intervalo de almoço sem rendição (loja não fecha para almoço + apenas 1 pessoa com pausa >= 30min)
-    const continuousDaysWithoutRelief: number[] = [];
-    for (const dayRow of schedule) {
-      if (!dayRow.enabled) continue;
-      const hasContinuousLongBlock = dayRow.intervals.length === 1 && intervalDurationMinutes(dayRow.intervals[0]!) >= 420;
-      if (!hasContinuousLongBlock) continue;
-      const dayCov = answers.coverage.filter((r) => r.day === dayRow.day && r.minimum > 0);
-      const totalMinStaff = dayCov.reduce((acc, r) => acc + r.minimum, 0);
-      if (totalMinStaff !== 1) continue;
-      const soleRow = dayCov[0];
-      const soleShift = soleRow ? answers.shifts.find((s) => s.id === soleRow.shift_id) : undefined;
-      if (soleShift && soleShift.pause >= 30) {
-        continuousDaysWithoutRelief.push(dayRow.day);
+    // Alerta de intervalo de almoço sem rendição POR SETOR (setor não fecha para almoço + apenas 1 pessoa com pausa >= 30min)
+    const sectorsWithShifts = Array.from(new Set(answers.shifts.map((s) => s.sector)));
+    for (const sector of sectorsWithShifts) {
+      const { schedule: sectorSched } = resolveSectorOperatingSchedule(answers, sector);
+      const sectorShiftIds = new Set(answers.shifts.filter((s) => s.sector === sector).map((s) => s.id));
+      const continuousDaysWithoutRelief: number[] = [];
+      let samplePause = 60;
+
+      for (const dayRow of sectorSched) {
+        if (!dayRow.enabled) continue;
+        const hasContinuousLongBlock =
+          dayRow.intervals.length === 1 && intervalDurationMinutes(dayRow.intervals[0]!) >= 420;
+        if (!hasContinuousLongBlock) continue;
+        const dayCov = answers.coverage.filter(
+          (r) => r.day === dayRow.day && r.minimum > 0 && sectorShiftIds.has(r.shift_id),
+        );
+        const totalMinStaff = dayCov.reduce((acc, r) => acc + r.minimum, 0);
+        if (totalMinStaff !== 1) continue;
+        const soleRow = dayCov[0];
+        const soleShift = soleRow ? answers.shifts.find((s) => s.id === soleRow.shift_id) : undefined;
+        if (soleShift && soleShift.pause >= 30) {
+          samplePause = soleShift.pause;
+          continuousDaysWithoutRelief.push(dayRow.day);
+        }
+      }
+      if (continuousDaysWithoutRelief.length > 0) {
+        const dayLabels = continuousDaysWithoutRelief.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ');
+        const scopeLabel = sectorsWithShifts.length <= 1 ? 'A unidade' : `O setor "${sector}"`;
+        findings.push({
+          code: sectorsWithShifts.length <= 1 ? 'single_staff_lunch_gap' : `single_staff_lunch_gap_${sector}`,
+          severity: 'warning',
+          layer: 'coverage',
+          message: `${scopeLabel} funciona sem fechar para almoço (${dayLabels}), mas há apenas 1 pessoa escalada com intervalo de ${samplePause} min — durante o almoço o posto ficará sem cobertura (avalie rendição ou intervalo de fechamento).`,
+        });
       }
     }
-    if (continuousDaysWithoutRelief.length > 0) {
-      const sampleShift = answers.shifts.find((s) =>
-        answers.coverage.some((r) => r.day === continuousDaysWithoutRelief[0] && r.shift_id === s.id && r.minimum > 0),
+  }
+
+  // Alerta de incompatibilidade: setor configurado como NÃO 24h (ex.: 08:00–17:00), mas com turnos exigindo cobertura de ~24h
+  if (answers.shifts.length > 0) {
+    const sectorsWithShifts = Array.from(new Set(answers.shifts.map((s) => s.sector)));
+    for (const sector of sectorsWithShifts) {
+      const { schedule: sectorSched, isCustom } = resolveSectorOperatingSchedule(answers, sector);
+      if (!hasExplicitSchedule && !isCustom) continue;
+      const openRows = sectorSched.filter((d) => d.enabled);
+      if (openRows.length === 0) continue;
+      const maxOperatingMin = Math.max(
+        ...openRows.map((d) => d.intervals.reduce((sum, iv) => sum + intervalDurationMinutes(iv), 0)),
       );
-      const dayLabels = continuousDaysWithoutRelief.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ');
-      findings.push({
-        code: 'single_staff_lunch_gap',
-        severity: 'warning',
-        layer: 'coverage',
-        message: `A unidade funciona sem fechar para almoço (${dayLabels}), mas há apenas 1 pessoa escalada com intervalo de ${sampleShift?.pause ?? 60} min — durante o almoço o posto ficará sem cobertura (avalie rendição ou intervalo de fechamento).`,
-      });
+      if (maxOperatingMin >= 1200) continue; // Setor realmente configurado como 24h (ou >= 20h/dia)
+
+      const sectorShifts = answers.shifts.filter((s) => s.sector === sector);
+      let maxRequiredShiftSpan = 0;
+      for (const dayRow of openRows) {
+        const requiredShiftsToday = sectorShifts.filter((s) =>
+          answers.coverage.some((r) => r.shift_id === s.id && r.day === dayRow.day && r.minimum > 0),
+        );
+        const totalGrossSpan = requiredShiftsToday.reduce((sum, s) => {
+          const det = shiftDurationDetails(s.start, s.end, s.pause);
+          return sum + det.clockMinutes + s.pause;
+        }, 0);
+        if (totalGrossSpan > maxRequiredShiftSpan) maxRequiredShiftSpan = totalGrossSpan;
+      }
+
+      if (maxRequiredShiftSpan >= 1200) {
+        findings.push({
+          code: `sector_24h_mismatch_${sector}`,
+          severity: 'warning',
+          layer: 'operating_hours',
+          message: `Incompatibilidade no setor "${sector}": configurado para operar até ${formatHM(maxOperatingMin)}/dia (não 24h), mas os turnos exigidos somam ${formatHM(maxRequiredShiftSpan)}/dia (cobertura equivalente a 24h). Revise os turnos ou ative o modo 24h para este setor.`,
+        });
+      }
     }
   }
 
   // =========================================================================
   // CAMADA 2 & 3: Equipe, folgas, cobertura por faixa e jornada individual
   // =========================================================================
-  const activeCoverage = answers.coverage.filter(
-    (r) => openDaySet.has(r.day) && answers.shifts.some((s) => s.id === r.shift_id),
-  );
+  const shiftLookup = new Map(answers.shifts.map((s) => [s.id, s]));
+  const activeCoverage = answers.coverage.filter((r) => {
+    const sh = shiftLookup.get(r.shift_id);
+    return Boolean(sh && isShiftOpenOnDay(answers, sh, r.day));
+  });
   const weeklyDemandSlots = activeCoverage.reduce((acc, r) => acc + r.minimum, 0);
 
   if (answers.employee_ids.length === 0) {
@@ -310,14 +359,17 @@ export function diagnoseScaleFeasibility(
     findings.push({ code: 'fixed_rest_missing', severity: 'error', layer: 'employee_rules', message: msg });
   }
 
-  // Capacidade por colaborador (considerando folgas fixas em dias abertos)
+  // Capacidade por colaborador (considerando dias de funcionamento do setor e folgas fixas)
   const capacityByEmployee = new Map<string, number>();
+  const openDaysByEmployee = new Map<string, number[]>();
   let weeklyCapacitySlots = 0;
 
   for (const emp of activeSelected) {
-    const target = expectedWorkdaysForEmployee(answers, emp.id);
+    const empOpenDays = resolveEmployeeEffectiveOpenDays(answers, emp.id, Boolean(options.strictShiftLinks));
+    openDaysByEmployee.set(emp.id, empOpenDays);
+    const target = expectedWorkdaysForEmployee(answers, emp.id, empOpenDays.length);
     const fixed = fixedRestDays(answers, emp.id);
-    const availableOpenDays = openDays.filter((d) => !fixed.includes(d)).length;
+    const availableOpenDays = empOpenDays.filter((d) => !fixed.includes(d)).length;
     const cap = Math.min(target, availableOpenDays);
     capacityByEmployee.set(emp.id, cap);
     weeklyCapacitySlots += cap;
@@ -362,16 +414,17 @@ export function diagnoseScaleFeasibility(
     });
   }
 
-  // Camada 2: Capacidade por dia da semana (considerando folgas fixas)
+  // Camada 2: Capacidade por dia da semana (considerando funcionamento do setor e folgas fixas)
   if (activeSelected.length > 0) {
     for (const day of openDays) {
       const dayDemand = activeCoverage
         .filter((r) => r.day === day)
         .reduce((acc, r) => acc + r.minimum, 0);
       if (dayDemand <= 0) continue;
-      const availableOnDay = activeSelected.filter(
-        (emp) => !fixedRestDays(answers, emp.id).includes(day),
-      ).length;
+      const availableOnDay = activeSelected.filter((emp) => {
+        const empDays = openDaysByEmployee.get(emp.id) ?? openDays;
+        return empDays.includes(day) && !fixedRestDays(answers, emp.id).includes(day);
+      }).length;
       if (dayDemand > availableOnDay) {
         findings.push({
           code: `day_capacity_${day}`,

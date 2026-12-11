@@ -8,6 +8,7 @@ import {
   defaultPrimaryShiftId,
   setupAnswersSchema,
   shiftDurationDetails,
+  WEEK_DAYS,
   type DayOperatingSchedule,
   type SetupAnswers,
   type SetupConfig,
@@ -17,8 +18,10 @@ import {
   estimateMinimumTeamSize,
   formatCompactOperatingSummary,
   formatEngineHoursMinutes,
+  isShiftOpenOnDay,
   rebalanceShiftsForWorkload,
   resolveOperatingSchedule,
+  resolveSectorOperatingSchedule,
 } from '@/lib/scale-operating-engine';
 import { getSegmentPreset } from '@/lib/scale-segments';
 import { readLatestScaleOnboardingSeed } from '@/lib/onboarding/onboarding-modules';
@@ -487,54 +490,161 @@ function SetupSession({ companyId, unitId, companyName, onClose, onComplete, ini
 
           {review ? (
             <div className="space-y-4">
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-border bg-card p-4 text-sm">
-                <div>
-                  <dt className="text-xs text-muted-foreground">Empresa e Segmento</dt>
-                  <dd className="font-medium mt-0.5">
-                    {companyName} · {answers.segment || 'geral'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted-foreground">Período e Jornada</dt>
-                  <dd className="font-medium mt-0.5">
-                    {answers.planning_mode === 'month'
-                      ? `Mês inteiro (${answers.planning_month || 'atual'})`
-                      : `Semanal (${answers.planning_week || 'próxima semana'})`}{' '}
-                    · {formatMinutesLabel(answers.daily_minutes)}/dia · {answers.weekly_minutes / 60}h/sem
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted-foreground">Funcionamento</dt>
-                  <dd className="mt-0.5">
-                    {formatCompactOperatingSummary(resolveOperatingSchedule(answers))}
-                    {answers.holidays ? ' · Feriados' : ''}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted-foreground">Setores e cargos</dt>
-                  <dd className="mt-0.5">
-                    {answers.sectors.join(', ')} · {answers.jobs.join(', ') || 'Cargos pendentes'}
-                  </dd>
-                </div>
-                <div className="sm:col-span-2">
-                  <dt className="text-xs text-muted-foreground">Turnos e cobertura</dt>
-                  <dd className="mt-0.5">
-                    {answers.shifts
-                      .map((s) => {
-                        const d = shiftDurationDetails(s.start, s.end, s.pause);
-                        return d.isNight
-                          ? `${s.name}: ${s.start}–${s.end} (${formatMinutesLabel(d.clockMinutes)} relógio / ${formatMinutesLabel(d.cltEquivalentMinutes)} CLT)`
-                          : `${s.name}: ${s.start}–${s.end}`;
-                      })
-                      .join('; ')}{' '}
-                    ({answers.coverage.length} regras de cobertura)
-                  </dd>
-                </div>
-                <div className="sm:col-span-2">
-                  <dt className="text-xs text-muted-foreground">Equipe selecionada</dt>
-                  <dd className="font-medium mt-0.5">{answers.employee_ids.length} colaborador(es) selecionado(s)</dd>
-                </div>
-              </dl>
+              {(() => {
+                const est = estimateMinimumTeamSize(answers);
+                const estBySector = new Map((est.bySector || []).map((s) => [s.sector, s]));
+                const activeSelected = employees.filter((e) => e.active && answers.employee_ids.includes(e.id));
+                const activeCount = employees.length > 0 ? activeSelected.length : answers.employee_ids.length;
+                const fixedRestEntries = activeSelected
+                  .map((e) => ({ name: e.display_name, days: answers.fixed_rest_days[e.id] || [] }))
+                  .filter((x) => x.days.length > 0);
+                const prefEntries = activeSelected
+                  .map((e) => ({ name: e.display_name, pref: answers.preferences[e.id] }))
+                  .filter((x) => (x.pref?.days?.length ?? 0) > 0);
+
+                return (
+                  <>
+                    <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-border bg-card p-4 text-sm">
+                      <div>
+                        <dt className="text-xs text-muted-foreground">Empresa e Segmento</dt>
+                        <dd className="font-medium mt-0.5">
+                          {companyName} · {answers.segment || 'geral'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-muted-foreground">Período e Jornada ({answers.model})</dt>
+                        <dd className="font-medium mt-0.5">
+                          {answers.planning_mode === 'month'
+                            ? `Mês inteiro (${answers.planning_month || 'atual'})`
+                            : `Semanal (${answers.planning_week || 'próxima semana'})`}{' '}
+                          · {formatMinutesLabel(answers.daily_minutes)}/dia · {answers.weekly_minutes / 60}h/sem
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-muted-foreground">Funcionamento geral da unidade</dt>
+                        <dd className="mt-0.5">
+                          {formatCompactOperatingSummary(resolveOperatingSchedule(answers))}
+                          {answers.holidays ? ' · Feriados' : ''}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-muted-foreground">Setores e cargos</dt>
+                        <dd className="mt-0.5">
+                          {answers.sectors.join(', ')} · {answers.jobs.join(', ') || 'Cargos pendentes'}
+                        </dd>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <dt className="text-xs text-muted-foreground">Equipe ativa selecionada vs necessária</dt>
+                        <dd className="font-medium mt-0.5">
+                          {activeCount} colaborador(es) ativo(s) selecionado(s) · mínimo estimado: {est.recommendedMinTeam} pessoa(s)
+                        </dd>
+                      </div>
+                      {(fixedRestEntries.length > 0 || prefEntries.length > 0) && (
+                        <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-border/60 text-xs">
+                          <div>
+                            <dt className="text-muted-foreground">Folgas fixas configuradas</dt>
+                            <dd className="mt-0.5">
+                              {fixedRestEntries.length > 0
+                                ? fixedRestEntries
+                                    .map((x) => `${x.name} (${x.days.map((d) => WEEK_DAYS[d]?.slice(0, 3)).join(', ')})`)
+                                    .join('; ')
+                                : 'Nenhuma folga fixa definida'}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted-foreground">Preferências de folga</dt>
+                            <dd className="mt-0.5">
+                              {prefEntries.length > 0
+                                ? prefEntries
+                                    .map(
+                                      (x) =>
+                                        `${x.name} (${(x.pref?.days || []).map((d) => WEEK_DAYS[d]?.slice(0, 3)).join(', ')})`,
+                                    )
+                                    .join('; ')
+                                : 'Nenhuma preferência informada'}
+                            </dd>
+                          </div>
+                        </div>
+                      )}
+                    </dl>
+
+                    <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          Resumo por setor (horários, intervalos e cobertura mínima)
+                        </h4>
+                        <span className="text-[11px] text-muted-foreground">
+                          {answers.shifts.length} turno(s) · {answers.coverage.length} regra(s) de cobertura
+                        </span>
+                      </div>
+                      <div className="divide-y divide-border/70">
+                        {answers.sectors.map((sector) => {
+                          const { schedule: sectorSched, isCustom } = resolveSectorOperatingSchedule(answers, sector);
+                          const is24h = sectorSched.some(
+                            (d) =>
+                              d.enabled &&
+                              d.intervals.some((iv) => iv.start === '00:00' && (iv.end === '24:00' || iv.end === '00:00')),
+                          );
+                          const sectorShifts = answers.shifts.filter((s) => s.sector === sector);
+                          const sectorEst = estBySector.get(sector);
+                          return (
+                            <div key={sector} className="py-2.5 first:pt-0 last:pb-0 space-y-1 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <strong className="text-foreground">{sector}</strong>
+                                  <span
+                                    className={cn(
+                                      'rounded-full px-2 py-0.5 text-[10px] font-medium border',
+                                      is24h
+                                        ? 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                                        : 'border-border bg-muted/40 text-muted-foreground',
+                                    )}
+                                  >
+                                    {is24h ? '24 horas' : 'Horário definido (não 24h)'}
+                                  </span>
+                                </div>
+                                {sectorEst && (
+                                  <span className="tabular-nums text-[11px] text-muted-foreground">
+                                    Equipe: <strong className="text-foreground">{sectorEst.selectedTeam}</strong> · mín. estimado:{' '}
+                                    <strong className="text-foreground">{sectorEst.recommendedMinTeam}</strong>
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground">
+                                Funcionamento: {isCustom ? formatCompactOperatingSummary(sectorSched) : 'Segue o horário geral da unidade'}
+                              </p>
+                              {sectorShifts.length > 0 ? (
+                                <ul className="space-y-0.5 pl-3 list-disc text-[11px] text-foreground/90">
+                                  {sectorShifts.map((s) => {
+                                    const d = shiftDurationDetails(s.start, s.end, s.pause);
+                                    const openCov = answers.coverage.filter(
+                                      (r) => r.shift_id === s.id && r.minimum > 0 && isShiftOpenOnDay(answers, s, r.day),
+                                    );
+                                    const minPerDay =
+                                      openCov.length > 0 ? Math.max(...openCov.map((r) => r.minimum)) : 0;
+                                    return (
+                                      <li key={s.id}>
+                                        <strong>{s.name}</strong>: {s.start}–{s.end} · intervalo {s.pause} min · jornada efetiva{' '}
+                                        {formatMinutesLabel(d.clockMinutes)}
+                                        {d.isNight ? ` (${formatMinutesLabel(d.cltEquivalentMinutes)} CLT)` : ''} · mín.{' '}
+                                        {minPerDay} pessoa(s)/dia ({openCov.length} dia(s)/sem)
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              ) : (
+                                <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                                  Nenhum turno cadastrado para este setor.
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
               <p className="text-xs text-muted-foreground">Ao confirmar, você vai direto para o planejamento para gerar sua escala.</p>
 
               {(() => {

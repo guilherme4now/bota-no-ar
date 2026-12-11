@@ -154,7 +154,13 @@ export function completionIssues(a: SetupAnswers): string[] {
 }
 export function defaultPrimaryShiftId(a: Pick<SetupAnswers, 'shifts' | 'sectors' | 'employees_config'>, employeeId: string): string | null {
  if (!a.shifts.length) return null;
- const sector = a.employees_config?.[employeeId]?.sector || a.sectors[0] || '';
+ const explicitSector = a.employees_config?.[employeeId]?.sector;
+ if (explicitSector) {
+  const exact = a.shifts.find((s) => s.sector === explicitSector);
+  if (exact) return exact.id;
+  if (a.shifts.some((s) => s.sector && s.sector !== explicitSector)) return null;
+ }
+ const sector = explicitSector || a.sectors[0] || '';
  const match = a.shifts.find((s) => s.sector === sector);
  return match?.id ?? a.shifts[0]?.id ?? null;
 }

@@ -162,7 +162,7 @@ export function resolveOperatingSchedule(
         : fallback.map((iv) => ({ start: iv.start, end: iv.end }));
     return {
       day,
-      enabled: openSet.has(day),
+      enabled: custom !== undefined ? custom.enabled : openSet.has(day),
       intervals,
     };
   });
@@ -803,28 +803,149 @@ export interface TeamSizeEstimate {
   workdaysPerEmployee: number;
   recommendedMinTeam: number;
   selectedTeam: number;
+  bySector?: Array<{
+    sector: string;
+    weeklyDemandSlots: number;
+    maxSingleDayDemand: number;
+    recommendedMinTeam: number;
+    selectedTeam: number;
+  }>;
 }
 
 /**
- * Estima em tempo real a equipe mínima necessária para fechar o funcionamento + folgas do modelo escolhido.
+ * Retorna os dias da semana (0..6) em que um setor específico funciona,
+ * respeitando `sector_schedules[sector]` quando configurado ou `operating_schedule` da unidade.
+ */
+export function resolveSectorOpenDays(
+  answers: Pick<
+    SetupAnswers,
+    | 'operating_days'
+    | 'operating_schedule'
+    | 'sector_schedules'
+    | 'opening_time'
+    | 'closing_time'
+    | 'lunch_break_enabled'
+    | 'lunch_break_start'
+    | 'lunch_break_end'
+  >,
+  sector: string,
+): number[] {
+  const { schedule, isCustom } = resolveSectorOperatingSchedule(answers, sector);
+  const hasExplicitUnitSchedule = (answers.operating_schedule?.length ?? 0) > 0;
+  if (isCustom || hasExplicitUnitSchedule) {
+    return schedule
+      .filter((d) => d.enabled && answers.operating_days.includes(d.day))
+      .map((d) => d.day);
+  }
+  return [...answers.operating_days];
+}
+
+/**
+ * Verifica se um turno está em um dia de funcionamento válido para o seu setor.
+ */
+export function isShiftOpenOnDay(
+  answers: Pick<
+    SetupAnswers,
+    | 'operating_days'
+    | 'operating_schedule'
+    | 'sector_schedules'
+    | 'opening_time'
+    | 'closing_time'
+    | 'lunch_break_enabled'
+    | 'lunch_break_start'
+    | 'lunch_break_end'
+  >,
+  shift: Pick<SetupAnswers['shifts'][number], 'sector'>,
+  day: number,
+): boolean {
+  if (!answers.operating_days.includes(day)) return false;
+  const { schedule, isCustom } = resolveSectorOperatingSchedule(answers, shift.sector);
+  const hasExplicitUnitSchedule = (answers.operating_schedule?.length ?? 0) > 0;
+  if (isCustom || hasExplicitUnitSchedule) {
+    return Boolean(schedule.find((r) => r.day === day)?.enabled);
+  }
+  return true;
+}
+
+/**
+ * Retorna os dias da semana (0..6) em que um colaborador pode efetivamente trabalhar,
+ * considerando o funcionamento dos setores dos turnos vinculados (ou o setor configurado em `employees_config`).
+ */
+export function resolveEmployeeEffectiveOpenDays(
+  answers: SetupAnswers,
+  employeeId: string,
+  strictShiftLinks = false,
+): number[] {
+  const shiftById = new Map(answers.shifts.map((s) => [s.id, s]));
+  const explicitIds = (answers.employee_shifts?.[employeeId] || []).filter((id) => shiftById.has(id));
+  const linkedShifts = explicitIds
+    .map((id) => shiftById.get(id))
+    .filter((s): s is SetupAnswers['shifts'][number] => Boolean(s));
+
+  if (linkedShifts.length > 0) {
+    const daySet = new Set<number>();
+    for (const sh of linkedShifts) {
+      for (const d of resolveSectorOpenDays(answers, sh.sector)) {
+        daySet.add(d);
+      }
+    }
+    return [...daySet].sort((a, b) => a - b);
+  }
+
+  if (!strictShiftLinks) {
+    const empSector = answers.employees_config?.[employeeId]?.sector;
+    if (empSector) {
+      return resolveSectorOpenDays(answers, empSector);
+    }
+  }
+
+  return [...answers.operating_days];
+}
+
+function workdaysCapacityForRegime(
+  model: SetupAnswers['model'],
+  regime?: SetupAnswers['employees_config'][string]['regime'],
+  openDaysCount = 7,
+): number {
+  const cap =
+    regime === 'scale_6x1'
+      ? 6
+      : regime === 'scale_4x3_36h'
+        ? 4
+        : regime === 'scale_12x36'
+          ? 3.5
+          : regime === 'alternating_6x1_4x3'
+            ? 5
+            : regime
+              ? 5
+              : model === '6x1'
+                ? 6
+                : model === '4x3'
+                  ? 4
+                  : model === '12x36'
+                    ? 3.5
+                    : 5;
+  return openDaysCount > 0 ? Math.min(openDaysCount, cap) : cap;
+}
+
+/**
+ * Estima em tempo real a equipe mínima necessária por setor (sem misturar setores 24h com setores
+ * de funcionamento reduzido), respeitando `sector_schedules`, cobertura efetiva e regimes individuais.
  */
 export function estimateMinimumTeamSize(answers: SetupAnswers): TeamSizeEstimate {
   const schedule = resolveOperatingSchedule(answers);
   const stats = computeOperatingScheduleStats(schedule);
-  const openSet = new Set(answers.operating_days);
+  const shiftById = new Map(answers.shifts.map((s) => [s.id, s]));
 
-  const workdaysPerEmployee =
-    answers.model === '6x1'
-      ? 6
-      : answers.model === '4x3'
-        ? 4
-        : answers.model === '12x36'
-          ? 3.5
-          : 5;
+  const workdaysPerEmployee = workdaysCapacityForRegime(answers.model, undefined, stats.openDaysCount || 7);
 
-  const activeCoverage = answers.coverage.filter(
-    (r) => openSet.has(r.day) && answers.shifts.some((s) => s.id === r.shift_id),
-  );
+  // Cobertura efetiva: ignora dias em que o setor específico do turno está fechado.
+  const activeCoverage = answers.coverage.filter((r) => {
+    const sh = shiftById.get(r.shift_id);
+    if (!sh) return false;
+    return isShiftOpenOnDay(answers, sh, r.day);
+  });
+
   const weeklyDemandSlots = activeCoverage.reduce((acc, r) => acc + r.minimum, 0);
 
   let maxSingleDayDemand = 0;
@@ -838,6 +959,56 @@ export function estimateMinimumTeamSize(answers: SetupAnswers): TeamSizeEstimate
     maxSingleDayDemand = Math.max(maxSingleDayDemand, dayShiftMin, dayPeriodMax);
   }
 
+  // Dimensionamento isolado por setor quando há turnos cadastrados com cobertura
+  const sectorsWithShifts = Array.from(new Set(answers.shifts.map((s) => s.sector)));
+  const bySector: NonNullable<TeamSizeEstimate['bySector']> = [];
+
+  if (sectorsWithShifts.length > 0 && weeklyDemandSlots > 0) {
+    for (const sector of sectorsWithShifts) {
+      const sectorShifts = answers.shifts.filter((s) => s.sector === sector);
+      const sectorShiftIds = new Set(sectorShifts.map((s) => s.id));
+      const sectorOpenDays = resolveSectorOpenDays(answers, sector);
+      const sectorCov = activeCoverage.filter((r) => sectorShiftIds.has(r.shift_id));
+      const sectorWeeklySlots = sectorCov.reduce((acc, r) => acc + r.minimum, 0);
+
+      let sectorMaxDay = 0;
+      for (const day of sectorOpenDays) {
+        const dSum = sectorCov.filter((r) => r.day === day).reduce((acc, r) => acc + r.minimum, 0);
+        if (dSum > sectorMaxDay) sectorMaxDay = dSum;
+      }
+
+      const sectorEmployees = answers.employee_ids.filter((empId) => {
+        const linked = answers.employee_shifts[empId];
+        if (linked && linked.length > 0) return linked.some((id) => sectorShiftIds.has(id));
+        const cfgSector = answers.employees_config?.[empId]?.sector;
+        return cfgSector === sector;
+      });
+
+      let avgWorkdays = workdaysCapacityForRegime(answers.model, undefined, sectorOpenDays.length || 5);
+      if (sectorEmployees.length > 0) {
+        const totalCap = sectorEmployees.reduce((sum, empId) => {
+          const reg = answers.employees_config?.[empId]?.regime;
+          return sum + workdaysCapacityForRegime(answers.model, reg, sectorOpenDays.length || 5);
+        }, 0);
+        avgWorkdays = Math.max(1, totalCap / sectorEmployees.length);
+      }
+
+      const sectorMin =
+        sectorWeeklySlots > 0
+          ? Math.max(sectorMaxDay, Math.ceil(sectorWeeklySlots / avgWorkdays))
+          : 0;
+
+      bySector.push({
+        sector,
+        weeklyDemandSlots: sectorWeeklySlots,
+        maxSingleDayDemand: sectorMaxDay,
+        recommendedMinTeam: sectorMin,
+        selectedTeam: sectorEmployees.length,
+      });
+    }
+  }
+
+  const sectorSumMin = bySector.reduce((acc, s) => acc + s.recommendedMinTeam, 0);
   const bySlots = weeklyDemandSlots > 0 ? Math.ceil(weeklyDemandSlots / workdaysPerEmployee) : 0;
   const byDays = stats.openDaysCount > 0 ? Math.ceil(stats.openDaysCount / workdaysPerEmployee) : 0;
   const byHours =
@@ -845,7 +1016,10 @@ export function estimateMinimumTeamSize(answers: SetupAnswers): TeamSizeEstimate
       ? Math.ceil(stats.weeklyOperatingMinutes / answers.weekly_minutes)
       : 0;
 
-  const recommendedMinTeam = Math.max(1, maxSingleDayDemand, bySlots || Math.max(byDays, byHours));
+  const recommendedMinTeam =
+    sectorSumMin > 0
+      ? Math.max(1, maxSingleDayDemand, sectorSumMin)
+      : Math.max(1, maxSingleDayDemand, bySlots || Math.max(byDays, byHours));
 
   return {
     weeklyOperatingMinutes: stats.weeklyOperatingMinutes,
@@ -855,6 +1029,7 @@ export function estimateMinimumTeamSize(answers: SetupAnswers): TeamSizeEstimate
     workdaysPerEmployee,
     recommendedMinTeam,
     selectedTeam: answers.employee_ids.length,
+    bySector,
   };
 }
 
