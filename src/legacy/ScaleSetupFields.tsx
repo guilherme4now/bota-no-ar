@@ -1581,7 +1581,7 @@ export function defaultRegimeFor(
     1800: 'part_time_30h',
     1560: 'part_time_26h',
   };
-  return byWeekly[a.weekly_minutes] ?? '5x2_8h48';
+  return byWeekly[a.weekly_minutes] ?? '5x2_8h24';
 }
 
 /** Keeps coverage rows aligned with the operating days and each shift's sector schedule: zeroes closed sector days, adds rows for new days, drops rows for removed days. */
@@ -1871,10 +1871,10 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[
-                { label: '40h/sem · 8h/dia', sub: '5x2 padrão (mais escolhida)', weekly: 2400, daily: 480 },
-                { label: '42h/sem · 8h 24min/dia', sub: 'Transição 2026–2027', weekly: 2520, daily: 504 },
-                { label: '44h/sem · 8h 48min/dia', sub: 'CLT padrão (5 dias iguais)', weekly: 2640, daily: 528 },
-                { label: '44h/sem · até 9h/dia', sub: 'Compensada (9h Seg–Qui + 8h Sex)', weekly: 2640, daily: 540 },
+                { label: '42h/sem · 8h 24min/dia', sub: 'Nova regra 16/12 (EC 141/2026)', weekly: 2520, daily: 504 },
+                { label: '40h/sem · 8h/dia', sub: '5x2 etapa final (ou antecipada)', weekly: 2400, daily: 480 },
+                { label: '44h/sem · 8h 48min/dia', sub: 'Histórico até 15/12 / exceção CCT', weekly: 2640, daily: 528 },
+                { label: '44h/sem · até 9h/dia', sub: 'Compensada (histórico / CCT)', weekly: 2640, daily: 540 },
               ].map((preset) => {
                 const active = a.weekly_minutes === preset.weekly && a.daily_minutes === preset.daily;
                 return (

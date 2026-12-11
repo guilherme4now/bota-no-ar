@@ -36,7 +36,7 @@ export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
   function getEmployeeRegime(c: CrmContact): string {
     const notes = c.scale_crm_records?.[0]?.notes || '';
     const match = notes.match(/\[Escala:\s*([^\]]+)\]/i);
-    const code = match ? match[1]?.trim() : '5x2_8h48';
+    const code = match ? match[1]?.trim() : '5x2_8h24';
     if (code === '5x2_8h48') return '5x2 (44h)';
     if (code === '5x2_8h24') return '5x2 (42h)';
     if (code === '5x2_8h') return '5x2 (40h)';

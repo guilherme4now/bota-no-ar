@@ -3,11 +3,11 @@ import { Button } from '@/components/ui/button';
 import { CRM_STAGES, normalizeEmployeePhone } from './lib/scaleCrm';
 
 export const SCALE_REGIMES = {
-  '5x2_8h48': 'Escala 5x2 (8h48/dia · 44h semanais · até 15/12/2026)',
-  '5x2_8h24': 'Escala 5x2 (8h24/dia · 42h semanais · Transição 2026–2027)',
-  '5x2_8h': 'Escala 5x2 (8h/dia · 40h semanais · Etapa final)',
+  '5x2_8h24': 'Escala 5x2 (8h24/dia · 42h semanais · Regra 16/12/2026)',
+  '5x2_8h': 'Escala 5x2 (8h/dia · 40h semanais · Etapa final 2027)',
+  '5x2_8h48': 'Escala 5x2 (8h48/dia · 44h semanais · Histórico até 15/12/2026)',
   '5x2_36h': 'Escala 5x2 (7h12/dia · 36h semanais)',
-  'scale_6x1': 'Escala 6x1 (até 44h semanais · 1 folga semanal)',
+  'scale_6x1': 'Escala 6x1 (histórico / exceção em CCT)',
   'alternating_6x1_4x3': 'Alternada 6x1 / 4x3 (1 semana 6x1, próxima 4x3 · média 5x2)',
   'scale_6h': 'Escala de 6 horas diárias (30h/sem)',
   'part_time_26h': 'Tempo Parcial CLT Art. 58-A (26h/sem)',

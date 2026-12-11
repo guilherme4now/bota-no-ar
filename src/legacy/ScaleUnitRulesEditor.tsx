@@ -213,7 +213,7 @@ export default function ScaleUnitRulesEditor({ answers: a, employees, onChange }
           </div>
         ))}
         <Button type="button" variant="outline" size="sm" className="mt-2"
-          onClick={() => save({ work_periods: [...rules.work_periods, { valid_from: new Date().toISOString().slice(0, 10), daily_minutes: 528, weekly_minutes: 2640, source: 'lei' }] })}><Plus className="h-4 w-4" /> Adicionar período</Button>
+          onClick={() => save({ work_periods: [...rules.work_periods, { valid_from: new Date().toISOString().slice(0, 10), daily_minutes: 504, weekly_minutes: 2520, source: 'lei' }] })}><Plus className="h-4 w-4" /> Adicionar período</Button>
       </fieldset>
     </details>
   );

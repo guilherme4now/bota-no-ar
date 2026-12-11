@@ -212,7 +212,7 @@ export default function ScalePlanPreview({
   }
 
   // Avaliação parametrizada da transição 44h -> 42h (16/12/2026) -> 40h (16/12/2027) considerando todas as datas do período
-  const plannedWeeklyHours = Math.round(((c.answers.weekly_minutes || 2640) / 60) * 10) / 10;
+  const plannedWeeklyHours = Math.round(((c.answers.weekly_minutes || 2520) / 60) * 10) / 10;
   const transitionEval = evaluateWeeklyHoursForPeriod(plannedWeeklyHours, rawDates.length ? rawDates : [monday]);
 
   const periodDemandIssues: string[] = [];

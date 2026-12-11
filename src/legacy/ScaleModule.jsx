@@ -1257,8 +1257,8 @@ function PublishModal({ unitId, companyId, onClose, onSaved }) {
 }
 
 function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
-  const [dailyMax, setDailyMax] = useState(528);
-  const [weeklyMax, setWeeklyMax] = useState(2640);
+  const [dailyMax, setDailyMax] = useState(504);
+  const [weeklyMax, setWeeklyMax] = useState(2520);
   const [minRest, setMinRest] = useState(660);
   const [minIntra, setMinIntra] = useState(60);
   const [weeklyRest, setWeeklyRest] = useState(1440);

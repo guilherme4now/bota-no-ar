@@ -860,7 +860,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                   typeof values['regime'] === 'string' && Object.prototype.hasOwnProperty.call(DEFAULT_REGIMES, values['regime'])
                     ? (values['regime'] as SetupAnswers['employees_config'][string]['regime'])
                     : defaultRegimeFor(answers);
-                const regimePreset = DEFAULT_REGIMES[chosenRegimeKey] ?? DEFAULT_REGIMES['5x2_8h48'];
+                const regimePreset = DEFAULT_REGIMES[chosenRegimeKey] ?? DEFAULT_REGIMES['5x2_8h24'];
                 const nextEmployeesConfig: SetupAnswers['employees_config'] = {
                   ...answers.employees_config,
                   [newId]: {

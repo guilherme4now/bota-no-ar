@@ -229,7 +229,7 @@ export const extractEmployeesFromPdfWithAI = createServerFn({ method: 'POST' })
 NUNCA invente funcionários. Retorne SOMENTE JSON no formato:
 {
   "employees": [
-    { "display_name": "Nome Completo", "job_title": "Cargo", "sector": "Setor", "shift": "5x2_8h48", "phone": "" }
+    { "display_name": "Nome Completo", "job_title": "Cargo", "sector": "Setor", "shift": "5x2_8h24", "phone": "" }
   ]
 }`;
 

@@ -77,7 +77,7 @@ export function ScaleSmartImport({
       const display_name = (cols[0] || '').slice(0, 120);
       const job_title = (cols[1] || 'Colaborador').slice(0, 80);
       const sector = (cols[2] || 'Geral').slice(0, 60);
-      const shift = (cols[3] || '5x2_8h48').slice(0, 60);
+      const shift = (cols[3] || '5x2_8h24').slice(0, 60);
       const phone = normalizePhone(cols[4] || '');
 
       const issues: string[] = [];
@@ -142,7 +142,7 @@ export function ScaleSmartImport({
             display_name: (e.display_name || '').slice(0, 120),
             job_title: (e.job_title || 'Colaborador').slice(0, 80),
             sector: (e.sector || 'Geral').slice(0, 60),
-            shift: (e.shift || '5x2_8h48').slice(0, 60),
+            shift: (e.shift || '5x2_8h24').slice(0, 60),
             phone,
             isDuplicate,
             issues: (e.display_name || '').trim().length < 2 ? ['Nome inválido'] : [],
@@ -238,7 +238,7 @@ export function ScaleSmartImport({
           <textarea
             className="w-full rounded-md border border-border bg-background p-2.5 text-xs text-foreground"
             rows={4}
-            placeholder={'Ou cole os dados aqui, ex.:\nAna Paula;Atendente;Atendimento;5x2_8h48;11999998888\nCarlos Lima;Operador;Caixa;5x2_8h;11988887777'}
+            placeholder={'Ou cole os dados aqui, ex.:\nAna Paula;Atendente;Atendimento;5x2_8h24;11999998888\nCarlos Lima;Operador;Caixa;5x2_8h;11988887777'}
             value={rawText}
             onChange={(e) => {
               setRawText(e.target.value);

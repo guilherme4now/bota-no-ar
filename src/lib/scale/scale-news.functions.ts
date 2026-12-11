@@ -16,9 +16,9 @@ export interface ScaleNewsItem {
 const FALLBACK_NEWS: ScaleNewsItem[] = [
   {
     id: 'fallback-1',
-    title: 'Cronograma oficial da Escala 5x2: 44h → 42h (16/12/2026) → 40h (16/12/2027)',
+    title: 'Nova regra da Escala 5x2 em vigor em 16/12/2026: 42h/sem (8h24/dia) + eSocial até 15/01',
     summary:
-      'Regulamentação define transição gradual sem redução salarial: até 15/12/2026 referência de 44h; de 16/12/2026 a 15/12/2027 etapa intermediária de 42h (8h24/dia); a partir de 16/12/2027 etapa final de 40h (8h/dia). Todos os 3 regimes já estão prontos no Atentai.',
+      'Pela EC 141/2026 e liminar do STF (11/12/2026), a partir de 16/12/2026 vigora a escala 5x2 de 42h semanais (8h24/dia sem hora extra pelos 24 min além da 8ª hora na ausência de CCT) sem redução salarial, com envio ao eSocial até 15/01/2027. Em 16/12/2027 passa para 40h (8h/dia). O Atentai já vem configurado na nova regra.',
     category: 'legislacao',
     impact_tag: 'Transição 5x2',
     source_url: 'https://www.gov.br/trabalho-e-emprego/pt-br/noticias-e-conteudo/2026/novembro/governo-do-brasil-regulamenta-jornada-de-trabalho-na-escala-5x2',
