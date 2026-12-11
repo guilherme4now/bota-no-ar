@@ -5,7 +5,7 @@ import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { completionIssues, defaultPrimaryShiftId, WEEK_DAYS, type DayOperatingSchedule, type SetupAnswers } from '@/lib/scale-setup';
 import { defaultIntervalsFromLegacy, rebalanceShiftsForWorkload } from '@/lib/scale-operating-engine';
-import { interpretScaleSetupWithAI, type AiSetupInterpretation } from '@/lib/scale/scale-ai-import.functions';
+import { interpretTinaMessage, type TinaExtraction } from '@/lib/scale-tina-nlu';
 import { defaultRegimeFor, syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
 
 interface ChatMessage {
@@ -358,7 +358,7 @@ export default function ScaleSetupChatMode({
     setStage('done');
   }
 
-  async function applyAiInterpretation(raw: string, ext: AiSetupInterpretation): Promise<boolean> {
+  async function applyTinaExtraction(raw: string, ext: TinaExtraction): Promise<boolean> {
     const hasAnyField = Boolean(
       ext.segmentId ||
         ext.segmentCustom ||
@@ -527,11 +527,19 @@ export default function ScaleSetupChatMode({
     const saveStep = nextStage === 'done' ? 3 : nextStage === 'team' ? 3 : nextStage === 'period' ? 2 : 1;
     if (!(await onSaveNow(next, saveStep))) return true;
 
-    const fallbackReply =
+    const bullets = ext.summaryItems.length > 0 ? `\n${ext.summaryItems.map((item) => `• ${item}`).join('\n')}\n` : '';
+    const nextHint =
       nextStage === 'done'
-        ? `Pronto! Já interpretei e salvei tudo (${next.sectors.length} setor(es), ${next.weekly_minutes / 60}h/sem · ${formatMinutesLabel(next.daily_minutes)}/dia e ${next.employee_ids.length} colaborador(es)). Você pode clicar em **Confirmar e gerar escala 5x2** abaixo ou abrir **Ajustar nos Cards** para revisar os detalhes.`
-        : `Entendido e salvo! Atualizei sua configuração (${next.weekly_minutes / 60}h/sem · ${formatMinutesLabel(next.daily_minutes)}/dia). Pode continuar escolhendo abaixo ou me contar o restante da operação.`;
-    pushMessages(raw, ext.reply?.trim() || fallbackReply);
+        ? '\nTudo pronto! Clique em Confirmar e gerar escala 5x2 abaixo ou abra Ajustar nos Cards se quiser revisar algum detalhe.'
+        : nextStage === 'team'
+          ? '\n5️⃣ Agora me diga os nomes da equipe (ex.: "Maria (mulher), João, Carlos") ou clique em "Incluir todos ativos" abaixo!'
+          : nextStage === 'period'
+            ? '\n4️⃣ Prefere planejar o mês inteiro (recomendado) ou semana a semana?'
+            : nextStage === 'workload'
+              ? '\n3️⃣ Qual jornada 5x2 vamos adotar? (Pela nova regra de 16/12/2026: 42h/sem · 8h24/dia)'
+              : '\n2️⃣ Quer manter os horários sugeridos ou ajustar dias e horários?';
+    const faqPrefix = ext.faqAnswer ? `${ext.faqAnswer}\n\n` : '';
+    pushMessages(raw, `${faqPrefix}Entendi e já salvei tudo no sistema:${bullets}${nextHint}`);
     setStage(nextStage);
     return true;
   }
@@ -542,27 +550,19 @@ export default function ScaleSetupChatMode({
     if (!raw || saving || creatingTeam) return;
     setInput('');
 
-    // Tenta interpretar linguagem natural com IA (Lovable AI Gateway) para permitir configurar tudo em 1 mensagem.
-    if (stage !== 'team' || raw.length > 35 || /mulher|homem|setor|turno|fecha|abre|42h|40h/i.test(raw)) {
-      setCreatingTeam(true);
-      try {
-        const aiRes = await interpretScaleSetupWithAI({
-          data: {
-            message: raw,
-            stage,
-            currentSegment: answers.segment,
-            currentSectors: answers.sectors,
-          },
-        });
-        if (aiRes?.aiPowered && aiRes.extracted) {
-          const handled = await applyAiInterpretation(raw, aiRes.extracted);
-          if (handled) return;
-        }
-      } catch {
-        // Fallback silencioso para o parser determinístico abaixo.
-      } finally {
-        setCreatingTeam(false);
+    // Interpretação local inteligente (zero tokens, resposta instantânea com sensação natural de especialista).
+    setCreatingTeam(true);
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 260));
+      const extracted = interpretTinaMessage(raw, stage, answers.sectors);
+      const handled = await applyTinaExtraction(raw, extracted);
+      if (handled) return;
+      if (extracted.faqAnswer) {
+        pushMessages(raw, `${extracted.faqAnswer}\n\nPode continuar respondendo a etapa atual quando quiser!`);
+        return;
       }
+    } finally {
+      setCreatingTeam(false);
     }
 
     if (stage === 'segment') {
