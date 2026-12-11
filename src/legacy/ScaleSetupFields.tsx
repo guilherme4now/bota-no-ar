@@ -1090,6 +1090,7 @@ function ShiftInput({
     start: '08:00',
     end: '17:00',
     pauseStr: '60',
+    activeDays: [] as number[],
   });
   const [draft, setDraft] = useState({
     name: '',
@@ -1108,6 +1109,10 @@ function ShiftInput({
   const editPauseNum = Math.max(0, Math.min(240, parseInt(editDraft.pauseStr, 10) || 0));
   const editDetails = shiftDurationDetails(editDraft.start, editDraft.end, editPauseNum);
   const editMinutes = editDetails.clockMinutes;
+  const editSectorSchedule = resolveSectorOperatingSchedule(answers, editEffectiveSector);
+  const editSectorOpenDays = new Set(
+    answers.operating_days.filter((d) => editSectorSchedule.schedule.find((x) => x.day === d)?.enabled !== false),
+  );
 
   const openDaySet = new Set(answers.operating_days);
 
@@ -1116,6 +1121,13 @@ function ShiftInput({
       cancelEdit();
       return;
     }
+    const existingActiveDays = answers.coverage
+      .filter((r) => r.shift_id === s.id && openDaySet.has(r.day) && (r.minimum > 0 || r.ideal > 0))
+      .map((r) => r.day);
+    const sectorSched = resolveSectorOperatingSchedule(answers, s.sector);
+    const defaultOpenDays = answers.operating_days.filter(
+      (d) => sectorSched.schedule.find((x) => x.day === d)?.enabled !== false,
+    );
     setEditingId(s.id);
     setEditDraft({
       name: s.name,
@@ -1123,6 +1135,7 @@ function ShiftInput({
       start: s.start,
       end: s.end,
       pauseStr: String(s.pause),
+      activeDays: existingActiveDays.length > 0 ? existingActiveDays : defaultOpenDays,
     });
   }
 
@@ -1132,6 +1145,22 @@ function ShiftInput({
 
   function saveInlineEdit() {
     if (!editingId || !editDraft.name.trim() || !editEffectiveSector || editMinutes <= 0) return;
+    const activeSet = new Set(editDraft.activeDays.filter((d) => editSectorOpenDays.has(d)));
+    const existingForShift = answers.coverage.filter((r) => r.shift_id === editingId);
+    const positiveSample = existingForShift.find((r) => r.minimum > 0 || r.ideal > 0);
+    const fallbackMin = positiveSample?.minimum ?? 1;
+    const fallbackIdeal = Math.max(fallbackMin, positiveSample?.ideal ?? 1);
+    const others = answers.coverage.filter((r) => r.shift_id !== editingId);
+    const updatedCov = answers.operating_days.map((day) => {
+      const prev = existingForShift.find((r) => r.day === day);
+      if (!activeSet.has(day)) {
+        return { day, shift_id: editingId, minimum: 0, ideal: 0 };
+      }
+      if (prev && (prev.minimum > 0 || prev.ideal > 0)) {
+        return prev;
+      }
+      return { day, shift_id: editingId, minimum: fallbackMin, ideal: fallbackIdeal };
+    });
     onChange({
       ...answers,
       shifts: answers.shifts.map((s) =>
@@ -1146,6 +1175,7 @@ function ShiftInput({
             }
           : s,
       ),
+      coverage: [...others, ...updatedCov],
     });
     cancelEdit();
   }
@@ -1154,10 +1184,15 @@ function ShiftInput({
     if (!draft.name.trim() || !effectiveSector || minutes <= 0) return;
     const newId = crypto.randomUUID();
     const newShift = { id: newId, name: draft.name.trim(), sector: effectiveSector, start: draft.start, end: draft.end, pause: pauseNum };
-    const sched = resolveOperatingSchedule(answers);
-    const hasExplicit = (answers.operating_schedule?.length ?? 0) > 0;
-    const fitsAny = answers.operating_days.some((day) => shiftFitsDayOperatingHours(newShift, day, sched).fits);
+    const { schedule: sched, isCustom: isCustomSector } = resolveSectorOperatingSchedule(answers, effectiveSector);
+    const hasExplicit = (answers.operating_schedule?.length ?? 0) > 0 || isCustomSector;
+    const fitsAny = answers.operating_days.some((day) => {
+      const dayOpen = sched.find((x) => x.day === day)?.enabled !== false;
+      return dayOpen && shiftFitsDayOperatingHours(newShift, day, sched).fits;
+    });
     const newCov = answers.operating_days.map((day) => {
+      const dayOpen = sched.find((x) => x.day === day)?.enabled !== false;
+      if (!dayOpen) return { day, shift_id: newId, minimum: 0, ideal: 0 };
       const fitsDay = !hasExplicit || !fitsAny || shiftFitsDayOperatingHours(newShift, day, sched).fits;
       return { day, shift_id: newId, minimum: fitsDay ? 1 : 0, ideal: fitsDay ? 1 : 0 };
     });
@@ -1249,7 +1284,13 @@ function ShiftInput({
                   aria-label={`Duplicar turno ${s.name}`}
                   onClick={() => {
                     const copyId = crypto.randomUUID();
-                    const copyCov = answers.operating_days.map((day) => ({ day, shift_id: copyId, minimum: 1, ideal: 1 }));
+                    const secSched = resolveSectorOperatingSchedule(answers, s.sector).schedule;
+                    const copyCov = answers.operating_days.map((day) => {
+                      const prev = answers.coverage.find((r) => r.shift_id === s.id && r.day === day);
+                      const dayOpen = secSched.find((x) => x.day === day)?.enabled !== false;
+                      if (!dayOpen) return { day, shift_id: copyId, minimum: 0, ideal: 0 };
+                      return { day, shift_id: copyId, minimum: prev?.minimum ?? 1, ideal: prev?.ideal ?? 1 };
+                    });
                     onChange({
                       ...answers,
                       shifts: [...answers.shifts, { ...s, id: copyId, name: `${s.name} (cópia)`.slice(0, 80) }],
@@ -1300,7 +1341,18 @@ function ShiftInput({
                     Setor
                     <select
                       value={editEffectiveSector}
-                      onChange={(e) => setEditDraft({ ...editDraft, sector: e.target.value })}
+                      onChange={(e) => {
+                        const nextSector = e.target.value;
+                        const nextSecSched = resolveSectorOperatingSchedule(answers, nextSector).schedule;
+                        const nextAllowedDays = new Set(
+                          answers.operating_days.filter((d) => nextSecSched.find((x) => x.day === d)?.enabled !== false),
+                        );
+                        setEditDraft({
+                          ...editDraft,
+                          sector: nextSector,
+                          activeDays: editDraft.activeDays.filter((d) => nextAllowedDays.has(d)),
+                        });
+                      }}
                     >
                       {answers.sectors.map((sec) => (
                         <option key={sec}>{sec}</option>
@@ -1338,6 +1390,49 @@ function ShiftInput({
                       }}
                     />
                   </label>
+                </div>
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-foreground">
+                    Dias em que este turno opera
+                    {editSectorSchedule.isCustom && (
+                      <span className="ml-1.5 font-normal text-muted-foreground">
+                        (limitado aos dias abertos do setor {editEffectiveSector})
+                      </span>
+                    )}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {answers.operating_days.map((day) => {
+                      const sectorOpen = editSectorOpenDays.has(day);
+                      const isOn = sectorOpen && editDraft.activeDays.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          disabled={!sectorOpen}
+                          aria-pressed={isOn}
+                          aria-label={`${WEEK_DAYS[day]} para turno ${editDraft.name || s.name}`}
+                          title={sectorOpen ? `${isOn ? 'Remover' : 'Ativar'} ${WEEK_DAYS[day]}` : `${WEEK_DAYS[day]}: setor ${editEffectiveSector} fechado`}
+                          onClick={() => {
+                            if (!sectorOpen) return;
+                            const nextDays = isOn
+                              ? editDraft.activeDays.filter((d) => d !== day)
+                              : [...editDraft.activeDays, day].sort((a, b) => a - b);
+                            setEditDraft({ ...editDraft, activeDays: nextDays });
+                          }}
+                          className={cn(
+                            'rounded-md border px-2.5 py-1 text-xs font-medium transition',
+                            !sectorOpen
+                              ? 'border-border/50 bg-muted/40 text-muted-foreground/50 line-through cursor-not-allowed'
+                              : isOn
+                                ? 'border-primary bg-primary text-primary-foreground'
+                                : 'border-border bg-card text-foreground hover:border-primary/50',
+                          )}
+                        >
+                          {WEEK_DAYS[day]?.slice(0, 3)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {editDetails.clockMinutes > 0 ? (
@@ -1927,12 +2022,15 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
 
   if (step === 2) {
     const fillDefaultCoverage = () => {
-      const nextCoverage = a.shifts.flatMap((s) =>
-        a.operating_days.map((day) => {
+      const nextCoverage = a.shifts.flatMap((s) => {
+        const secSched = resolveSectorOperatingSchedule(a, s.sector).schedule;
+        return a.operating_days.map((day) => {
+          const dayOpen = secSched.find((x) => x.day === day)?.enabled !== false;
+          if (!dayOpen) return { day, shift_id: s.id, minimum: 0, ideal: 0 };
           const existing = a.coverage.find((c) => c.day === day && c.shift_id === s.id);
           return existing || { day, shift_id: s.id, minimum: 1, ideal: 1 };
-        }),
-      );
+        });
+      });
       set('coverage', nextCoverage);
     };
 
@@ -1994,14 +2092,23 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             ) : (
             <div className="space-y-2">
               {a.shifts.map((s) => {
-                const firstRow = a.coverage.find((c) => c.shift_id === s.id);
+                const secSched = resolveSectorOperatingSchedule(a, s.sector).schedule;
+                const isSectorOpen = (day: number) => secSched.find((x) => x.day === day)?.enabled !== false;
+                const firstRow =
+                  a.coverage.find((c) => c.shift_id === s.id && isSectorOpen(c.day) && (c.minimum > 0 || c.ideal > 0)) ??
+                  a.coverage.find((c) => c.shift_id === s.id && isSectorOpen(c.day)) ??
+                  a.coverage.find((c) => c.shift_id === s.id);
                 const minVal = firstRow?.minimum ?? 1;
                 const idealVal = firstRow?.ideal ?? 1;
                 const updateShiftCov = (min: number, ideal: number) => {
                   const safeMin = Math.max(0, Math.min(50, min));
                   const safeIdeal = Math.max(safeMin, Math.min(50, ideal));
                   const others = a.coverage.filter((c) => c.shift_id !== s.id);
-                  const rows = a.operating_days.map((day) => ({ day, shift_id: s.id, minimum: safeMin, ideal: safeIdeal }));
+                  const rows = a.operating_days.map((day) =>
+                    isSectorOpen(day)
+                      ? { day, shift_id: s.id, minimum: safeMin, ideal: safeIdeal }
+                      : { day, shift_id: s.id, minimum: 0, ideal: 0 },
+                  );
                   set('coverage', [...others, ...rows]);
                 };
                 return (
@@ -2038,9 +2145,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                           const digits = e.target.value.replace(/\D/g, '');
                           const nextIdeal = digits ? parseInt(digits, 10) : 0;
                           const nextMin = Math.min(minVal, nextIdeal);
-                          const others = a.coverage.filter((c) => c.shift_id !== s.id);
-                          const rows = a.operating_days.map((day) => ({ day, shift_id: s.id, minimum: nextMin, ideal: Math.max(nextMin, nextIdeal) }));
-                          set('coverage', [...others, ...rows]);
+                          updateShiftCov(nextMin, Math.max(nextMin, nextIdeal));
                         }}
                       />
                     </label>
