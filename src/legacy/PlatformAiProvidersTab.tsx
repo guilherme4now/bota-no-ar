@@ -14,7 +14,7 @@ const PROVIDER_HELP: Record<string, { badge: string; url: string }> = {
   groq: { badge: 'Cota grátis · Ultra-rápido', url: 'https://console.groq.com/keys' },
   openrouter: { badge: 'Modelos :free disponíveis', url: 'https://openrouter.ai/keys' },
   deepseek: { badge: 'Ultra-barato (~$0,14/1M)', url: 'https://platform.deepseek.com/api_keys' },
-  openai: { badge: 'Compatível também com Ollama /v1', url: 'https://platform.openai.com/api-keys' },
+  openai: { badge: 'OpenAI API', url: 'https://platform.openai.com/api-keys' },
   anthropic: { badge: 'Claude API', url: 'https://console.anthropic.com/' },
 };
 
@@ -115,7 +115,7 @@ export default function PlatformAiProvidersTab() {
             <Cpu className="h-4 w-4 text-primary" /> Hub Multi-IA (Economia &amp; Failover Automático)
           </h3>
           <p className="text-xs text-muted-foreground">
-            Ative <strong>Gemini</strong>, <strong>Groq</strong>, <strong>OpenRouter</strong>, <strong>DeepSeek</strong> ou um servidor próprio (<strong>Ollama/vLLM</strong> via URL Base). Assim que qualquer provedor estiver ativo, o AtentAI prioriza os mais baratos/gratuitos e <strong>não gasta créditos do Lovable AI Gateway</strong> (usado só como último backup).
+            Ative <strong>Gemini</strong>, <strong>Groq</strong>, <strong>OpenRouter</strong>, <strong>DeepSeek</strong>, <strong>OpenAI</strong> ou <strong>Claude</strong>. Assim que qualquer provedor estiver ativo, o AtentAI prioriza os mais baratos/gratuitos e <strong>não gasta créditos do Lovable AI Gateway</strong> (usado só como último backup).
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void load()}>
@@ -193,7 +193,7 @@ export default function PlatformAiProvidersTab() {
                   />
                 </label>
                 <label className="text-xs font-medium text-foreground">
-                  URL Base (ou Ollama/vLLM /v1)
+                  URL Base (HTTPS oficial)
                   <input
                     value={d.base_url}
                     onChange={(e) => setDrafts({ ...drafts, [p.provider_key]: { ...d, base_url: e.target.value } })}
