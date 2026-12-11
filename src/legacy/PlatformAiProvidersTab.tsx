@@ -9,6 +9,15 @@ import {
   type AdminAiProviderView,
 } from '@/lib/admin/platform-ai.functions';
 
+const PROVIDER_HELP: Record<string, { badge: string; url: string }> = {
+  gemini: { badge: 'Cota grátis (AI Studio)', url: 'https://aistudio.google.com/apikey' },
+  groq: { badge: 'Cota grátis · Ultra-rápido', url: 'https://console.groq.com/keys' },
+  openrouter: { badge: 'Modelos :free disponíveis', url: 'https://openrouter.ai/keys' },
+  deepseek: { badge: 'Ultra-barato (~$0,14/1M)', url: 'https://platform.deepseek.com/api_keys' },
+  openai: { badge: 'Compatível também com Ollama /v1', url: 'https://platform.openai.com/api-keys' },
+  anthropic: { badge: 'Claude API', url: 'https://console.anthropic.com/' },
+};
+
 export default function PlatformAiProvidersTab() {
   const fetchProviders = useServerFn(getAdminAiProviders);
   const saveProvider = useServerFn(saveAdminAiProvider);
@@ -101,12 +110,12 @@ export default function PlatformAiProvidersTab() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-4">
-        <div>
+        <div className="space-y-1">
           <h3 className="flex items-center gap-2 text-base font-semibold text-foreground">
-            <Cpu className="h-4 w-4 text-primary" /> Hub Multi-IA (Revenda de Tokens)
+            <Cpu className="h-4 w-4 text-primary" /> Hub Multi-IA (Economia &amp; Failover Automático)
           </h3>
           <p className="text-xs text-muted-foreground">
-            Conecte OpenAI, Gemini, Claude, Groq ou OpenRouter. O provedor marcado como <strong>Padrão</strong> atende todos os agentes e aplica sua margem automática nos tokens dos usuários.
+            Ative <strong>Gemini</strong>, <strong>Groq</strong>, <strong>OpenRouter</strong>, <strong>DeepSeek</strong> ou um servidor próprio (<strong>Ollama/vLLM</strong> via URL Base). Assim que qualquer provedor estiver ativo, o AtentAI prioriza os mais baratos/gratuitos e <strong>não gasta créditos do Lovable AI Gateway</strong> (usado só como último backup).
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void load()}>
@@ -130,12 +139,23 @@ export default function PlatformAiProvidersTab() {
         {providers.map((p) => {
           const d = drafts[p.provider_key];
           if (!d) return null;
+          const help = PROVIDER_HELP[p.provider_key];
           return (
             <div key={p.provider_key} className="rounded-xl border border-border bg-card p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
                   <strong className="text-sm font-semibold text-foreground">{p.display_name}</strong>
-                  <span className="ml-2 text-xs text-muted-foreground">
+                  {help && (
+                    <a
+                      href={help.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-primary hover:underline no-underline"
+                    >
+                      {help.badge} ↗
+                    </a>
+                  )}
+                  <span className="text-xs text-muted-foreground">
                     {p.configured ? `Chave salva: ${p.masked_key}` : 'Sem chave cadastrada'}
                   </span>
                 </div>
@@ -153,7 +173,7 @@ export default function PlatformAiProvidersTab() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
                 <label className="text-xs font-medium text-foreground">
                   Chave de API (deixe em branco para manter)
                   <input
@@ -170,6 +190,15 @@ export default function PlatformAiProvidersTab() {
                     value={d.default_model}
                     onChange={(e) => setDrafts({ ...drafts, [p.provider_key]: { ...d, default_model: e.target.value } })}
                     className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2.5 text-xs"
+                  />
+                </label>
+                <label className="text-xs font-medium text-foreground">
+                  URL Base (ou Ollama/vLLM /v1)
+                  <input
+                    value={d.base_url}
+                    onChange={(e) => setDrafts({ ...drafts, [p.provider_key]: { ...d, base_url: e.target.value } })}
+                    placeholder="https://..."
+                    className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2.5 text-xs font-mono"
                   />
                 </label>
                 <label className="text-xs font-medium text-foreground">

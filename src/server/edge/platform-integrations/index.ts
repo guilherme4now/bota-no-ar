@@ -12,7 +12,7 @@ const corsHeaders = {
 const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
 
 type IntegrationStatus = {
-  key: "openai" | "evolution" | "stripe";
+  key: "openai" | "evolution" | "stripe" | "nfse_signer";
   label: string;
   configured: boolean;
   http_status: number | null;
@@ -45,6 +45,9 @@ async function integrationStatus(): Promise<IntegrationStatus[]> {
   const evolutionUrl = await getSecret("EVOLUTION_API_URL");
   const evolutionKey = await getSecret("EVOLUTION_API_KEY");
   const stripeKey = await getSecret("STRIPE_SECRET_KEY");
+  const nfseSignerUrl = await getSecret("NFSE_SIGNER_URL");
+  const nfseSignerToken = await getSecret("NFSE_SIGNER_TOKEN");
+  const nfseCertKey = await getSecret("NFSE_CERT_ENCRYPTION_KEY");
 
   const openaiStatus = openaiKey
     ? await probe("https://api.openai.com/v1/models", { Authorization: `Bearer ${openaiKey}` })
@@ -55,11 +58,16 @@ async function integrationStatus(): Promise<IntegrationStatus[]> {
   const stripeStatus = stripeKey
     ? await probe("https://api.stripe.com/v1/account", { Authorization: `Bearer ${stripeKey}` })
     : null;
+  const nfseConfigured = Boolean(nfseSignerUrl && nfseSignerToken && nfseCertKey);
+  const nfseStatus = nfseConfigured
+    ? await probe(`${nfseSignerUrl!.replace(/\/$/, "")}/health`, {})
+    : null;
 
   return [
-    { key: "openai", label: "OpenAI", configured: Boolean(openaiKey), http_status: openaiStatus },
+    { key: "nfse_signer", label: "Assinador NFS-e Nacional (mTLS)", configured: nfseConfigured, http_status: nfseStatus },
     { key: "evolution", label: "Evolution API (WhatsApp)", configured: Boolean(evolutionUrl && evolutionKey), http_status: evolutionStatus },
-    { key: "stripe", label: "Stripe", configured: Boolean(stripeKey), http_status: stripeStatus },
+    { key: "stripe", label: "Stripe (Pagamentos)", configured: Boolean(stripeKey), http_status: stripeStatus },
+    { key: "openai", label: "OpenAI (Chave direta)", configured: Boolean(openaiKey), http_status: openaiStatus },
   ];
 }
 

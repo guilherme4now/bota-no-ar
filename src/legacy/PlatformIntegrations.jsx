@@ -59,7 +59,11 @@ export default function PlatformIntegrations() {
               <div>
                 <span className="row-title">{item.label}</span>
                 <span className="row-sub">
-                  {status === 'missing' && item.key === 'stripe' ? 'Aguardando a chave secreta da Stripe' : STATUS_LABEL[status]}
+                  {status === 'missing' && item.key === 'stripe'
+                    ? 'Aguardando a chave secreta da Stripe'
+                    : status === 'missing' && item.key === 'nfse_signer'
+                    ? 'Aguardando NFSE_SIGNER_URL, NFSE_SIGNER_TOKEN e NFSE_CERT_ENCRYPTION_KEY nos Secrets'
+                    : STATUS_LABEL[status]}
                 </span>
               </div>
               <span className={`demo-status ${status === 'ready' ? 'approved' : status === 'missing' ? 'pending' : 'adjustment'}`}>{STATUS_LABEL[status]}</span>
