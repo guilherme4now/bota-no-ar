@@ -15,12 +15,12 @@ const CONTEXTS = {
 };
 
 function HomeNfseWhatsappSim({ onOpenModule }) {
-  const [input, setInput] = useState('Emitir NF de R$ 450,00 para Clínica Central (CNPJ 12.345.678/0001-90) por manutenção preventiva');
+  const [input, setInput] = useState('Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva');
   const [messages, setMessages] = useState([
     {
       id: 1,
       sender: 'agent',
-      text: 'Olá! Em breve você poderá emitir NFS-e Nacional direto pelo WhatsApp. Teste agora uma simulação enviando o valor, cliente e serviço abaixo (sem valor fiscal).',
+      text: 'Olá! Em breve você poderá emitir NFS-e Nacional direto pelo WhatsApp sem precisar falar o CNPJ do cliente — só dizer o nome, valor e serviço (simulação sem valor fiscal).',
     },
   ]);
   const [count, setCount] = useState(0);

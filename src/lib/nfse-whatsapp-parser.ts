@@ -103,11 +103,21 @@ export function suggestServiceFromDescription(description: string, fallbackCode?
   return COMMON_NFSE_SERVICES[0]!;
 }
 
+export interface SavedNfseClient {
+  name: string;
+  taxId: string;
+  email?: string | undefined;
+  phone?: string | undefined;
+}
+
 export interface ParsedNfseMessage {
   valueCents: number | null;
   takerTaxId: string | null;
   takerTaxIdValid: boolean;
   takerName: string | null;
+  takerEmail: string | null;
+  takerPhone: string | null;
+  matchedFromDirectory: boolean;
   description: string | null;
   suggestedService: NfseServiceCatalogItem;
   missingFields: string[];
@@ -131,14 +141,30 @@ function parseBrazilianAmount(raw: string): number | null {
   return Math.round(num * 100);
 }
 
+function findClientByName(name: string | null, knownClients?: readonly SavedNfseClient[]): SavedNfseClient | null {
+  if (!name || !knownClients?.length) return null;
+  const target = normalizeForMatch(name).trim();
+  if (!target) return null;
+  return (
+    knownClients.find((c) => normalizeForMatch(c.name) === target) ||
+    knownClients.find((c) => normalizeForMatch(c.name).includes(target) || target.includes(normalizeForMatch(c.name))) ||
+    null
+  );
+}
+
 /**
  * Extracts structured NFS-e fields from a natural Portuguese WhatsApp message.
- * Example: "Emitir NF de R$ 450,00 para Clínica Central (CNPJ 12.345.678/0001-90) por manutenção preventiva"
+ * Users do NOT need to speak or type the client's CNPJ — when `knownClients` is provided,
+ * the client is resolved automatically by name.
  */
-export function parseNfseWhatsappMessage(rawText: string, defaultServiceCode?: string): ParsedNfseMessage {
+export function parseNfseWhatsappMessage(
+  rawText: string,
+  defaultServiceCode?: string,
+  knownClients?: readonly SavedNfseClient[],
+): ParsedNfseMessage {
   const text = rawText.trim();
 
-  // 1. Extract CPF or CNPJ first so its digits are not confused with monetary value
+  // 1. Extract CPF or CNPJ if explicitly provided (optional)
   const taxMatch =
     text.match(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/) ||
     text.match(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/) ||
@@ -159,7 +185,11 @@ export function parseNfseWhatsappMessage(rawText: string, defaultServiceCode?: s
   const nameMatch = text.match(
     /\b(?:para|pra|cliente|tomador)\s+(?:a\s+|o\s+)?([^(\n]+?)(?=\s*(?:\(|cnpj|cpf|\bpor\b|\breferente\b|\bservi[çc]o\b|\bref\.?\b|,|$))/i,
   );
-  const takerName = nameMatch?.[1]?.trim().replace(/[.,;:\-]+$/, '') || null;
+  const extractedName = nameMatch?.[1]?.trim().replace(/[.,;:\-]+$/, '') || null;
+
+  // Auto-resolve client CNPJ/CPF/email/phone from saved directory by name so user never needs to speak CNPJ
+  const matchedClient = !rawTax ? findClientByName(extractedName, knownClients) : null;
+  const matchedTaxCheck = matchedClient ? validateCpfOrCnpj(matchedClient.taxId) : null;
 
   // 4. Extract service description ("por / referente a / serviço: ...")
   const descMatch = text.match(/\b(?:por|referente(?:\s+a[o]?)?|servi[çc]o\s*:?|ref\.?)\s+(.+)$/i);
@@ -174,9 +204,12 @@ export function parseNfseWhatsappMessage(rawText: string, defaultServiceCode?: s
 
   return {
     valueCents,
-    takerTaxId: taxCheck?.digits || null,
+    takerTaxId: rawTax ? (taxCheck?.digits || null) : (matchedTaxCheck?.digits || null),
     takerTaxIdValid: rawTax ? Boolean(taxCheck?.valid) : true,
-    takerName,
+    takerName: matchedClient?.name || extractedName,
+    takerEmail: matchedClient?.email || null,
+    takerPhone: matchedClient?.phone || null,
+    matchedFromDirectory: Boolean(matchedClient),
     description,
     suggestedService,
     missingFields,

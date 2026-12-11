@@ -401,9 +401,9 @@ function NfseDemo({ onAuth, reducedMotion }) {
   }
 
   function start() {
-    push('user', 'Emitir NF de R$ 450,00 para Clínica Central (CNPJ 12.345.678/0001-90) por manutenção preventiva.');
+    push('user', 'Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva.');
     agentSays(
-      'Confira os dados da NFS-e Nacional: Tomador Clínica Central (12.345.678/0001-90), Serviço 010701 (Manutenção preventiva), Valor R$ 450,00. Posso emitir agora?',
+      'Encontrei Clínica Central nos seus clientes cadastrados! Confira: Valor R$ 450,00 · Serviço 140101 (Manutenção preventiva). Posso emitir agora?',
       () => setPhase('await-confirm'),
     );
   }
@@ -412,7 +412,7 @@ function NfseDemo({ onAuth, reducedMotion }) {
     setValueBrl(600.0);
     push('user', 'Alterar valor para R$ 600,00');
     agentSays(
-      'Atualizei o valor para R$ 600,00 para Clínica Central (12.345.678/0001-90). Posso emitir agora?',
+      'Atualizei o valor para R$ 600,00 para Clínica Central. Posso emitir agora?',
       () => setPhase('await-confirm'),
     );
   }

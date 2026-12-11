@@ -124,16 +124,16 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   // Saved recurring clients (local per company)
   const [savedTakers, setSavedTakers] = useState<SavedTaker[]>(() => readSavedTakers(companyId));
 
-  // WhatsApp simulation state (uses the real natural-language parser)
+  // WhatsApp simulation state (uses the real natural-language parser — no need to speak CNPJ)
   const [simInput, setSimInput] = useState(
-    'Emitir NF de R$ 450,00 para Clínica Central CNPJ 11.222.333/0001-81 por manutenção preventiva',
+    'Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva',
   );
   const [simPending, setSimPending] = useState<ParsedNfseMessage | null>(null);
   const [simMessages, setSimMessages] = useState<Array<{ id: number; sender: 'user' | 'agent'; text: string }>>([
     {
       id: 1,
       sender: 'agent',
-      text: 'Olá! Mande uma mensagem natural como no WhatsApp (valor, cliente, CPF/CNPJ e serviço). Eu identifico tudo, sugiro o código fiscal e peço sua confirmação antes de emitir.',
+      text: 'Olá! Mande uma mensagem natural como no WhatsApp — não precisa falar o CNPJ do cliente. Só informe o nome, valor e serviço que eu busco no cadastro automaticamente e peço sua confirmação.',
     },
   ]);
   const [simInvoices, setSimInvoices] = useState<NfseInvoiceRow[]>([]);
@@ -313,7 +313,12 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   function handleSimSubmit(rawText?: string) {
     const text = (rawText ?? simInput).trim();
     if (!text) return;
-    const parsed = parseNfseWhatsappMessage(text, config?.default_service_code || cfgForm.default_service_code);
+    const directory = [
+      ...savedTakers.map((t) => ({ name: t.name, taxId: t.tax_id, email: t.email, phone: t.phone })),
+      { name: 'Clínica Central', taxId: '11222333000181', email: 'financeiro@clinicacentral.com.br' },
+      { name: 'Padaria Sol', taxId: '11222333000181', email: 'contato@padariasol.com.br' },
+    ];
+    const parsed = parseNfseWhatsappMessage(text, config?.default_service_code || cfgForm.default_service_code, directory);
 
     if (!parsed.readyToConfirm) {
       setSimPending(null);
@@ -328,13 +333,16 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       ]);
     } else {
       setSimPending(parsed);
+      const clientNote = parsed.matchedFromDirectory
+        ? `${parsed.takerName} (encontrado no seu cadastro)`
+        : parsed.takerName || 'Sem identificação';
       setSimMessages((prev) => [
         ...prev,
         { id: prev.length + 1, sender: 'user', text },
         {
           id: prev.length + 2,
           sender: 'agent',
-          text: `Entendi! Conferir NFS-e: ${formatCentsBRL(parsed.valueCents!)} · Tomador: ${parsed.takerName || 'Não informado'}${parsed.takerTaxId ? ` (${formatCpfCnpj(parsed.takerTaxId)})` : ''} · Serviço ${parsed.suggestedService.code} (${parsed.suggestedService.label}) · "${parsed.description}". Clique em Confirmar para emitir na simulação.`,
+          text: `Entendi! Conferir NFS-e: ${formatCentsBRL(parsed.valueCents!)} · Cliente: ${clientNote} · Serviço ${parsed.suggestedService.code} (${parsed.suggestedService.label}) · "${parsed.description}". Clique em Confirmar para emitir na simulação.`,
         },
       ]);
     }
@@ -714,7 +722,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
             <div className="flex flex-wrap gap-1.5">
               {[
-                'Emitir NF de R$ 450,00 para Clínica Central CNPJ 11.222.333/0001-81 por manutenção preventiva',
+                'Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva',
                 'Emitir NF de R$ 1.200,00 para Padaria Sol por consultoria empresarial mensal',
                 'Nota de 890 reais para Tech Ltda por suporte técnico de TI',
               ].map((sample) => (

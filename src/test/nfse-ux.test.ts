@@ -80,4 +80,28 @@ describe('NFS-e WhatsApp UX — CPF/CNPJ validation, natural-language parser & a
     expect(shareUrl.startsWith('https://wa.me/5511999998888?text=')).toBe(true);
     expect(decodeURIComponent(shareUrl)).toContain('NFS-e #202600042');
   });
+
+  it('resolves saved client automatically by name when user does not speak or type CNPJ', () => {
+    const knownClients = [
+      { name: 'Clínica Central', taxId: '11.222.333/0001-81', email: 'fin@clinica.com', phone: '11999990000' },
+    ];
+    const parsed = parseNfseWhatsappMessage(
+      'Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva',
+      '010701',
+      knownClients,
+    );
+    expect(parsed.readyToConfirm).toBe(true);
+    expect(parsed.matchedFromDirectory).toBe(true);
+    expect(parsed.takerName).toBe('Clínica Central');
+    expect(parsed.takerTaxId).toBe('11222333000181');
+    expect(parsed.takerEmail).toBe('fin@clinica.com');
+
+    const reply = buildNfseWhatsappDraftReply(
+      'Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva',
+      { companyName: 'Atentai Demo', liveEnabled: true, knownClients },
+    );
+    expect(reply.readyToConfirm).toBe(true);
+    expect(reply.plainText).toContain('cadastro encontrado automaticamente');
+    expect(reply.plainText).not.toContain('11.222.333/0001-81');
+  });
 });
