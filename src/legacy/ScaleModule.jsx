@@ -51,18 +51,20 @@ const ALL_MANAGER_SECTIONS = [
   { key: 'chat' }, { key: 'whatsapp' },
 ];
 
-const PLANNING_SUBTABS = [
+const PLANNING_PRIMARY_SUBTABS = [
   { key: 'planning', label: 'Gerar escala' },
   { key: 'agenda', label: 'Agenda' },
-  { key: 'shifts', label: 'Turnos' },
   { key: 'conflicts', label: 'Alertas' },
+];
+
+const PLANNING_ADVANCED_SUBTABS = [
+  { key: 'shifts', label: 'Turnos' },
   { key: 'rules', label: 'Regras' },
   { key: 'versions', label: 'Histórico' },
 ];
 
 const TEAM_SUBTABS = [
-  { key: 'crm', label: 'CRM da equipe' },
-  { key: 'employees', label: 'Colaboradores' },
+  { key: 'crm', label: 'Equipe' },
   { key: 'vacations', label: 'Férias' },
   { key: 'requests', label: 'Solicitações' },
 ];
@@ -268,35 +270,29 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         </form>
       )}
 
-      {/* Quick Company/Unit Switcher Pills when user manages 2+ companies/units */}
-      {units && units.length > 1 && (
-        <div className="mb-3 flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-semibold text-muted-foreground mr-1">Suas empresas/unidades ({units.length}):</span>
-          {units.map((u) => (
-            <Button variant="outline"
-              key={u.id}
-              type="button"
-              onClick={() => setSelectedUnit(u.id)}
-              className={`bolso-pill text-xs ${selectedUnit === u.id ? 'selected' : ''}`}
-            >
-              {u.name}
-            </Button>
-          ))}
-        </div>
-      )}
-
       {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma empresa/unidade cadastrada. Clique em "+ Nova empresa / unidade" acima para começar.</p>}
       {selectedUnit && <>
         <ScaleSetupEntry key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupOpen(false); refreshData(); setTab('planning'); }} />
         <ModuleNavigation items={tabs} value={groupForTab(tab)} onSelect={setTab} label="Escala" />
         {groupForTab(tab) === 'planning' && (
-          <div className="bolso-pills" style={{ marginBottom: 14 }}>
-            {PLANNING_SUBTABS.map((sub) => (
-              <Button variant="outline" key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
-                {sub.label}
-              </Button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2 mb-4">
+            <div className="bolso-pills">
+              {PLANNING_PRIMARY_SUBTABS.map((sub) => (
+                <Button variant="outline" key={sub.key} type="button" className={`bolso-pill ${tab === sub.key ? 'selected' : ''}`} onClick={() => setTab(sub.key)}>
+                  {sub.label}
+                </Button>
+              ))}
+            </div>
+            <span className="hidden sm:inline-block h-4 w-px bg-border mx-1" aria-hidden="true" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-muted-foreground">Avançado:</span>
+              {PLANNING_ADVANCED_SUBTABS.map((sub) => (
+                <Button variant="ghost" size="sm" key={sub.key} type="button" className={`h-7 px-2.5 text-xs ${tab === sub.key ? 'bg-accent text-foreground font-semibold' : 'text-muted-foreground'}`} onClick={() => setTab(sub.key)}>
+                  {sub.label}
+                </Button>
+              ))}
+            </div>
           </div>
         )}
         {groupForTab(tab) === 'crm' && (

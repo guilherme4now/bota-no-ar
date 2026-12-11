@@ -146,7 +146,13 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label>WhatsApp<input type="tel" placeholder="55 11 99999-9999" value={form.phone} onChange={(e) => update('phone', e.target.value)} /></label>
-        <label>Etapa<select className="admin-select w-full" value={form.stage} onChange={(e) => update('stage', e.target.value)}>{Object.entries(CRM_STAGES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        <label>Situação
+          <select className="admin-select w-full" value={form.stage} onChange={(e) => update('stage', e.target.value)}>
+            {Object.entries(CRM_STAGES)
+              .filter(([key]) => key !== 'attention' || form.stage === 'attention')
+              .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
       </div>
 
       <label>Observações do Colaborador<textarea maxLength={4000} rows={3} placeholder="Restrições médicas, preferências acordadas, etc." value={form.notes} onChange={(e) => update('notes', e.target.value)} /></label>

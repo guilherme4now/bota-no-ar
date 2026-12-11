@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, Clock, PlayCircle, Settings2 } from 'lucide-react';
+import { CheckCircle2, Clock, LayoutGrid, MessageCircle, PlayCircle, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { apiFetch } from './lib/api';
 import ScaleSetupWizard from './ScaleSetupWizard';
@@ -24,10 +24,17 @@ export default function ScaleSetupEntry({
   onOpenChange,
 }: ScaleSetupEntryProps) {
   const [internalOpen, setInternalOpen] = useState(false);
+  const [preferredMode, setPreferredMode] = useState<'chat' | 'visual'>('chat');
+  const [dismissedInlineChat, setDismissedInlineChat] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const setOpen = (v: boolean) => {
     setInternalOpen(v);
     onOpenChange?.(v);
+  };
+
+  const openWithMode = (mode: 'chat' | 'visual') => {
+    setPreferredMode(mode);
+    setOpen(true);
   };
 
   const query = useQuery<SetupConfig | null>({
@@ -47,10 +54,11 @@ export default function ScaleSetupEntry({
       <div className="auth-backdrop scale-setup-overlay">
         <div className="scale-crm scale-setup-dialog" role="dialog" aria-modal="true" aria-label="Configuração do Escala 5x2">
           <ScaleSetupWizard
-            key={unitId}
+            key={`${unitId}:${preferredMode}`}
             companyId={companyId}
             unitId={unitId}
             companyName={companyName}
+            initialMode={preferredMode}
             onClose={() => setOpen(false)}
             onComplete={() => {
               setOpen(false);
@@ -65,57 +73,98 @@ export default function ScaleSetupEntry({
   const isCompleted = query.data?.status === 'completed';
   const isDraft = Boolean(query.data && query.data.status !== 'completed');
   const draftStep = Math.min((query.data?.step ?? 0) + 1, 5);
+  const isBrandNewUnit = !query.isPending && !query.error && !query.data;
+
+  // Para unidade nova ainda sem configuração, abre o Chat guiado da Tina direto na tela
+  // para o usuário configurar em 1 minuto (com botão para alternar para Cards ou fechar).
+  if (isBrandNewUnit && !dismissedInlineChat) {
+    return (
+      <section className="mb-6 rounded-2xl border border-primary/25 bg-card shadow-sm overflow-hidden">
+        <ScaleSetupWizard
+          key={`${unitId}:inline-chat`}
+          companyId={companyId}
+          unitId={unitId}
+          companyName={companyName}
+          initialMode="chat"
+          onClose={() => setDismissedInlineChat(true)}
+          onComplete={onComplete}
+        />
+      </section>
+    );
+  }
 
   return (
     <section
-      className={`scale-crm flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 mb-5 text-foreground ${
+      className={`scale-crm flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 mb-5 text-foreground ${
         isDraft
           ? 'border-amber-300 bg-amber-50/70'
           : isCompleted
-          ? 'border-emerald-200 bg-emerald-50/50'
+          ? 'border-emerald-200 bg-emerald-50/40'
           : 'border-border bg-card'
       }`}
     >
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex flex-wrap items-center gap-2">
           {isCompleted ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Configuração salva
+              <CheckCircle2 className="h-3.5 w-3.5" /> Escala configurada
             </span>
           ) : isDraft ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-              <Clock className="h-3.5 w-3.5" /> Rascunho salvo · Etapa {draftStep} de 5
+              <Clock className="h-3.5 w-3.5" /> Rascunho · Etapa {draftStep} de 5
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-              Nova empresa / unidade
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+              Nova unidade
             </span>
           )}
           <strong className="text-sm text-foreground">{companyName}</strong>
         </div>
         <p className="text-xs text-muted-foreground">
           {query.isPending
-            ? 'Consultando histórico salvo desta empresa…'
+            ? 'Carregando configuração da unidade…'
             : query.error
             ? 'Não foi possível consultar sua configuração.'
             : isCompleted
-            ? `Segmento: ${(query.data?.answers.segment || 'geral').toUpperCase()} · ${query.data?.answers.sectors.length} setores · ${query.data?.answers.shifts.length} turnos · ${query.data?.answers.employee_ids.length} colaboradores`
+            ? `${(query.data?.answers.segment_custom || query.data?.answers.segment || 'geral').toUpperCase()} · ${query.data?.answers.sectors.length} setor(es) · ${query.data?.answers.shifts.length} turno(s) · ${query.data?.answers.employee_ids.length} colaborador(es)`
             : isDraft
-            ? 'Você já salvou parte desta configuração. Clique ao lado para retomar exatamente de onde parou.'
-            : 'Configure esta empresa/unidade do zero (Cards visuais ou Chat da Tina) — totalmente isolada das demais empresas.'}
+            ? 'Configuração em andamento — continue de onde parou.'
+            : 'Configure rapidamente pelo Chat guiado (1 min) ou passo a passo nos Cards.'}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {!isCompleted && (
+          <Button
+            size="sm"
+            disabled={query.isPending || !!query.error}
+            onClick={() => openWithMode('chat')}
+          >
+            <MessageCircle className="h-3.5 w-3.5 mr-1.5" />
+            Configurar no Chat
+          </Button>
+        )}
         <Button
+          size="sm"
           disabled={query.isPending || !!query.error}
-          variant={isCompleted ? 'outline' : 'default'}
-          onClick={() => setOpen(true)}
+          variant={isCompleted ? 'outline' : 'outline'}
+          onClick={() => openWithMode('visual')}
         >
-          {isDraft ? <PlayCircle className="h-4 w-4 mr-1.5" /> : <Settings2 className="h-4 w-4 mr-1.5" />}
-          {isCompleted ? 'Editar configuração' : isDraft ? 'Retomar de onde parou' : 'Começar configuração'}
+          {isDraft ? <PlayCircle className="h-3.5 w-3.5 mr-1.5" /> : isCompleted ? <Settings2 className="h-3.5 w-3.5 mr-1.5" /> : <LayoutGrid className="h-3.5 w-3.5 mr-1.5" />}
+          {isCompleted ? 'Editar configuração' : isDraft ? 'Retomar nos Cards' : 'Configurar nos Cards'}
         </Button>
+        {isCompleted && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={query.isPending || !!query.error}
+            onClick={() => openWithMode('chat')}
+          >
+            <MessageCircle className="h-3.5 w-3.5 mr-1.5" />
+            Ajustar no Chat
+          </Button>
+        )}
         {query.error && (
-          <Button variant="outline" onClick={() => void query.refetch()}>
+          <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
             Tentar novamente
           </Button>
         )}

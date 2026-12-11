@@ -37,6 +37,7 @@ export interface ScaleSetupWizardProps {
   companyId: string;
   unitId: string;
   companyName: string;
+  initialMode?: 'visual' | 'chat';
   onClose: () => void;
   onComplete: () => void;
 }
@@ -189,9 +190,9 @@ function buildInitialAnswers(initial: SetupConfig | null): SetupAnswers {
   return setupAnswersSchema.parse({});
 }
 
-function SetupSession({ companyId, unitId, companyName, onClose, onComplete, initial, employees }: SetupSessionProps) {
+function SetupSession({ companyId, unitId, companyName, initialMode, onClose, onComplete, initial, employees }: SetupSessionProps) {
   const qc = useQueryClient();
-  const [mode, setMode] = useState<'visual' | 'chat'>('visual');
+  const [mode, setMode] = useState<'visual' | 'chat'>(() => initialMode ?? 'visual');
   const [answers, setAnswers] = useState(() => buildInitialAnswers(initial));
   const [step, setStep] = useState(() => Math.max(0, Math.min(initial?.step ?? 0, 4)));
   const [version, setVersion] = useState(initial?.version || 0);
