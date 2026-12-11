@@ -5,6 +5,7 @@ import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { completionIssues, defaultPrimaryShiftId, WEEK_DAYS, type DayOperatingSchedule, type SetupAnswers } from '@/lib/scale-setup';
 import { defaultIntervalsFromLegacy, rebalanceShiftsForWorkload } from '@/lib/scale-operating-engine';
+import { interpretScaleSetupWithAI, type AiSetupInterpretation } from '@/lib/scale/scale-ai-import.functions';
 import { defaultRegimeFor, syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
 
 interface ChatMessage {
@@ -172,8 +173,8 @@ export default function ScaleSetupChatMode({
     const presetName = answers.segment ? getSegmentPreset(answers.segment).name : 'sua empresa';
     const welcomeText =
       initialStage === 'schedule'
-        ? `Olá! Eu sou a Tina, sua especialista em Escala 5x2 da ${companyName}. Vi que já existe configuração salva (${presetName}, ${answers.shifts.length} turno(s)) — tudo o que você responder aqui será gravado automaticamente no sistema!\n\n2️⃣ Hoje o funcionamento está em ${daysText || 'Seg a Sex'}, das ${answers.opening_time} às ${answers.closing_time}. Quer manter assim ou ajustar dias e horários?`
-        : `Olá! Eu sou a Tina, sua especialista em Escala 5x2 da ${companyName}. Vamos configurar tudo por aqui em menos de 2 minutos — conforme você responde, eu já gravo tudo automaticamente no sistema!\n\n1️⃣ Qual é o segmento da sua empresa? (Clique numa opção abaixo ou digite livremente)`;
+        ? `Olá! Eu sou a Tina, sua especialista em Escala 5x2 (EC 141/2026 · 42h/sem) da ${companyName}. Vi que já existe configuração salva (${presetName}, ${answers.shifts.length} turno(s)) — tudo o que você responder aqui será gravado automaticamente!\n\n2️⃣ Hoje o funcionamento está em ${daysText || 'Seg a Sex'}, das ${answers.opening_time} às ${answers.closing_time}. Quer manter assim ou me contar o que deseja ajustar?`
+        : `Olá! Eu sou a Tina, sua especialista em Escala 5x2 (nova regra 16/12 · 42h/sem) da ${companyName}. Você pode clicar nas opções abaixo ou me contar tudo em uma mensagem (ex.: "Sou uma padaria, abro todos os dias 6h às 21h, jornada 42h, equipe: Maria (mulher), João e Carlos") que eu configuro e salvo tudo automaticamente!\n\n1️⃣ Qual é o segmento da sua empresa?`;
     return [
       {
         id: 'welcome',
@@ -357,11 +358,212 @@ export default function ScaleSetupChatMode({
     setStage('done');
   }
 
+  async function applyAiInterpretation(raw: string, ext: AiSetupInterpretation): Promise<boolean> {
+    const hasAnyField = Boolean(
+      ext.segmentId ||
+        ext.segmentCustom ||
+        (ext.operatingDays && ext.operatingDays.length > 0) ||
+        ext.openingTime ||
+        ext.closingTime ||
+        ext.lunchBreak ||
+        ext.weeklyHours ||
+        ext.dailyMinutes ||
+        ext.planningMode ||
+        (ext.sectors && ext.sectors.length > 0) ||
+        (ext.closedSectorDays && ext.closedSectorDays.length > 0) ||
+        (ext.employees && ext.employees.length > 0),
+    );
+    if (!hasAnyField) return false;
+
+    let next: SetupAnswers = { ...answers };
+
+    if (ext.segmentId || ext.segmentCustom) {
+      next = applySegmentToAnswers(next, ext.segmentId || 'geral', ext.segmentCustom || undefined);
+    }
+
+    if (ext.sectors && ext.sectors.length > 0) {
+      const mergedSectors = Array.from(new Set([...next.sectors, ...ext.sectors.map((s) => s.trim()).filter(Boolean)]));
+      next = { ...next, sectors: mergedSectors };
+    }
+
+    const validTime = (t?: string | null) => Boolean(t && /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
+    const open = validTime(ext.openingTime) ? ext.openingTime! : next.opening_time;
+    const close = validTime(ext.closingTime) ? ext.closingTime! : next.closing_time;
+    const days =
+      ext.operatingDays && ext.operatingDays.length > 0
+        ? Array.from(new Set(ext.operatingDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))).sort((a, b) => a - b)
+        : next.operating_days;
+    const lunchEnabled = ext.lunchBreak ? Boolean(ext.lunchBreak.enabled) : next.lunch_break_enabled;
+    const lunchStart = validTime(ext.lunchBreak?.start) ? ext.lunchBreak!.start! : next.lunch_break_start || '12:00';
+    const lunchEnd = validTime(ext.lunchBreak?.end) ? ext.lunchBreak!.end! : next.lunch_break_end || '13:00';
+
+    if (ext.operatingDays?.length || ext.openingTime || ext.closingTime || ext.lunchBreak) {
+      const intervals = defaultIntervalsFromLegacy({
+        opening_time: open,
+        closing_time: close,
+        lunch_break_enabled: lunchEnabled,
+        lunch_break_start: lunchStart,
+        lunch_break_end: lunchEnd,
+      });
+      const nextSchedule: DayOperatingSchedule[] = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+        day,
+        enabled: days.includes(day),
+        intervals: intervals.map((iv) => ({ ...iv })),
+      }));
+      next = {
+        ...next,
+        operating_days: days,
+        operating_schedule: nextSchedule,
+        opening_time: open,
+        closing_time: close,
+        lunch_break_enabled: lunchEnabled,
+        lunch_break_start: lunchStart,
+        lunch_break_end: lunchEnd,
+        holidays: days.includes(6),
+      };
+    }
+
+    if (ext.closedSectorDays && ext.closedSectorDays.length > 0) {
+      const baseIntervals = defaultIntervalsFromLegacy({
+        opening_time: next.opening_time,
+        closing_time: next.closing_time,
+        lunch_break_enabled: next.lunch_break_enabled,
+        lunch_break_start: next.lunch_break_start || '12:00',
+        lunch_break_end: next.lunch_break_end || '13:00',
+      });
+      const nextSectorSchedules = { ...(next.sector_schedules || {}) };
+      const nextSectors = [...next.sectors];
+      for (const item of ext.closedSectorDays) {
+        const secName = item.sector?.trim();
+        if (!secName) continue;
+        if (!nextSectors.includes(secName)) nextSectors.push(secName);
+        const closedSet = new Set(item.closedDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6));
+        nextSectorSchedules[secName] = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+          day,
+          enabled: next.operating_days.includes(day) && !closedSet.has(day),
+          intervals: baseIntervals.map((iv) => ({ ...iv })),
+        }));
+      }
+      next = { ...next, sectors: nextSectors, sector_schedules: nextSectorSchedules };
+    }
+
+    if (ext.weeklyHours || ext.dailyMinutes) {
+      const weeklyMin = ext.weeklyHours ? Math.round(ext.weeklyHours * 60) : next.weekly_minutes;
+      const dailyMin = ext.dailyMinutes || (ext.weeklyHours ? Math.round((ext.weeklyHours * 60) / 5) : next.daily_minutes);
+      const rebalanced = rebalanceShiftsForWorkload(next.shifts, next.daily_minutes, dailyMin);
+      next = {
+        ...next,
+        model: '5x2',
+        weekly_minutes: Math.max(60, Math.min(3600, weeklyMin)),
+        daily_minutes: Math.max(60, Math.min(720, dailyMin)),
+        shifts: rebalanced.shifts,
+      };
+    }
+
+    if (ext.planningMode) {
+      const defaultMonth = getAvailableMonthOptions(1)[0]?.value || '';
+      next = {
+        ...next,
+        planning_mode: ext.planningMode,
+        planning_month: ext.planningMode === 'month' ? next.planning_month || defaultMonth : next.planning_month,
+      };
+    }
+
+    next = { ...next, coverage: syncCoverageWithDays(next, next.operating_days, next.operating_schedule) };
+
+    if (ext.employees && ext.employees.length > 0) {
+      const names = ext.employees.map((x) => x.name.trim()).filter((n) => n.length >= 2);
+      if (names.length > 0) {
+        const createdIds = await onCreateEmployees(names);
+        const mergedIds = Array.from(new Set([...next.employee_ids, ...createdIds]));
+        const nextConfigs = { ...next.employees_config };
+        const nextSex = { ...(next.unit_rules?.sex || {}) };
+        const regime = defaultRegimeFor(next);
+        const dailyHours = Math.round((next.daily_minutes / 60) * 100) / 100;
+        const weeklyHours = Math.round((next.weekly_minutes / 60) * 100) / 100;
+        createdIds.forEach((empId, idx) => {
+          const meta = ext.employees?.[idx];
+          const isFemale = meta?.sex === 'F';
+          const sec = meta?.sector && next.sectors.includes(meta.sector) ? meta.sector : next.sectors[0] || 'Geral';
+          nextConfigs[empId] = {
+            sector: sec,
+            regime,
+            daily_hours: dailyHours,
+            weekly_hours: weeklyHours,
+            sunday_rotation_1x1: isFemale,
+          };
+          if (meta?.sex === 'F' || meta?.sex === 'M') {
+            nextSex[empId] = meta.sex;
+          }
+        });
+        const nextShifts = { ...next.employee_shifts };
+        for (const empId of mergedIds) {
+          if (!nextShifts[empId] || nextShifts[empId].length === 0) {
+            const primary = defaultPrimaryShiftId({ shifts: next.shifts, sectors: next.sectors, employees_config: nextConfigs }, empId);
+            if (primary) nextShifts[empId] = [primary];
+          }
+        }
+        next = {
+          ...next,
+          employee_ids: mergedIds,
+          employees_config: nextConfigs,
+          employee_shifts: nextShifts,
+          unit_rules: { ...next.unit_rules, sex: nextSex },
+        };
+      }
+    }
+
+    onChange(next);
+    const nextStage: Stage =
+      next.employee_ids.length > 0 && next.shifts.length > 0
+        ? 'done'
+        : ext.planningMode
+          ? 'team'
+          : ext.weeklyHours || ext.dailyMinutes
+            ? 'period'
+            : ext.operatingDays?.length || ext.openingTime
+              ? 'workload'
+              : 'schedule';
+    const saveStep = nextStage === 'done' ? 3 : nextStage === 'team' ? 3 : nextStage === 'period' ? 2 : 1;
+    if (!(await onSaveNow(next, saveStep))) return true;
+
+    const fallbackReply =
+      nextStage === 'done'
+        ? `Pronto! Já interpretei e salvei tudo (${next.sectors.length} setor(es), ${next.weekly_minutes / 60}h/sem · ${formatMinutesLabel(next.daily_minutes)}/dia e ${next.employee_ids.length} colaborador(es)). Você pode clicar em **Confirmar e gerar escala 5x2** abaixo ou abrir **Ajustar nos Cards** para revisar os detalhes.`
+        : `Entendido e salvo! Atualizei sua configuração (${next.weekly_minutes / 60}h/sem · ${formatMinutesLabel(next.daily_minutes)}/dia). Pode continuar escolhendo abaixo ou me contar o restante da operação.`;
+    pushMessages(raw, ext.reply?.trim() || fallbackReply);
+    setStage(nextStage);
+    return true;
+  }
+
   async function handleFreeText(e: React.FormEvent) {
     e.preventDefault();
     const raw = input.trim();
     if (!raw || saving || creatingTeam) return;
     setInput('');
+
+    // Tenta interpretar linguagem natural com IA (Lovable AI Gateway) para permitir configurar tudo em 1 mensagem.
+    if (stage !== 'team' || raw.length > 35 || /mulher|homem|setor|turno|fecha|abre|42h|40h/i.test(raw)) {
+      setCreatingTeam(true);
+      try {
+        const aiRes = await interpretScaleSetupWithAI({
+          data: {
+            message: raw,
+            stage,
+            currentSegment: answers.segment,
+            currentSectors: answers.sectors,
+          },
+        });
+        if (aiRes?.aiPowered && aiRes.extracted) {
+          const handled = await applyAiInterpretation(raw, aiRes.extracted);
+          if (handled) return;
+        }
+      } catch {
+        // Fallback silencioso para o parser determinístico abaixo.
+      } finally {
+        setCreatingTeam(false);
+      }
+    }
 
     if (stage === 'segment') {
       const matched = matchSegmentFromText(raw);

@@ -344,3 +344,106 @@ export const saveApprovedCctRules = createServerFn({ method: 'POST' })
       message: `${data.rules.length} regra(s) da Convenção Coletiva salva(s) no banco para sua empresa.`,
     };
   });
+
+const interpretSetupInputSchema = z.object({
+  message: z.string().trim().min(2).max(2000),
+  stage: z.enum(['segment', 'schedule', 'workload', 'period', 'team', 'done']).optional(),
+  currentSegment: z.string().max(80).optional(),
+  currentSectors: z.array(z.string().max(80)).max(50).optional(),
+});
+
+export interface AiSetupInterpretation {
+  segmentId?: string | null;
+  segmentCustom?: string | null;
+  operatingDays?: number[] | null;
+  openingTime?: string | null;
+  closingTime?: string | null;
+  lunchBreak?: { enabled: boolean; start?: string | null; end?: string | null } | null;
+  weeklyHours?: number | null;
+  dailyMinutes?: number | null;
+  planningMode?: 'month' | 'week' | null;
+  sectors?: string[] | null;
+  closedSectorDays?: { sector: string; closedDays: number[] }[] | null;
+  employees?: { name: string; sex?: 'F' | 'M' | null; sector?: string | null }[] | null;
+  reply?: string | null;
+}
+
+export const interpretScaleSetupWithAI = createServerFn({ method: 'POST' })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => interpretSetupInputSchema.parse(input))
+  .handler(async ({ data }) => {
+    const lovableKey = process.env['LOVABLE_API_KEY']?.trim();
+    if (!lovableKey) {
+      return { ok: true as const, aiPowered: false, extracted: null as AiSetupInterpretation | null };
+    }
+
+    try {
+      const prompt = `Você é a Tina, especialista brasileira em Escala 5x2 do Atentai, atualizada com a EC 141/2026 (a partir de 16/12/2026: jornada máxima geral de 42h/sem · 8h24/dia em 5x2; em 16/12/2027: 40h/sem · 8h/dia; CLT Art. 386: mulheres têm folga de domingo 1×1 quinzenal).
+
+Extraia APENAS o que o usuário informou na mensagem abaixo para preencher automaticamente a configuração da unidade.
+Dias da semana: 0=Segunda, 1=Terça, 2=Quarta, 3=Quinta, 4=Sexta, 5=Sábado, 6=Domingo.
+Segmentos válidos para segmentId: "padaria", "restaurante", "supermercado", "loja", "farmacia", "mecanica", "clinica", "salao", "geral".
+Se o segmento não for um dos 8 primeiros (ex.: condomínio, academia, hotel, pet shop), use segmentId: "geral" e preencha segmentCustom com o nome informado.
+Use null para qualquer campo que NÃO foi mencionado na mensagem.
+
+Retorne SOMENTE JSON válido neste formato:
+{
+  "segmentId": "padaria|restaurante|supermercado|loja|farmacia|mecanica|clinica|salao|geral|null",
+  "segmentCustom": "string ou null",
+  "operatingDays": [0,1,2,3,4] ou null,
+  "openingTime": "HH:MM ou null",
+  "closingTime": "HH:MM ou null",
+  "lunchBreak": { "enabled": true, "start": "12:00", "end": "13:00" } ou null,
+  "weeklyHours": 42 ou 40 ou 44 ou 36 ou null,
+  "dailyMinutes": 504 ou 480 ou 528 ou 432 ou null,
+  "planningMode": "month|week|null",
+  "sectors": ["Nome do setor"] ou null,
+  "closedSectorDays": [{ "sector": "Sauna", "closedDays": [0, 4] }] ou null,
+  "employees": [{ "name": "Maria", "sex": "F", "sector": "Caixa" }] ou null,
+  "reply": "Resumo curto e amigável em português confirmando o que foi configurado e indicando o próximo passo."
+}`;
+
+      const contextText = [
+        `Etapa atual do chat: ${data.stage || 'segment'}`,
+        data.currentSegment ? `Segmento atual: ${data.currentSegment}` : '',
+        data.currentSectors?.length ? `Setores atuais: ${data.currentSectors.join(', ')}` : '',
+        `Mensagem do usuário: ${data.message}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${lovableKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'google/gemini-2.5-flash',
+          temperature: 0.1,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: prompt },
+            { role: 'user', content: contextText },
+          ],
+        }),
+      });
+
+      if (!resp.ok) {
+        return { ok: true as const, aiPowered: false, extracted: null as AiSetupInterpretation | null };
+      }
+
+      const payload = (await resp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const rawContent = payload.choices?.[0]?.message?.content?.trim();
+      if (!rawContent) {
+        return { ok: true as const, aiPowered: false, extracted: null as AiSetupInterpretation | null };
+      }
+
+      const parsed = JSON.parse(rawContent) as AiSetupInterpretation;
+      return { ok: true as const, aiPowered: true, extracted: parsed };
+    } catch {
+      return { ok: true as const, aiPowered: false, extracted: null as AiSetupInterpretation | null };
+    }
+  });
