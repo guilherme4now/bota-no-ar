@@ -816,7 +816,8 @@ function PeriodDemandsEditor({ answers: a, onChange }: { answers: SetupAnswers; 
 
 function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
   const hasConfiguredSegment = a.sectors.length > 0 || a.shifts.length > 0;
-  const currentSegment = hasConfiguredSegment ? a.segment || 'geral' : '';
+  const hasLinkedTeam = a.employee_ids.length > 0;
+  const currentSegment = hasConfiguredSegment ? a.segment || 'geral' : a.segment || '';
   const [pendingSegment, setPendingSegment] = useState<string | null>(null);
 
   function applySegment(segmentId: string) {
@@ -856,6 +857,7 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
     onChange({
       ...a,
       segment: segmentId,
+      segment_custom: segmentId === 'geral' ? a.segment_custom : '',
       opening_time: preset.defaultOpening,
       closing_time: preset.defaultClosing,
       operating_days: preset.defaultOperatingDays,
@@ -876,7 +878,9 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
   }
 
   function requestApplySegment(segmentId: string) {
-    if (hasConfiguredSegment) {
+    // Só pede confirmação se a unidade já tem equipe vinculada aos setores/turnos atuais;
+    // ao criar/configurar uma unidade nova, trocar o segmento aplica imediatamente.
+    if (hasConfiguredSegment && hasLinkedTeam && segmentId !== currentSegment) {
       setPendingSegment(segmentId);
       return;
     }
@@ -893,31 +897,11 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
         <p className="text-sm text-muted-foreground mb-4">
           A inteligência artificial analisa o segmento e sugere horários de pico, turnos e convenções coletivas típicas.
         </p>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {Object.values(BUSINESS_SEGMENTS).map((seg) => {
-            const isSelected = currentSegment === seg.id;
-            return (
-              <Button
-                key={seg.id}
-                type="button"
-                variant={isSelected ? 'default' : 'outline'}
-                className={cn('h-auto p-4 flex flex-col items-start text-left whitespace-normal', isSelected && 'ring-2 ring-primary')}
-                onClick={() => requestApplySegment(seg.id)}
-              >
-                <span className="text-2xl mb-1">{seg.icon}</span>
-                <strong className="text-sm">{seg.name}</strong>
-                <small className={cn('text-xs line-clamp-2 mt-1', isSelected ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
-                  {seg.description}
-                </small>
-              </Button>
-            );
-          })}
-        </div>
 
         {pendingSegment && (
           <div
             role="alert"
-            className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2"
+            className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2"
           >
             <p className="font-medium text-foreground flex items-center gap-1.5">
               <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
@@ -932,6 +916,48 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
                 Manter minha configuração atual
               </Button>
             </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {Object.values(BUSINESS_SEGMENTS).map((seg) => {
+            const isSelected = currentSegment === seg.id;
+            const isPending = pendingSegment === seg.id;
+            return (
+              <Button
+                key={seg.id}
+                type="button"
+                variant={isSelected ? 'default' : 'outline'}
+                className={cn(
+                  'h-auto p-4 flex flex-col items-start text-left whitespace-normal',
+                  isSelected && 'ring-2 ring-primary',
+                  isPending && !isSelected && 'ring-2 ring-amber-500 border-amber-500/60',
+                )}
+                onClick={() => requestApplySegment(seg.id)}
+              >
+                <span className="text-2xl mb-1">{seg.icon}</span>
+                <strong className="text-sm">{seg.name}</strong>
+                <small className={cn('text-xs line-clamp-2 mt-1', isSelected ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
+                  {seg.description}
+                </small>
+              </Button>
+            );
+          })}
+        </div>
+
+        {currentSegment === 'geral' && (
+          <div className="mt-3 rounded-lg border border-border bg-muted/20 p-3">
+            <label className="block text-xs font-medium text-foreground">
+              Qual é o segmento da sua empresa? (opcional)
+              <input
+                type="text"
+                maxLength={120}
+                value={a.segment_custom || ''}
+                onChange={(e) => onChange({ ...a, segment_custom: e.target.value })}
+                placeholder="Ex.: Condomínio, Academia, Hotel, Transportadora, Pet Shop…"
+                className="mt-1.5 h-9 w-full rounded-md border border-border bg-background px-3 text-xs text-foreground"
+              />
+            </label>
           </div>
         )}
       </div>

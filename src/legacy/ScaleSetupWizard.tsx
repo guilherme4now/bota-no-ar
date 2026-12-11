@@ -120,7 +120,7 @@ export default function ScaleSetupWizard(props: ScaleSetupWizardProps) {
           </Button>
         </div>
       ) : (
-        <SetupSession {...props} initial={query.data ?? null} employees={team.data ?? []} />
+        <SetupSession key={`${companyId}:${unitId}`} {...props} initial={query.data ?? null} employees={team.data ?? []} />
       )}
     </section>
   );

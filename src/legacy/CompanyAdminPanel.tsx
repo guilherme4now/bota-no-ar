@@ -187,6 +187,22 @@ export default function CompanyAdminPanel({
     }
   }
 
+  async function handleDeleteUnit(unit: { id: string; name: string }) {
+    if (!companyId) return;
+    if (!window.confirm(`Excluir permanentemente a unidade "${unit.name}" e todos os dados da Escala 5x2 vinculados a ela?`)) return;
+    setActionError('');
+    setActionNotice('');
+    try {
+      const res = await apiFetch(`/org/units?id=${encodeURIComponent(unit.id)}&company_id=${encodeURIComponent(companyId)}`, { method: 'DELETE' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'Não foi possível excluir a unidade.');
+      setActionNotice(`Unidade "${unit.name}" excluída com sucesso.`);
+      void loadData();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Não foi possível excluir a unidade.');
+    }
+  }
+
   function handleCopyCompanyId() {
     if (!companyId) return;
     navigator.clipboard?.writeText(companyId).catch(() => {});
@@ -575,8 +591,21 @@ export default function CompanyAdminPanel({
                     Ativa
                   </span>
                 </div>
-                <div className="text-xs text-muted-foreground">
-                  Fuso horário: <strong className="font-medium text-foreground">{u.timezone || 'America/Sao_Paulo'}</strong>
+                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    Fuso horário: <strong className="font-medium text-foreground">{u.timezone || 'America/Sao_Paulo'}</strong>
+                  </span>
+                  {isAdmin && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                      onClick={() => void handleDeleteUnit(u)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 mr-1" /> Excluir
+                    </Button>
+                  )}
                 </div>
               </div>
             ))}

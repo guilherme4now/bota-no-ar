@@ -3,6 +3,7 @@ import { createClient as baseCreateClient } from "@supabase/supabase-js";
 
 const ENV_ALIASES: Record<string, string> = {
   SUPABASE_ANON_KEY: "SUPABASE_PUBLISHABLE_KEY",
+  SUPABASE_SERVICE_ROLE_KEY: "SUPABASE_SECRET_KEY",
 };
 
 export const Deno = {
