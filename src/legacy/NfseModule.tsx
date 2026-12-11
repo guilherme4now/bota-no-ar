@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FileText,
   ShieldCheck,
@@ -11,8 +11,26 @@ import {
   MessageCircle,
   Send,
   Sparkles,
+  Copy,
+  Check,
+  Search,
+  Share2,
+  BookmarkPlus,
+  Repeat,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import {
+  COMMON_NFSE_SERVICES,
+  buildClientWhatsappShareUrl,
+  formatCentsBRL,
+  formatCpfCnpj,
+  onlyDigits,
+  parseNfseWhatsappMessage,
+  suggestServiceFromDescription,
+  validateCpfOrCnpj,
+  type ParsedNfseMessage,
+} from '@/lib/nfse-whatsapp-parser';
 import { nfseApiFetch } from './lib/api';
 
 export interface NfseModuleProps {
@@ -61,13 +79,34 @@ interface NfseInvoiceRow {
   created_at: string;
 }
 
-function formatBRL(cents: number): string {
-  return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+interface SavedTaker {
+  tax_id: string;
+  name: string;
+  email: string;
+  phone?: string;
 }
 
 function resolveTab(section?: string): NfseTab {
   if (section === 'invoices' || section === 'config' || section === 'simulation' || section === 'issue') return section;
   return 'issue';
+}
+
+function readSavedTakers(companyId: string): SavedTaker[] {
+  try {
+    const raw = localStorage.getItem(`atentai:nfse:takers:${companyId || 'local'}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedTakers(companyId: string, list: SavedTaker[]) {
+  try {
+    localStorage.setItem(`atentai:nfse:takers:${companyId || 'local'}`, JSON.stringify(list.slice(0, 20)));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export default function NfseModule({ companyId, companyName, initialSection }: NfseModuleProps) {
@@ -79,14 +118,22 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [invoiceSearch, setInvoiceSearch] = useState('');
 
-  // WhatsApp simulation state (non-mutating preview)
-  const [simInput, setSimInput] = useState('Emitir NF de R$ 450,00 para Clínica Central (CNPJ 12.345.678/0001-90) por manutenção preventiva');
+  // Saved recurring clients (local per company)
+  const [savedTakers, setSavedTakers] = useState<SavedTaker[]>(() => readSavedTakers(companyId));
+
+  // WhatsApp simulation state (uses the real natural-language parser)
+  const [simInput, setSimInput] = useState(
+    'Emitir NF de R$ 450,00 para Clínica Central CNPJ 11.222.333/0001-81 por manutenção preventiva',
+  );
+  const [simPending, setSimPending] = useState<ParsedNfseMessage | null>(null);
   const [simMessages, setSimMessages] = useState<Array<{ id: number; sender: 'user' | 'agent'; text: string }>>([
     {
       id: 1,
       sender: 'agent',
-      text: 'Olá! Aqui você testa como será emitir NFS-e Nacional direto pelo WhatsApp. Envie um pedido abaixo (ex.: valor, cliente e serviço). Nenhuma nota real é emitida na simulação.',
+      text: 'Olá! Mande uma mensagem natural como no WhatsApp (valor, cliente, CPF/CNPJ e serviço). Eu identifico tudo, sugiro o código fiscal e peço sua confirmação antes de emitir.',
     },
   ]);
   const [simInvoices, setSimInvoices] = useState<NfseInvoiceRow[]>([]);
@@ -101,7 +148,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     simples_apuration: '1' as '1' | '2' | '3',
     simples_total_tax_percent: '6.00',
     dps_series: '1',
-    default_service_code: '',
+    default_service_code: '010701',
     default_nbs_code: '',
   });
 
@@ -111,7 +158,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
   // Issue invoice form state
   const [issueForm, setIssueForm] = useState({
-    service_code: '',
+    service_code: '010701',
     nbs_code: '',
     description: '',
     value_brl: '',
@@ -120,6 +167,10 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     taker_email: '',
     competence: new Date().toISOString().slice(0, 10),
   });
+
+  useEffect(() => {
+    setSavedTakers(readSavedTakers(companyId));
+  }, [companyId]);
 
   async function loadAll() {
     if (!companyId) {
@@ -138,7 +189,6 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       const cfgBody = await cfgRes.json().catch(() => ({}));
       const invBody = await invRes.json().catch(() => ({}));
       if (!cfgRes.ok || !invRes.ok) {
-        // Tables/secrets not yet provisioned in Lovable Cloud — keep module usable in preview mode
         setBackendReady(false);
         if (!initialSection) setTab('simulation');
         return;
@@ -158,13 +208,13 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
           simples_apuration: c.simples_apuration,
           simples_total_tax_percent: c.simples_total_tax_percent,
           dps_series: c.dps_series,
-          default_service_code: c.default_service_code || '',
+          default_service_code: c.default_service_code || '010701',
           default_nbs_code: c.default_nbs_code || '',
         });
         if (c.default_service_code) {
           setIssueForm((prev) => ({
             ...prev,
-            service_code: prev.service_code || c.default_service_code || '',
+            service_code: prev.service_code || c.default_service_code || '010701',
             nbs_code: prev.nbs_code || c.default_nbs_code || '',
           }));
         }
@@ -183,18 +233,118 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     void loadAll();
   }, [companyId]);
 
-  function runWhatsappSimulation(e: React.FormEvent) {
-    e.preventDefault();
-    const text = simInput.trim();
-    if (!text) return;
+  // Derived states
+  const takerCheck = issueForm.taker_tax_id ? validateCpfOrCnpj(issueForm.taker_tax_id) : null;
+  const cfgCnpjCheck = cfgForm.cnpj ? validateCpfOrCnpj(cfgForm.cnpj) : null;
 
-    const valMatch = text.match(/R\$\s*([\d.,]+)/i) || text.match(/\b(\d+(?:[.,]\d{1,2})?)\b/);
-    const parsedVal = valMatch?.[1] ? Number(valMatch[1].replace(/\./g, '').replace(',', '.')) : 450;
-    const valueCents = Number.isFinite(parsedVal) && parsedVal > 0 ? Math.round(parsedVal * 100) : 45000;
-    const cnpjMatch = text.match(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}|\d{3}\.?\d{3}\.?\d{3}-?\d{2}/);
+  const certDaysLeft = useMemo(() => {
+    if (!config?.cert_valid_until) return null;
+    const ms = Date.parse(config.cert_valid_until) - Date.now();
+    if (!Number.isFinite(ms)) return null;
+    return Math.ceil(ms / 86_400_000);
+  }, [config?.cert_valid_until]);
+
+  const invoiceStats = useMemo(() => {
+    const authorized = invoices.filter((i) => i.status === 'authorized');
+    const cancelled = invoices.filter((i) => i.status === 'cancelled');
+    const totalAuthorizedCents = authorized.reduce((acc, i) => acc + i.value_cents, 0);
+    return {
+      authorizedCount: authorized.length,
+      cancelledCount: cancelled.length,
+      totalAuthorizedCents,
+    };
+  }, [invoices]);
+
+  const filteredInvoices = useMemo(() => {
+    const q = invoiceSearch.trim().toLowerCase();
+    if (!q) return invoices;
+    return invoices.filter((i) =>
+      `${i.nfse_number || ''} ${i.dps_number} ${i.taker_name || ''} ${i.taker_tax_id || ''} ${i.description}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [invoices, invoiceSearch]);
+
+  function copyKey(id: string, key: string) {
+    void navigator.clipboard?.writeText(key);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 2000);
+  }
+
+  function saveCurrentTaker() {
+    if (!issueForm.taker_tax_id || !issueForm.taker_name.trim() || !takerCheck?.valid) return;
+    const next: SavedTaker[] = [
+      {
+        tax_id: takerCheck.digits,
+        name: issueForm.taker_name.trim(),
+        email: issueForm.taker_email.trim(),
+      },
+      ...savedTakers.filter((t) => t.tax_id !== takerCheck.digits),
+    ];
+    setSavedTakers(next);
+    writeSavedTakers(companyId, next);
+    setNotice(`Cliente "${issueForm.taker_name.trim()}" salvo nos favoritos.`);
+  }
+
+  function applyTaker(t: SavedTaker) {
+    setIssueForm((prev) => ({
+      ...prev,
+      taker_tax_id: t.tax_id,
+      taker_name: t.name,
+      taker_email: t.email,
+    }));
+  }
+
+  function duplicateIntoForm(inv: NfseInvoiceRow) {
+    setIssueForm({
+      service_code: inv.service_code,
+      nbs_code: config?.default_nbs_code || '',
+      description: inv.description,
+      value_brl: (inv.value_cents / 100).toFixed(2).replace('.', ','),
+      taker_tax_id: inv.taker_tax_id || '',
+      taker_name: inv.taker_name || '',
+      taker_email: '',
+      competence: new Date().toISOString().slice(0, 10),
+    });
+    setTab('issue');
+    setNotice('Dados da nota copiados para o formulário. Revise e clique em Emitir.');
+  }
+
+  function handleSimSubmit(rawText?: string) {
+    const text = (rawText ?? simInput).trim();
+    if (!text) return;
+    const parsed = parseNfseWhatsappMessage(text, config?.default_service_code || cfgForm.default_service_code);
+
+    if (!parsed.readyToConfirm) {
+      setSimPending(null);
+      setSimMessages((prev) => [
+        ...prev,
+        { id: prev.length + 1, sender: 'user', text },
+        {
+          id: prev.length + 2,
+          sender: 'agent',
+          text: `Quase lá! Só faltou informar: ${parsed.missingFields.join('; ')}.`,
+        },
+      ]);
+    } else {
+      setSimPending(parsed);
+      setSimMessages((prev) => [
+        ...prev,
+        { id: prev.length + 1, sender: 'user', text },
+        {
+          id: prev.length + 2,
+          sender: 'agent',
+          text: `Entendi! Conferir NFS-e: ${formatCentsBRL(parsed.valueCents!)} · Tomador: ${parsed.takerName || 'Não informado'}${parsed.takerTaxId ? ` (${formatCpfCnpj(parsed.takerTaxId)})` : ''} · Serviço ${parsed.suggestedService.code} (${parsed.suggestedService.label}) · "${parsed.description}". Clique em Confirmar para emitir na simulação.`,
+        },
+      ]);
+    }
+    if (rawText === undefined) setSimInput('');
+  }
+
+  function confirmSimIssue() {
+    if (!simPending || !simPending.valueCents) return;
     const num = 202600042 + simInvoices.length;
     const fakeKey = `3550308221234567800019000001${String(num).padStart(22, '0')}`;
-
     const created: NfseInvoiceRow = {
       id: `sim-${Date.now()}`,
       environment: 'restricted',
@@ -204,32 +354,47 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       nfse_number: String(num),
       status: 'authorized',
       competence: new Date().toISOString().slice(0, 10),
-      service_code: '010701',
-      description: text,
-      value_cents: valueCents,
-      taker_tax_id: cnpjMatch ? cnpjMatch[0].replace(/\D/g, '') : '12345678000190',
-      taker_name: 'Cliente da Simulação',
+      service_code: simPending.suggestedService.code,
+      description: simPending.description || 'Serviço prestado',
+      value_cents: simPending.valueCents,
+      taker_tax_id: simPending.takerTaxId,
+      taker_name: simPending.takerName || 'Cliente da Simulação',
       error_message: null,
       issued_at: new Date().toISOString(),
       cancelled_at: null,
       created_at: new Date().toISOString(),
     };
-
     setSimInvoices((prev) => [created, ...prev]);
     setSimMessages((prev) => [
       ...prev,
-      { id: prev.length + 1, sender: 'user', text },
+      { id: prev.length + 1, sender: 'user', text: 'Confirmar e emitir' },
       {
         id: prev.length + 2,
         sender: 'agent',
-        text: `[SIMULAÇÃO] NFS-e #${num} autorizada no valor de ${formatBRL(valueCents)} (código 010701). Chave simulada: ${fakeKey.slice(0, 16)}… — PDF DANFSe pronto para envio ao cliente.`,
+        text: `[SIMULAÇÃO] NFS-e #${num} autorizada! Valor ${formatCentsBRL(created.value_cents)}. Use o botão ao lado para enviar o comprovante no WhatsApp do cliente.`,
       },
     ]);
-    setSimInput('');
+    setSimPending(null);
+  }
+
+  function transferSimToRealForm(parsed: ParsedNfseMessage) {
+    setIssueForm((prev) => ({
+      ...prev,
+      service_code: parsed.suggestedService.code,
+      description: parsed.description || prev.description,
+      value_brl: parsed.valueCents ? (parsed.valueCents / 100).toFixed(2).replace('.', ',') : prev.value_brl,
+      taker_tax_id: parsed.takerTaxId || prev.taker_tax_id,
+      taker_name: parsed.takerName || prev.taker_name,
+    }));
+    setTab('issue');
   }
 
   async function saveConfig(e: React.FormEvent) {
     e.preventDefault();
+    if (cfgCnpjCheck && !cfgCnpjCheck.valid) {
+      setError('CNPJ inválido. Confira os 14 dígitos antes de salvar.');
+      return;
+    }
     setBusy(true);
     setError('');
     setNotice('');
@@ -272,7 +437,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       setConfig(body.data);
       setPfxFile(null);
       setPfxPassword('');
-      setNotice('Certificado A1 validado e armazenado com criptografia.');
+      setNotice('Certificado A1 validado e armazenado com criptografia AES-256-GCM.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao enviar certificado.');
     } finally {
@@ -282,6 +447,10 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
   async function issueInvoice(e: React.FormEvent) {
     e.preventDefault();
+    if (issueForm.taker_tax_id && !takerCheck?.valid) {
+      setError('CPF ou CNPJ do tomador inválido. Corrija os dígitos antes de emitir.');
+      return;
+    }
     setBusy(true);
     setError('');
     setNotice('');
@@ -377,11 +546,11 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   const readyToIssue = backendReady && Boolean(config?.has_certificate);
 
   return (
-    <section className="max-w-4xl mx-auto p-4 sm:p-6 space-y-5">
+    <section className="max-w-5xl mx-auto p-4 sm:p-6 space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <span className="text-xs uppercase tracking-wide text-muted-foreground">{companyName}</span>
-          <h2 className="text-xl font-semibold flex items-center gap-2">
+          <h2 className="text-xl font-semibold flex flex-wrap items-center gap-2">
             NFS-e Nacional
             <span className="rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
               Em breve via WhatsApp
@@ -404,11 +573,78 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         </div>
       </header>
 
+      {/* Checklist de prontidão em 3 passos */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+        <button
+          type="button"
+          onClick={() => setTab('config')}
+          className="flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-left hover:border-primary/50 transition"
+        >
+          <div>
+            <span className="text-muted-foreground block">1. Dados Fiscais</span>
+            <strong className="text-foreground">{config?.cnpj ? formatCpfCnpj(config.cnpj) : 'Pendente'}</strong>
+          </div>
+          <span className={cn('rounded-full px-2 py-0.5 font-medium', config?.cnpj ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-800 dark:text-amber-300')}>
+            {config?.cnpj ? 'OK' : 'Configurar'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('config')}
+          className="flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-left hover:border-primary/50 transition"
+        >
+          <div>
+            <span className="text-muted-foreground block">2. Certificado A1 (.pfx)</span>
+            <strong className="text-foreground">
+              {config?.has_certificate
+                ? certDaysLeft !== null && certDaysLeft <= 30
+                  ? `Vence em ${certDaysLeft}d`
+                  : 'Ativo e criptografado'
+                : 'Não enviado'}
+            </strong>
+          </div>
+          <span
+            className={cn(
+              'rounded-full px-2 py-0.5 font-medium',
+              config?.has_certificate && (certDaysLeft === null || certDaysLeft > 30)
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+            )}
+          >
+            {config?.has_certificate ? (certDaysLeft !== null && certDaysLeft <= 30 ? 'Renovar' : 'OK') : 'Enviar'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('config')}
+          className="flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-left hover:border-primary/50 transition"
+        >
+          <div>
+            <span className="text-muted-foreground block">3. Ambiente</span>
+            <strong className="text-foreground">
+              {config?.environment === 'production' ? 'Produção (Real)' : 'Homologação (Testes)'}
+            </strong>
+          </div>
+          <span
+            className={cn(
+              'rounded-full px-2 py-0.5 font-medium',
+              config?.environment === 'production'
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'bg-muted text-muted-foreground',
+            )}
+          >
+            {config?.environment === 'production' ? 'Validade fiscal' : 'Seguro'}
+          </span>
+        </button>
+      </div>
+
       {!backendReady && (
         <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2.5">
           <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
           <div>
-            <strong>Modo demonstração ativo (Em breve na sua conta):</strong> você já pode testar a <strong>Simulação WhatsApp</strong> abaixo. Para emitir notas reais no Sistema Nacional NFS-e, conclua a criação das tabelas fiscais e dos 3 Secrets (`NFSE_SIGNER_URL`, `NFSE_SIGNER_TOKEN`, `NFSE_CERT_ENCRYPTION_KEY`) no Lovable Cloud.
+            <strong>Modo demonstração ativo:</strong> teste a <strong>Simulação WhatsApp</strong> com extração inteligente de valor, CNPJ e código de serviço. Para emitir notas com valor fiscal real, ative as tabelas e Secrets no Lovable Cloud.
           </div>
         </div>
       )}
@@ -427,7 +663,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       )}
 
       {tab === 'simulation' && (
-        <div className="grid grid-cols-1 lg:grid-cols-[1.3fr_1fr] gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4">
           <div className="rounded-xl border border-border bg-card p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
               <strong className="text-sm flex items-center gap-1.5">
@@ -435,6 +671,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               </strong>
               <span className="text-[11px] text-muted-foreground">Simulação · sem valor fiscal</span>
             </div>
+
             <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1" role="log" aria-live="polite">
               {simMessages.map((m) => (
                 <div
@@ -442,14 +679,63 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                   className={
                     m.sender === 'user'
                       ? 'ml-auto max-w-[85%] rounded-xl bg-primary text-primary-foreground px-3 py-2 text-xs'
-                      : 'mr-auto max-w-[90%] rounded-xl bg-muted text-foreground px-3 py-2 text-xs'
+                      : 'mr-auto max-w-[92%] rounded-xl bg-muted text-foreground px-3 py-2 text-xs'
                   }
                 >
                   {m.text}
                 </div>
               ))}
             </div>
-            <form onSubmit={runWhatsappSimulation} className="flex gap-2 pt-2 border-t border-border">
+
+            {simPending && (
+              <div className="rounded-xl border border-primary/40 bg-primary/5 p-3 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-foreground">Confirmação antes de emitir</strong>
+                  <span className="font-semibold text-primary">{formatCentsBRL(simPending.valueCents!)}</span>
+                </div>
+                <p className="text-muted-foreground m-0">
+                  Tomador: <strong>{simPending.takerName || 'Não informado'}</strong>
+                  {simPending.takerTaxId ? ` · ${formatCpfCnpj(simPending.takerTaxId)}` : ''} · Serviço:{' '}
+                  <strong>{simPending.suggestedService.code}</strong> ({simPending.suggestedService.label})
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button type="button" size="sm" onClick={confirmSimIssue}>
+                    <Check className="h-3.5 w-3.5 mr-1" /> Confirmar e emitir (simulação)
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => transferSimToRealForm(simPending)}>
+                    Abrir no formulário
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setSimPending(null)}>
+                    Cancelar
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                'Emitir NF de R$ 450,00 para Clínica Central CNPJ 11.222.333/0001-81 por manutenção preventiva',
+                'Emitir NF de R$ 1.200,00 para Padaria Sol por consultoria empresarial mensal',
+                'Nota de 890 reais para Tech Ltda por suporte técnico de TI',
+              ].map((sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  onClick={() => handleSimSubmit(sample)}
+                  className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground hover:border-primary hover:text-foreground transition truncate max-w-full"
+                >
+                  {sample.slice(0, 48)}…
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSimSubmit();
+              }}
+              className="flex gap-2 pt-2 border-t border-border"
+            >
               <input
                 className="flex-1 min-w-0 text-xs"
                 aria-label="Mensagem de simulação de NFS-e"
@@ -458,7 +744,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 onChange={(e) => setSimInput(e.target.value)}
               />
               <Button type="submit" size="sm">
-                <Send className="h-3.5 w-3.5 mr-1" /> Simular
+                <Send className="h-3.5 w-3.5 mr-1" /> Enviar
               </Button>
             </form>
           </div>
@@ -467,20 +753,48 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
             <strong className="text-sm block">Notas geradas na simulação ({simInvoices.length})</strong>
             {simInvoices.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                Envie uma mensagem ao lado para ver a prévia da NFS-e Nacional sendo gerada instantaneamente.
+                Envie uma mensagem ao lado e confirme para ver a prévia da NFS-e Nacional pronta para envio no WhatsApp do cliente.
               </p>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {simInvoices.map((inv) => (
-                  <div key={inv.id} className="rounded-lg border border-border bg-muted/20 p-2.5 text-xs space-y-1">
+                  <div key={inv.id} className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <strong>NFS-e #{inv.nfse_number}</strong>
                       <span className="rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-medium">
-                        Simulada
+                        Autorizada (simulação)
                       </span>
                     </div>
-                    <p className="text-muted-foreground">{formatBRL(inv.value_cents)} · {inv.competence}</p>
-                    <p className="truncate text-[11px] text-muted-foreground">{inv.description}</p>
+                    <p className="text-muted-foreground m-0">
+                      <strong>{formatCentsBRL(inv.value_cents)}</strong> · {inv.taker_name} · cód. {inv.service_code}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground m-0 line-clamp-2">{inv.description}</p>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <a
+                        href={buildClientWhatsappShareUrl({
+                          companyName,
+                          nfseNumber: inv.nfse_number || String(inv.dps_number),
+                          valueCents: inv.value_cents,
+                          takerName: inv.taker_name || undefined,
+                          accessKey: inv.access_key || undefined,
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium hover:border-primary no-underline text-foreground"
+                      >
+                        <Share2 className="h-3 w-3 text-primary" /> Enviar no WhatsApp
+                      </a>
+                      {inv.access_key && (
+                        <button
+                          type="button"
+                          onClick={() => copyKey(inv.id, inv.access_key!)}
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          {copiedId === inv.id ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                          {copiedId === inv.id ? 'Copiada!' : 'Copiar chave'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -496,26 +810,67 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               Complete os dados fiscais e envie o certificado digital A1 na aba <strong>Fiscal &amp; A1</strong> antes de emitir notas reais.
             </p>
           )}
+
+          {savedTakers.length > 0 && (
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-muted-foreground block">Clientes frequentes (preenchimento em 1 clique):</span>
+              <div className="flex flex-wrap gap-1.5">
+                {savedTakers.map((t) => (
+                  <button
+                    key={t.tax_id}
+                    type="button"
+                    onClick={() => applyTaker(t)}
+                    className="rounded-full border border-border bg-muted/30 px-3 py-1 text-xs hover:border-primary transition"
+                  >
+                    {t.name} <span className="text-muted-foreground">({formatCpfCnpj(t.tax_id)})</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="text-xs font-medium">
-              Valor (R$)
+              Valor do serviço (R$)
               <input
                 required
-                placeholder="150,00"
+                placeholder="450,00"
                 className="w-full mt-1"
                 value={issueForm.value_brl}
                 onChange={(e) => setIssueForm({ ...issueForm, value_brl: e.target.value })}
               />
             </label>
+            <label className="text-xs font-medium sm:col-span-2">
+              Tipo de serviço (Catálogo Nacional — preenche o código automaticamente)
+              <select
+                className="admin-select w-full mt-1 text-xs"
+                value={COMMON_NFSE_SERVICES.some((s) => s.code === issueForm.service_code) ? issueForm.service_code : 'custom'}
+                onChange={(e) => {
+                  if (e.target.value !== 'custom') {
+                    setIssueForm({ ...issueForm, service_code: e.target.value });
+                  }
+                }}
+              >
+                {COMMON_NFSE_SERVICES.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.code} — {s.label}
+                  </option>
+                ))}
+                <option value="custom">Outro código de 6 dígitos (digitar abaixo)</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="text-xs font-medium">
               Código Tributação Nacional (6 dígitos)
               <input
                 required
                 maxLength={6}
                 placeholder="010701"
-                className="w-full mt-1"
+                className="w-full mt-1 font-mono"
                 value={issueForm.service_code}
-                onChange={(e) => setIssueForm({ ...issueForm, service_code: e.target.value.replace(/\D/g, '') })}
+                onChange={(e) => setIssueForm({ ...issueForm, service_code: onlyDigits(e.target.value) })}
               />
             </label>
             <label className="text-xs font-medium">
@@ -528,15 +883,33 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 onChange={(e) => setIssueForm({ ...issueForm, competence: e.target.value })}
               />
             </label>
+            <label className="text-xs font-medium">
+              Código NBS (opcional · 9 dígitos)
+              <input
+                maxLength={9}
+                placeholder="Opcional"
+                className="w-full mt-1 font-mono"
+                value={issueForm.nbs_code}
+                onChange={(e) => setIssueForm({ ...issueForm, nbs_code: onlyDigits(e.target.value) })}
+              />
+            </label>
           </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="text-xs font-medium">
-              CPF ou CNPJ do Tomador (opcional)
+              <span className="flex items-center justify-between">
+                <span>CPF ou CNPJ do Tomador</span>
+                {takerCheck && (
+                  <span className={takerCheck.valid ? 'text-emerald-600 font-semibold' : 'text-destructive font-semibold'}>
+                    {takerCheck.valid ? `${takerCheck.type.toUpperCase()} válido` : 'Dígito inválido'}
+                  </span>
+                )}
+              </span>
               <input
                 className="w-full mt-1"
                 placeholder="Somente números"
                 value={issueForm.taker_tax_id}
-                onChange={(e) => setIssueForm({ ...issueForm, taker_tax_id: e.target.value.replace(/\D/g, '') })}
+                onChange={(e) => setIssueForm({ ...issueForm, taker_tax_id: onlyDigits(e.target.value).slice(0, 14) })}
               />
             </label>
             <label className="text-xs font-medium">
@@ -558,6 +931,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               />
             </label>
           </div>
+
           <label className="block text-xs font-medium">
             Descrição do Serviço
             <textarea
@@ -567,48 +941,125 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               className="w-full mt-1 rounded-md border border-border bg-background p-2 text-sm"
               placeholder="Descreva o serviço prestado…"
               value={issueForm.description}
-              onChange={(e) => setIssueForm({ ...issueForm, description: e.target.value })}
+              onChange={(e) => {
+                const desc = e.target.value;
+                const suggested = suggestServiceFromDescription(desc, issueForm.service_code);
+                setIssueForm((prev) => ({
+                  ...prev,
+                  description: desc,
+                  service_code: prev.service_code || suggested.code,
+                }));
+              }}
             />
           </label>
-          <Button type="submit" disabled={busy || !readyToIssue}>
-            {busy ? 'Emitindo no Sistema Nacional…' : `Emitir NFS-e (${config?.environment === 'production' ? 'Produção' : 'Homologação'})`}
-          </Button>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <Button type="submit" disabled={busy || !readyToIssue}>
+              {busy ? 'Emitindo no Sistema Nacional…' : `Emitir NFS-e (${config?.environment === 'production' ? 'Produção' : 'Homologação'})`}
+            </Button>
+            {takerCheck?.valid && issueForm.taker_name.trim() && (
+              <Button type="button" variant="outline" size="sm" onClick={saveCurrentTaker}>
+                <BookmarkPlus className="h-3.5 w-3.5 mr-1" /> Salvar cliente nos favoritos
+              </Button>
+            )}
+          </div>
         </form>
       )}
 
       {tab === 'invoices' && (
-        <div className="rounded-xl border border-border bg-card divide-y divide-border">
-          {invoices.length === 0 ? (
-            <p className="p-6 text-sm text-muted-foreground">Nenhuma nota fiscal real emitida ainda.</p>
-          ) : (
-            invoices.map((inv) => (
-              <div key={inv.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <strong>{inv.nfse_number ? `NFS-e #${inv.nfse_number}` : `DPS #${inv.dps_number}`}</strong>
-                    <span className="text-xs rounded px-2 py-0.5 bg-muted">{inv.status}</span>
-                    <span className="text-xs text-muted-foreground">{inv.environment === 'production' ? 'Produção' : 'Homologação'}</span>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-xl border border-border bg-card p-3.5">
+              <span className="text-xs text-muted-foreground block">Total faturado (autorizadas)</span>
+              <strong className="text-lg font-semibold tabular-nums">{formatCentsBRL(invoiceStats.totalAuthorizedCents)}</strong>
+            </div>
+            <div className="rounded-xl border border-border bg-card p-3.5">
+              <span className="text-xs text-muted-foreground block">Notas autorizadas</span>
+              <strong className="text-lg font-semibold tabular-nums">{invoiceStats.authorizedCount}</strong>
+            </div>
+            <div className="rounded-xl border border-border bg-card p-3.5">
+              <span className="text-xs text-muted-foreground block">Canceladas</span>
+              <strong className="text-lg font-semibold tabular-nums">{invoiceStats.cancelledCount}</strong>
+            </div>
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              aria-label="Buscar notas emitidas"
+              className="w-full pl-9 text-sm"
+              placeholder="Buscar por cliente, CNPJ/CPF, descrição ou número da nota…"
+              value={invoiceSearch}
+              onChange={(e) => setInvoiceSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="rounded-xl border border-border bg-card divide-y divide-border">
+            {filteredInvoices.length === 0 ? (
+              <p className="p-6 text-sm text-muted-foreground">Nenhuma nota fiscal encontrada.</p>
+            ) : (
+              filteredInvoices.map((inv) => (
+                <div key={inv.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong>{inv.nfse_number ? `NFS-e #${inv.nfse_number}` : `DPS #${inv.dps_number}`}</strong>
+                      <span
+                        className={cn(
+                          'text-xs rounded px-2 py-0.5 font-medium',
+                          inv.status === 'authorized'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : inv.status === 'cancelled'
+                            ? 'bg-muted text-muted-foreground'
+                            : 'bg-destructive/15 text-destructive',
+                        )}
+                      >
+                        {inv.status}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{inv.environment === 'production' ? 'Produção' : 'Homologação'}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      <strong>{formatCentsBRL(inv.value_cents)}</strong> · {inv.taker_name || 'Sem tomador'}
+                      {inv.taker_tax_id ? ` (${formatCpfCnpj(inv.taker_tax_id)})` : ''} · {inv.competence}
+                    </p>
+                    {inv.error_message && <p className="text-xs text-destructive mt-1">{inv.error_message}</p>}
                   </div>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    {formatBRL(inv.value_cents)} · {inv.taker_name || 'Sem tomador'} · {inv.competence}
-                  </p>
-                  {inv.error_message && <p className="text-xs text-destructive mt-1">{inv.error_message}</p>}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button type="button" size="sm" variant="ghost" onClick={() => duplicateIntoForm(inv)}>
+                      <Repeat className="h-3.5 w-3.5 mr-1" /> Duplicar
+                    </Button>
+                    {inv.status === 'authorized' && inv.access_key && (
+                      <>
+                        <a
+                          href={buildClientWhatsappShareUrl({
+                            companyName,
+                            nfseNumber: inv.nfse_number || String(inv.dps_number),
+                            valueCents: inv.value_cents,
+                            takerName: inv.taker_name || undefined,
+                            accessKey: inv.access_key,
+                          })}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium hover:border-primary no-underline text-foreground"
+                        >
+                          <Share2 className="h-3.5 w-3.5 text-primary" /> WhatsApp
+                        </a>
+                        <Button type="button" size="sm" variant="outline" onClick={() => copyKey(inv.id, inv.access_key!)}>
+                          {copiedId === inv.id ? <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 mr-1" />}
+                          {copiedId === inv.id ? 'Copiada' : 'Chave'}
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void downloadDanfse(inv)}>
+                          <Download className="h-3.5 w-3.5 mr-1" /> DANFSe PDF
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void cancelInvoice(inv)}>
+                          <XCircle className="h-3.5 w-3.5 mr-1 text-destructive" /> Cancelar
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  {inv.status === 'authorized' && inv.access_key && (
-                    <>
-                      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void downloadDanfse(inv)}>
-                        <Download className="h-3.5 w-3.5 mr-1" /> DANFSe PDF
-                      </Button>
-                      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void cancelInvoice(inv)}>
-                        <XCircle className="h-3.5 w-3.5 mr-1 text-destructive" /> Cancelar
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
+              ))
+            )}
+          </div>
         </div>
       )}
 
@@ -629,12 +1080,19 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 </select>
               </label>
               <label className="text-xs font-medium">
-                CNPJ (14 dígitos)
+                <span className="flex items-center justify-between">
+                  <span>CNPJ (14 dígitos)</span>
+                  {cfgCnpjCheck && (
+                    <span className={cfgCnpjCheck.valid ? 'text-emerald-600 font-semibold' : 'text-destructive font-semibold'}>
+                      {cfgCnpjCheck.valid ? 'Válido' : 'Inválido'}
+                    </span>
+                  )}
+                </span>
                 <input
                   required
                   className="w-full mt-1"
                   value={cfgForm.cnpj}
-                  onChange={(e) => setCfgForm({ ...cfgForm, cnpj: e.target.value.replace(/\D/g, '') })}
+                  onChange={(e) => setCfgForm({ ...cfgForm, cnpj: onlyDigits(e.target.value).slice(0, 14) })}
                 />
               </label>
               <label className="text-xs font-medium">
@@ -642,8 +1100,9 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 <input
                   required
                   className="w-full mt-1"
+                  placeholder="Ex.: 3550308"
                   value={cfgForm.city_code}
-                  onChange={(e) => setCfgForm({ ...cfgForm, city_code: e.target.value.replace(/\D/g, '') })}
+                  onChange={(e) => setCfgForm({ ...cfgForm, city_code: onlyDigits(e.target.value).slice(0, 7) })}
                 />
               </label>
               <label className="text-xs font-medium">
@@ -673,8 +1132,22 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                   required
                   className="w-full mt-1"
                   value={cfgForm.dps_series}
-                  onChange={(e) => setCfgForm({ ...cfgForm, dps_series: e.target.value.replace(/\D/g, '') })}
+                  onChange={(e) => setCfgForm({ ...cfgForm, dps_series: onlyDigits(e.target.value).slice(0, 5) })}
                 />
+              </label>
+              <label className="text-xs font-medium sm:col-span-3">
+                Serviço padrão da empresa (usado automaticamente no WhatsApp)
+                <select
+                  className="admin-select w-full mt-1 text-xs"
+                  value={cfgForm.default_service_code}
+                  onChange={(e) => setCfgForm({ ...cfgForm, default_service_code: e.target.value })}
+                >
+                  {COMMON_NFSE_SERVICES.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.code} — {s.label}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
             <Button type="submit" disabled={busy || !companyId}>
@@ -693,9 +1166,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 </span>
               )}
             </div>
-            {config?.cert_subject && (
-              <p className="text-xs text-muted-foreground">Titular: {config.cert_subject}</p>
-            )}
+            {config?.cert_subject && <p className="text-xs text-muted-foreground">Titular: {config.cert_subject}</p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="text-xs font-medium">
                 Arquivo .pfx / .p12
