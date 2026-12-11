@@ -31,6 +31,7 @@ import {
   validateCpfOrCnpj,
   type ParsedNfseMessage,
 } from '@/lib/nfse-whatsapp-parser';
+import { evaluateIbsCbsCompliance, runFiscalAudit } from '@/lib/nfse-fiscal-audit';
 import { nfseApiFetch } from './lib/api';
 
 export interface NfseModuleProps {
@@ -961,8 +962,87 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
             />
           </label>
 
+          {(() => {
+            const parsedVal = Number(issueForm.value_brl.replace(/\./g, '').replace(',', '.'));
+            const valueCents = Number.isFinite(parsedVal) && parsedVal > 0 ? Math.round(parsedVal * 100) : null;
+            const liveAudit = runFiscalAudit({
+              issuer: {
+                cnpj: config?.cnpj || cfgForm.cnpj || null,
+                cityCode: config?.city_code || cfgForm.city_code || null,
+                simplesOption: config?.simples_option || cfgForm.simples_option,
+                dpsSeries: config?.dps_series || cfgForm.dps_series,
+                environment: config?.environment || cfgForm.environment,
+                hasCertificate: Boolean(config?.has_certificate),
+                certCnpj: config?.cert_cnpj,
+                certValidUntil: config?.cert_valid_until,
+                integrationReady: backendReady,
+              },
+              recipient: {
+                name: issueForm.taker_name || null,
+                taxId: issueForm.taker_tax_id || null,
+              },
+              operation: {
+                documentType: 'NFS-e',
+                serviceCode: issueForm.service_code,
+                description: issueForm.description,
+                valueCents,
+                competenceDate: issueForm.competence,
+              },
+              recentInvoices: invoices.map((i) => ({
+                takerTaxId: i.taker_tax_id,
+                takerName: i.taker_name,
+                valueCents: i.value_cents,
+                competence: i.competence,
+                status: i.status,
+              })),
+            });
+            return (
+              <div className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-foreground">Auditoria Fiscal Automática (pré-emissão)</strong>
+                  <span
+                    className={cn(
+                      'rounded-full px-2.5 py-0.5 font-semibold text-[11px]',
+                      liveAudit.status === 'APROVADA'
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : liveAudit.status === 'BLOQUEADA'
+                        ? 'bg-destructive/15 text-destructive'
+                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+                    )}
+                  >
+                    {liveAudit.status.replace(/_/g, ' ')}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {liveAudit.checks.map((c) => (
+                    <div key={c.key} className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-card px-2.5 py-1.5">
+                      <span className="text-muted-foreground">{c.label}</span>
+                      <span
+                        className={cn(
+                          'font-medium text-[11px]',
+                          c.state === 'VALIDADO'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : c.state === 'BLOQUEADO'
+                            ? 'text-destructive'
+                            : 'text-amber-700 dark:text-amber-300',
+                        )}
+                      >
+                        {c.state}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {liveAudit.blockers.length > 0 && (
+                  <p role="alert" className="text-destructive font-medium m-0 pt-1">
+                    {liveAudit.blockers[0]}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <Button type="submit" disabled={busy || !readyToIssue}>
+            <Button type="submit" disabled={busy || !readyToIssue || evaluateIbsCbsCompliance({ simplesOption: config?.simples_option || cfgForm.simples_option, operationDate: issueForm.competence }).state === 'BLOQUEADO'}>
               {busy ? 'Emitindo no Sistema Nacional…' : `Emitir NFS-e (${config?.environment === 'production' ? 'Produção' : 'Homologação'})`}
             </Button>
             {takerCheck?.valid && issueForm.taker_name.trim() && (

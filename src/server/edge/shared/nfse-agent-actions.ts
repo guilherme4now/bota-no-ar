@@ -1,4 +1,13 @@
-// Server-side WhatsApp agent helper for NFS-e Nacional commands (plain-text responses).
+// Server-side WhatsApp Fiscal Assistant (plain-text responses, full audit, scheduling & safe cancellation).
+import {
+  formatAuditSummaryPlainText,
+  parseScheduledDateFromMessage,
+  runFiscalAudit,
+  type AuditIssuerInput,
+  type FiscalAuditReport,
+  type ParsedSchedule,
+  type RecentInvoiceFingerprint,
+} from '../../../lib/nfse-fiscal-audit';
 import {
   formatCentsBRL,
   parseNfseWhatsappMessage,
@@ -6,35 +15,138 @@ import {
   type SavedNfseClient,
 } from '../../../lib/nfse-whatsapp-parser';
 
-const NFSE_INTENT_RE = /\b(emitir\s+(?:a\s+)?(?:nf|nf-?e|nfse|nfs-?e|nota(?:\s+fiscal)?)|gerar\s+(?:a\s+)?(?:nf|nfse|nota(?:\s+fiscal)?)|nota\s+fiscal\s+de|cancelar\s+(?:a\s+)?(?:nf|nfse|nota))\b/i;
+export type NfseWhatsappIntent = 'issue' | 'schedule' | 'cancel' | 'history' | 'ibs_cbs' | 'none';
+
+const SCHEDULE_RE = /\b(agend[ae]|program[ae]|todo\s+dia\s+\d{1,2}|me\s+lembr[ae]\s+de\s+emitir|joga\s+pra|semana\s+que\s+vem|amanh[aã])\b/i;
+const CANCEL_RE = /\b(cancel[ae]|n[aã]o\s+quero\s+mais\s+emitir|estorn[ae])\b.*\b(nota|nf|nfse|agendamento)\b|\b(nota|nf|nfse|agendamento)\b.*\b(cancel[ae])\b/i;
+const HISTORY_RE = /\b(mostre|listar|quais\s+notas|quanto\s+emitimos|[uú]ltima\s+nota|localiz[ae]\s+a\s+nota|reenvi[ae]|pdf\s+da\s+nota|agendadas)\b/i;
+const IBS_CBS_RE = /\b(ibs|cbs|reforma\s+tribut[aá]ria)\b/i;
+const ISSUE_RE = /\b(emit(?:ir|[aei])|faz(?:er)?\s+a?\s*nota|gerar\s+(?:a\s+)?(?:nf|nfse|nota)|nota\s+fiscal\s+de|nota\s+de)\b/i;
+
+export function detectNfseWhatsappIntent(message: string): NfseWhatsappIntent {
+  if (CANCEL_RE.test(message)) return 'cancel';
+  if (IBS_CBS_RE.test(message)) return 'ibs_cbs';
+  if (HISTORY_RE.test(message)) return 'history';
+  if (SCHEDULE_RE.test(message) && /\b(nota|nf|nfse|emit)\b/i.test(message)) return 'schedule';
+  if (ISSUE_RE.test(message)) return 'issue';
+  return 'none';
+}
 
 export function isNfseWhatsappIntent(message: string): boolean {
-  return NFSE_INTENT_RE.test(message);
+  return detectNfseWhatsappIntent(message) !== 'none';
+}
+
+function normalizeName(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function findMatchingClients(name: string | null, knownClients?: readonly SavedNfseClient[]): SavedNfseClient[] {
+  if (!name || !knownClients?.length) return [];
+  const target = normalizeName(name);
+  if (!target) return [];
+  const exact = knownClients.filter((c) => normalizeName(c.name) === target);
+  if (exact.length > 0) return exact;
+  return knownClients.filter((c) => normalizeName(c.name).includes(target) || target.includes(normalizeName(c.name)));
 }
 
 export interface NfseAgentReply {
   handled: boolean;
+  intent: NfseWhatsappIntent;
   readyToConfirm: boolean;
+  ambiguousClients?: SavedNfseClient[] | undefined;
   parsed?: ParsedNfseMessage | undefined;
+  schedule?: ParsedSchedule | undefined;
+  audit?: FiscalAuditReport | undefined;
   plainText: string;
 }
 
-/**
- * Interprets a WhatsApp message asking to issue an NFS-e and returns a crisp,
- * plain-text confirmation prompt (or asks only for the missing fields).
- * Resolves saved clients by name automatically so users never need to speak a CNPJ.
- */
 export function buildNfseWhatsappDraftReply(
   message: string,
   options: {
     companyName?: string;
     defaultServiceCode?: string;
     liveEnabled?: boolean;
+    issuer?: AuditIssuerInput;
     knownClients?: readonly SavedNfseClient[];
+    recentInvoices?: readonly RecentInvoiceFingerprint[];
+    now?: Date;
   } = {},
 ): NfseAgentReply {
-  if (!isNfseWhatsappIntent(message)) {
-    return { handled: false, readyToConfirm: false, plainText: '' };
+  const intent = detectNfseWhatsappIntent(message);
+  if (intent === 'none') {
+    return { handled: false, intent, readyToConfirm: false, plainText: '' };
+  }
+
+  // 1. Cancelamento seguro (Seção 10)
+  if (intent === 'cancel') {
+    return {
+      handled: true,
+      intent,
+      readyToConfirm: false,
+      plainText: [
+        'Recebi seu pedido de cancelamento. Por segurança fiscal, nunca cancelo uma nota autorizada sem verificar primeiro.',
+        'Me diga qual é o número da nota ou o nome do cliente (e se trata-se de um agendamento futuro ou de uma nota já emitida) para eu conferir o prazo legal e as alternativas.',
+      ].join('\n'),
+    };
+  }
+
+  // 2. Monitoramento IBS/CBS (Seção 5)
+  if (intent === 'ibs_cbs') {
+    return {
+      handled: true,
+      intent,
+      readyToConfirm: false,
+      plainText: [
+        'Monitoramento IBS/CBS (Reforma Tributária):',
+        '- Simples Nacional / MEI: em 2026 dispensado de destaque obrigatório de IBS/CBS na NFS-e Nacional.',
+        '- A partir de 01/01/2027 (ou regimes fora do Simples): o sistema bloqueia automaticamente emissões cujo leiaute ainda não esteja homologado com os campos IBS/CBS.',
+        'Você pode acompanhar o status detalhado na aba Central Fiscal & IBS/CBS do painel.',
+      ].join('\n'),
+    };
+  }
+
+  // 3. Consulta de histórico / agendamentos (Seção 6)
+  if (intent === 'history') {
+    const count = options.recentInvoices?.length ?? 0;
+    const total = (options.recentInvoices || [])
+      .filter((i) => i.status === 'authorized')
+      .reduce((acc, i) => acc + i.valueCents, 0);
+    return {
+      handled: true,
+      intent,
+      readyToConfirm: false,
+      plainText: count > 0
+        ? `Encontrei ${count} nota(s) recente(s) no histórico, somando ${formatCentsBRL(total)} em notas autorizadas. Abra a aba Notas no painel para baixar PDFs ou filtre informando o nome do cliente.`
+        : 'Ainda não há notas emitidas registradas neste histórico. Quando quiser, é só pedir para emitir ou agendar a primeira!',
+    };
+  }
+
+  // 4. Emissão ou Agendamento
+  const now = options.now ?? new Date();
+  const schedule = parseScheduledDateFromMessage(message, now);
+
+  // Desambiguação de clientes com nomes semelhantes (Seção 2, Regra 2) antes de resolver o primeiro match
+  const rawParsed = parseNfseWhatsappMessage(message, options.defaultServiceCode);
+  if (!rawParsed.takerTaxId && rawParsed.takerName && options.knownClients?.length) {
+    const matches = findMatchingClients(rawParsed.takerName, options.knownClients);
+    if (matches.length > 1) {
+      return {
+        handled: true,
+        intent,
+        readyToConfirm: false,
+        ambiguousClients: matches,
+        parsed: rawParsed,
+        schedule,
+        plainText: [
+          `Encontrei ${matches.length} clientes parecidos com "${rawParsed.takerName}". Qual deles você quer usar?`,
+          ...matches.map((c, idx) => `${idx + 1}. ${c.name}`),
+        ].join('\n'),
+      };
+    }
   }
 
   const parsed = parseNfseWhatsappMessage(message, options.defaultServiceCode, options.knownClients);
@@ -42,10 +154,12 @@ export function buildNfseWhatsappDraftReply(
   if (!parsed.readyToConfirm) {
     return {
       handled: true,
+      intent,
       readyToConfirm: false,
       parsed,
+      schedule,
       plainText: [
-        'Para montar sua NFS-e Nacional, só preciso que você informe:',
+        'Para preparar sua NFS-e Nacional, só preciso que você informe:',
         ...parsed.missingFields.map((f) => `- ${f}`),
         '',
         'Exemplo: Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva',
@@ -53,26 +167,77 @@ export function buildNfseWhatsappDraftReply(
     };
   }
 
-  const takerLine = parsed.takerName
-    ? `Cliente: ${parsed.takerName}${parsed.matchedFromDirectory ? ' (cadastro encontrado automaticamente)' : ''}`
-    : 'Cliente: Sem identificação';
+  // Executa auditoria fiscal real (nunca marca VALIDADO sem verificar!)
+  const issuerInput: AuditIssuerInput = options.issuer ?? {
+    cnpj: null,
+    cityCode: null,
+    simplesOption: '3',
+    hasCertificate: false,
+    integrationReady: Boolean(options.liveEnabled),
+    environment: 'restricted',
+  };
 
-  const lines = [
-    `Resumo da NFS-e Nacional${options.companyName ? ` (${options.companyName})` : ''}:`,
-    `Valor: ${formatCentsBRL(parsed.valueCents!)}`,
-    takerLine,
-    `Serviço: ${parsed.description}`,
-    `Código sugerido: ${parsed.suggestedService.code} - ${parsed.suggestedService.label}`,
-    '',
-    options.liveEnabled
-      ? 'Responda CONFIRMAR NF para emitir agora ou envie o ajuste desejado.'
-      : 'Modo demonstração ativo: abra o painel NFS-e Nacional para configurar seu certificado A1 e ativar a emissão real.',
-  ];
+  const audit = runFiscalAudit({
+    issuer: issuerInput,
+    recipient: {
+      name: parsed.takerName,
+      taxId: parsed.takerTaxId,
+    },
+    operation: {
+      documentType: 'NFS-e',
+      serviceCode: parsed.suggestedService.code,
+      description: parsed.description,
+      valueCents: parsed.valueCents,
+      competenceDate: schedule.scheduledDate,
+      scheduledDate: schedule.scheduledDate,
+    },
+    recentInvoices: options.recentInvoices,
+    now,
+  });
+
+  if (intent === 'schedule' || schedule.isScheduled) {
+    const header = audit.status === 'BLOQUEADA'
+      ? 'Atenção: identifiquei um impedimento antes de programar essa emissão.'
+      : `Fechado! Posso programar sua emissão para ${schedule.label}${parsed.matchedFromDirectory ? ' (cliente localizado automaticamente no cadastro)' : ''}.`;
+    const body = formatAuditSummaryPlainText({
+      clientName: parsed.takerName,
+      hasClientDocument: Boolean(parsed.takerTaxId),
+      documentType: 'NFS-e',
+      operationDate: schedule.scheduledDate,
+      scheduledDate: schedule.scheduledDate,
+      valueCents: parsed.valueCents!,
+      description: parsed.description!,
+      report: audit,
+    });
+    return {
+      handled: true,
+      intent: 'schedule',
+      readyToConfirm: audit.status !== 'BLOQUEADA',
+      parsed,
+      schedule,
+      audit,
+      plainText: `${header}\n\n${body}`,
+    };
+  }
+
+  const summary = formatAuditSummaryPlainText({
+    clientName: parsed.takerName,
+    hasClientDocument: Boolean(parsed.takerTaxId),
+    documentType: 'NFS-e',
+    operationDate: schedule.scheduledDate,
+    scheduledDate: schedule.scheduledDate,
+    valueCents: parsed.valueCents!,
+    description: parsed.description!,
+    report: audit,
+  });
 
   return {
     handled: true,
-    readyToConfirm: true,
+    intent: 'issue',
+    readyToConfirm: audit.status !== 'BLOQUEADA',
     parsed,
-    plainText: lines.join('\n'),
+    schedule,
+    audit,
+    plainText: summary,
   };
 }

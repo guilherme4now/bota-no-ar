@@ -58,14 +58,26 @@ describe('NFS-e WhatsApp UX — CPF/CNPJ validation, natural-language parser & a
     expect(isNfseWhatsappIntent('Emitir NF de R$ 1.200,00 para Padaria Sol por consultoria')).toBe(true);
     expect(isNfseWhatsappIntent('Bom dia, qual meu saldo do bolso?')).toBe(false);
 
+    const validIssuer = {
+      cnpj: '11.222.333/0001-81',
+      cityCode: '3550308',
+      simplesOption: '3' as const,
+      hasCertificate: true,
+      certCnpj: '11222333000181',
+      certValidUntil: '2027-06-01T00:00:00.000Z',
+      integrationReady: true,
+      environment: 'restricted' as const,
+    };
+
     const reply = buildNfseWhatsappDraftReply(
       'Emitir NF de R$ 1.200,00 para Padaria Sol CNPJ 11.222.333/0001-81 por consultoria empresarial',
-      { companyName: 'Atentai Demo', liveEnabled: true },
+      { companyName: 'Atentai Demo', liveEnabled: true, issuer: validIssuer, now: new Date('2026-12-10T12:00:00.000Z') },
     );
     expect(reply.handled).toBe(true);
     expect(reply.readyToConfirm).toBe(true);
-    expect(reply.plainText).toContain('R$');
+    expect(reply.plainText).toContain('AUDITORIA DE NOTA FISCAL');
     expect(reply.plainText).toContain('1.200,00');
+    expect(reply.plainText).toContain('APROVADO PARA EMISSÃO');
     expect(reply.plainText).toContain('CONFIRMAR NF');
     expect(reply.plainText).not.toContain('**');
 
@@ -98,10 +110,10 @@ describe('NFS-e WhatsApp UX — CPF/CNPJ validation, natural-language parser & a
 
     const reply = buildNfseWhatsappDraftReply(
       'Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva',
-      { companyName: 'Atentai Demo', liveEnabled: true, knownClients },
+      { companyName: 'Atentai Demo', liveEnabled: true, knownClients, now: new Date('2026-12-10T12:00:00.000Z') },
     );
     expect(reply.readyToConfirm).toBe(true);
-    expect(reply.plainText).toContain('cadastro encontrado automaticamente');
+    expect(reply.plainText).toContain('Cadastro fiscal do cliente: cadastrado');
     expect(reply.plainText).not.toContain('11.222.333/0001-81');
   });
 });
