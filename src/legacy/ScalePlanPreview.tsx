@@ -394,9 +394,67 @@ export default function ScalePlanPreview({
                 );
               })}
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              Apuração de jornada prevista (escala 5x2). Não substitui ponto eletrônico (Portaria 671/2021 MTP) nem folha de pagamento/eSocial.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <p className="text-[11px] text-muted-foreground">
+                Apuração de jornada prevista (escala 5x2). Não substitui ponto eletrônico (Portaria 671/2021 MTP) nem folha de pagamento/eSocial.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => {
+                  const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+                  const header = [
+                    'Colaborador',
+                    'Setor',
+                    'Regime',
+                    'Jornada_Semanal_h',
+                    'Jornada_Diaria_h',
+                    'Regra_Domingos_CLT_Art386',
+                    'Turno_Principal',
+                    'Intervalo_min',
+                    'Dias_Trabalhados_Periodo',
+                    'Domingos_Periodo',
+                    'Horas_Previstas',
+                    'Base_Legal',
+                  ];
+                  const rows = allEmployees.map((emp) => {
+                    const reg = employeeRegimes[emp.id];
+                    const st = getEmployeeStats(emp.id);
+                    const primaryShiftId = c.answers.employee_shifts?.[emp.id]?.[0];
+                    const primaryShift = primaryShiftId ? shiftVisualMap.get(primaryShiftId)?.shift : undefined;
+                    return [
+                      emp.display_name,
+                      reg?.sector || c.answers.sectors[0] || 'Geral',
+                      reg?.regime || '5x2_8h24',
+                      reg?.weeklyHours ?? Math.round(((c.answers.weekly_minutes || 2520) / 60) * 10) / 10,
+                      reg?.dailyHours ?? Math.round(((c.answers.daily_minutes || 504) / 60) * 10) / 10,
+                      reg?.sundayRotation1x1 ? 'Sim (1x1 quinzenal · CLT Art. 386)' : 'Padrão',
+                      primaryShift ? `${primaryShift.name} (${primaryShift.start}-${primaryShift.end})` : '—',
+                      primaryShift?.pause ?? c.rules.pause,
+                      st.workedDays,
+                      st.sundaysWorked,
+                      st.workedHours,
+                      'EC 141/2026 · Liminar STF 11/12/2026 · Envio eSocial S-2206 até 15/01/2027',
+                    ]
+                      .map(esc)
+                      .join(';');
+                  });
+                  const csv = '\uFEFF' + [header.map(esc).join(';'), ...rows].join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `resumo-contadora-esocial-5x2-${monday}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <FileText className="size-3.5 mr-1.5" />
+                Exportar p/ Contadora (eSocial · 15/01)
+              </Button>
+            </div>
           </div>
 
           {scale5x2Audit && (

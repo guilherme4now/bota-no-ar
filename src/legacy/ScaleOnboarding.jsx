@@ -47,8 +47,8 @@ export default function ScaleOnboarding({ activeOrg, onComplete, onSkip }) {
   const [unitName, setUnitName] = useState('');
   const [employeeName, setEmployeeName] = useState('');
   const [employees, setEmployees] = useState([]);
-  const [dailyMax, setDailyMax] = useState(528); // 8h48min padrão 5x2 (44h)
-  const [weeklyMax, setWeeklyMax] = useState(2640);
+  const [dailyMax, setDailyMax] = useState(504); // 8h24min padrão 5x2 (42h · EC 141/2026)
+  const [weeklyMax, setWeeklyMax] = useState(2520);
   const [restDay, setRestDay] = useState('sabado_domingo');
   const [segment, setSegment] = useState('padaria');
   const [openingTime, setOpeningTime] = useState('06:00');
