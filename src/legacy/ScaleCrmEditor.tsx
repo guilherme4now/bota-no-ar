@@ -42,10 +42,16 @@ export interface ScaleCrmEditorProps {
 function extractMeta(notes: string) {
   const sectorMatch = notes.match(/\[Setor:\s*([^\]]+)\]/i);
   const regimeMatch = notes.match(/\[Escala:\s*([^\]]+)\]/i);
-  const clean = notes.replace(/\[Setor:\s*[^\]]+\]\s*/gi, '').replace(/\[Escala:\s*[^\]]+\]\s*/gi, '').trim();
+  const sexMatch = notes.match(/\[Sexo:\s*([FM])\]/i);
+  const clean = notes
+    .replace(/\[Setor:\s*[^\]]+\]\s*/gi, '')
+    .replace(/\[Escala:\s*[^\]]+\]\s*/gi, '')
+    .replace(/\[Sexo:\s*[FM]\]\s*/gi, '')
+    .trim();
   return {
     sector: sectorMatch ? sectorMatch[1]?.trim() : '',
     regime: regimeMatch ? regimeMatch[1]?.trim() : '',
+    sex: sexMatch ? (sexMatch[1]?.toUpperCase() as 'F' | 'M') : '',
     cleanNotes: clean,
   };
 }
@@ -66,7 +72,8 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
     job_title: contact?.job_title || '',
     stage: record?.stage || (contact?.active === false ? 'inactive' : 'active'),
     sector: meta.sector || unitSectors?.[0] || 'Geral',
-    regime: meta.regime || defaultRegime || '5x2_8h48',
+    regime: meta.regime || defaultRegime || '5x2_8h24',
+    sex: meta.sex || '',
     notes: meta.cleanNotes || '',
     follow_up_at: record?.follow_up_at || '',
   });
@@ -81,10 +88,11 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
       if (!form.display_name.trim()) throw new Error('Informe o nome do funcionário.');
       if (!confirming) { setConfirming(true); return; }
 
-      // Empacota setor e regime nas notas de forma estruturada e transparente
+      // Empacota setor, regime e sexo (para regra de domingos CLT art. 386) nas notas de forma transparente
       const combinedNotes = [
         `[Setor: ${form.sector || 'Geral'}]`,
-        `[Escala: ${form.regime || '5x2_8h48'}]`,
+        `[Escala: ${form.regime || '5x2_8h24'}]`,
+        form.sex ? `[Sexo: ${form.sex}]` : '',
         form.notes.trim(),
       ].filter(Boolean).join(' ');
 
@@ -109,28 +117,45 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
             {sectorOptions.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </label>
-        <label>Tipo de Escala / Jornada
+        <label>Tipo de Escala / Jornada (usada na geração)
           <select className="admin-select w-full" value={form.regime} onChange={(e) => update('regime', e.target.value)}>
             {Object.entries(SCALE_REGIMES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
+          <span className="block text-[11px] text-muted-foreground mt-1">
+            Informe a escala que vai vigorar ao gerar (a partir de 16/12/2026: 5x2 de 42h/sem · 8h24/dia pela EC 141/2026).
+          </span>
         </label>
       </div>
 
+      {form.regime === 'scale_6x1' && (
+        <p role="note" className="rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
+          Atenção: pela EC 141/2026, a escala 6x1 geral encerra em 16/12/2026 (transição para 5x2 de 42h/sem). Atualize as jornadas no eSocial até 15/01/2027 e use 6x1 apenas para histórico ou exceção em CCT.
+        </p>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label>Sexo (regra de domingos · CLT Art. 386)
+          <select className="admin-select w-full" value={form.sex} onChange={(e) => update('sex', e.target.value)}>
+            <option value="">Não informado</option>
+            <option value="F">Feminino · folga domingo 1×1 (a cada 15 dias)</option>
+            <option value="M">Masculino</option>
+          </select>
+        </label>
         <label>Cargo<input maxLength={160} placeholder="Ex: Cozinheira, Padeira, Atendente" value={form.job_title} onChange={(e) => update('job_title', e.target.value)} /></label>
-        <label>WhatsApp<input type="tel" placeholder="55 11 99999-9999" value={form.phone} onChange={(e) => update('phone', e.target.value)} /></label>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label>WhatsApp<input type="tel" placeholder="55 11 99999-9999" value={form.phone} onChange={(e) => update('phone', e.target.value)} /></label>
         <label>Etapa<select className="admin-select w-full" value={form.stage} onChange={(e) => update('stage', e.target.value)}>{Object.entries(CRM_STAGES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-        <label>Próximo acompanhamento<input type="date" value={form.follow_up_at} onChange={(e) => update('follow_up_at', e.target.value)} /></label>
       </div>
+
+      <label>Próximo acompanhamento<input type="date" value={form.follow_up_at} onChange={(e) => update('follow_up_at', e.target.value)} /></label>
 
       <label>Observações do Colaborador<textarea maxLength={4000} rows={3} placeholder="Restrições médicas, preferências acordadas, etc." value={form.notes} onChange={(e) => update('notes', e.target.value)} /></label>
 
       {confirming && <div role="status" className="border border-border rounded-md p-3">
         <strong>Confirmar cadastro do colaborador</strong>
-        <p>{form.display_name} · Setor: <strong>{form.sector}</strong> · {SCALE_REGIMES[form.regime as keyof typeof SCALE_REGIMES]}</p>
+        <p>{form.display_name} · Setor: <strong>{form.sector}</strong> · {SCALE_REGIMES[form.regime as keyof typeof SCALE_REGIMES]}{form.sex === 'F' ? ' · Domingo 1×1 (CLT Art. 386)' : ''}</p>
         <p>{form.job_title || 'Sem cargo'} · {form.phone || 'Sem WhatsApp'} · {CRM_STAGES[form.stage as keyof typeof CRM_STAGES]}</p>
       </div>}
 

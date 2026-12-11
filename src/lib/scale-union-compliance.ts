@@ -670,7 +670,7 @@ export function auditUnionCompliance(
   }
   if (art386Violators.length > 0) {
     sundayDescriptions.push(
-      `Escala dominical 1×1 excedida (CLT Art. 386 · STF Tema 1222 — 2+ domingos seguidos): ${art386Violators.join(', ')}.`,
+      `Escala dominical 1×1 excedida (CLT Art. 386 · revezamento quinzenal — 2+ domingos seguidos): ${art386Violators.join(', ')}.`,
     );
   }
   if (sundayStreakViolators.length > 0) {

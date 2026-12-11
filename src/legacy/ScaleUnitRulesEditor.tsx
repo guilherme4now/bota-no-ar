@@ -148,7 +148,19 @@ export default function ScaleUnitRulesEditor({ answers: a, employees, onChange }
             <div className="flex flex-wrap gap-3 items-center">
               <strong className="text-sm">{e.display_name}</strong>
               <select aria-label={`Sexo de ${e.display_name}`} className={field} value={rules.sex[e.id] || ''}
-                onChange={(ev) => { const { [e.id]: _omit, ...rest } = rules.sex; void _omit; save({ sex: ev.target.value ? { ...rest, [e.id]: ev.target.value as 'M' | 'F' } : rest }); }}>
+                onChange={(ev) => {
+                  const nextSex = ev.target.value as '' | 'M' | 'F';
+                  const { [e.id]: _omit, ...rest } = rules.sex; void _omit;
+                  const existingCfg = a.employees_config?.[e.id];
+                  const nextEmployeesConfig = existingCfg
+                    ? { ...a.employees_config, [e.id]: { ...existingCfg, sunday_rotation_1x1: nextSex === 'F' } }
+                    : a.employees_config;
+                  onChange({
+                    ...a,
+                    employees_config: nextEmployeesConfig,
+                    unit_rules: { ...rules, sex: nextSex ? { ...rest, [e.id]: nextSex } : rest },
+                  });
+                }}>
                 <option value="">Sexo: não informado</option><option value="F">Feminino</option><option value="M">Masculino</option>
               </select>
               {WEEK_DAYS.map((label, d) => {

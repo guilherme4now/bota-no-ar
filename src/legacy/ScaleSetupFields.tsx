@@ -41,15 +41,18 @@ export interface SetupEmployee {
   scale_crm_records?: { stage: string; notes: string; follow_up_at: string | null }[];
 }
 
-function extractCrmEmployeeMeta(e: SetupEmployee): { sector?: string; regime?: string } {
+function extractCrmEmployeeMeta(e: SetupEmployee): { sector?: string; regime?: string; sex?: 'F' | 'M' } {
   const notes = e.scale_crm_records?.[0]?.notes || '';
   const sectorMatch = notes.match(/\[Setor:\s*([^\]]+)\]/i);
   const regimeMatch = notes.match(/\[Escala:\s*([^\]]+)\]/i);
+  const sexMatch = notes.match(/\[Sexo:\s*([FM])\]/i);
   const sector = e.sector || sectorMatch?.[1]?.trim();
   const regime = e.regime || regimeMatch?.[1]?.trim();
+  const sex = sexMatch ? (sexMatch[1]?.toUpperCase() as 'F' | 'M') : undefined;
   return {
     ...(sector ? { sector } : {}),
     ...(regime ? { regime } : {}),
+    ...(sex ? { sex } : {}),
   };
 }
 
@@ -2157,6 +2160,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                 regime: crmRegimeKey,
                 daily_hours: fallbackRegime.dailyHours,
                 weekly_hours: fallbackRegime.weeklyHours,
+                sunday_rotation_1x1: crmMeta.sex === 'F' || a.unit_rules?.sex?.[e.id] === 'F',
               };
               const requiredFixedRest = a.rest_mode === 'fixed' ? 2 : a.rest_mode === 'mixed' ? 1 : 0;
               const empFixedRest = a.fixed_rest_days[e.id] || [];
@@ -2500,16 +2504,31 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                           <input
                             type="checkbox"
                             aria-label={`Folga domingo 1×1 (CLT Art. 386) para ${e.display_name}`}
-                            checked={empConfig.sunday_rotation_1x1 === true}
-                            onChange={(ev) =>
-                              set('employees_config', {
-                                ...a.employees_config,
-                                [e.id]: {
-                                  ...empConfig,
-                                  sunday_rotation_1x1: ev.target.checked,
+                            checked={empConfig.sunday_rotation_1x1 === true || a.unit_rules?.sex?.[e.id] === 'F'}
+                            onChange={(ev) => {
+                              const checked = ev.target.checked;
+                              const curSex = a.unit_rules?.sex || {};
+                              const nextSex = { ...curSex };
+                              if (checked) {
+                                nextSex[e.id] = 'F';
+                              } else if (nextSex[e.id] === 'F') {
+                                delete nextSex[e.id];
+                              }
+                              onChange({
+                                ...a,
+                                employees_config: {
+                                  ...a.employees_config,
+                                  [e.id]: {
+                                    ...empConfig,
+                                    sunday_rotation_1x1: checked,
+                                  },
                                 },
-                              })
-                            }
+                                unit_rules: {
+                                  ...a.unit_rules,
+                                  sex: nextSex,
+                                },
+                              });
+                            }}
                           />
                           <span className="text-foreground">
                             Folga domingo <strong>1×1</strong>{' '}

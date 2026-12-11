@@ -31,7 +31,10 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
   for(let w=1;w<=6;w++){const prevSun=format(addDays(parseISO(monday),-1-(w-1)*7),'yyyy-MM-dd');if(workedPriorDates.has(prevSun))consecutiveSundays++;else break;}
   let recentSundays=0;
   for(let w=1;w<=4;w++){const prevSun=format(addDays(parseISO(monday),-1-(w-1)*7),'yyyy-MM-dd');if(workedPriorDates.has(prevSun))recentSundays++;}
-  const empSundayMaxWeeks=(c.answers.employees_config?.[e.id]?.sunday_rotation_1x1||c.answers.unit_rules?.sex?.[e.id]==='F')?2:sundayMaxWeeks;
+  const isArt386=c.answers.employees_config?.[e.id]?.sunday_rotation_1x1===true||c.answers.unit_rules?.sex?.[e.id]==='F';
+  const womenEveryDays=c.answers.unit_rules?.sunday_off?.women_every_days??15;
+  const maxConsecutiveWomenSundays=Math.max(0,Math.floor(womenEveryDays/7)-1);
+  const empSundayMaxWeeks=isArt386?Math.max(2,maxConsecutiveWomenSundays+1):sundayMaxWeeks;
   const sundayPenalty=empSundayMaxWeeks>0?((empSundayMaxWeeks>=2&&consecutiveSundays>=empSundayMaxWeeks-1?220:0)+recentSundays*30):0;
   const priorNonCancelled=c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled');
   const prevSatDate=format(addDays(parseISO(monday),-2),'yyyy-MM-dd');
@@ -39,6 +42,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
   const prevSatShifts=priorNonCancelled.filter(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')===prevSatDate);
   const prevSunShifts=priorNonCancelled.filter(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')===prevSunDate);
   for(let d=0;d<7;d++){const date=dates[d];if(!date)continue;if(!c.answers.operating_days.includes(d))continue;
+   if(d===6&&isArt386&&consecutiveSundays>=maxConsecutiveWomenSundays)continue;
    if(fixedRestDays(c.answers,e.id).includes(d))continue;
    if((c.rules.restDay==='sabado_domingo'&&(d===5||d===6))||(c.rules.restDay==='domingo'&&d===6)||(c.rules.restDay==='segunda'&&d===0))continue;
    for(const shift of c.answers.shifts.filter(s=>allowed.includes(s.id))){if(!isShiftOpenOnDay(c.answers,shift,d))continue;const a=makeAssignment(e.id,shift,date,c.timezone);if(!assignmentAllowed(a,c))continue;

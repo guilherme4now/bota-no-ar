@@ -94,3 +94,43 @@ describe('hora extra, feriado e noturno',()=>{
   expect(f.some(x=>x.message.includes('adicional noturno'))).toBe(true);
  });
 });
+import {evaluateWeeklyHoursForPeriod} from '../lib/scale/scale-transition-rules';
+describe('CLT Art. 386 rígido no gerador, sincronia e virada 16/12/2026',()=>{
+ it('gerador nunca escala mulher em dois domingos seguidos quando trabalhou no domingo anterior',()=>{
+  const sh=id(301);const emps=[ct!,cl!,dv!];
+  const answers=setupAnswersSchema.parse({
+   sectors:['Geral'],
+   operating_days:[0,1,2,3,4,5,6],
+   shifts:[{id:sh,name:'Dia',sector:'Geral',start:'08:00',end:'17:00',pause:60}],
+   employee_ids:emps,
+   employee_shifts:Object.fromEntries(emps.map(e=>[e,[sh]])),
+   coverage:[0,1,2,3,4,5,6].map(day=>({day,shift_id:sh,minimum:1,ideal:1})),
+   unit_rules:{sex:{[ct!]:'F'}},
+  });
+  const c={
+   answers,
+   employees:emps.map(e=>({id:e,display_name:names.get(e)||'x',active:true})),
+   existing:[{employee_id:ct!,starts_at:'2026-12-06T08:00:00.000Z',ends_at:'2026-12-06T17:00:00.000Z',break_minutes:60,status:'confirmed'}],
+   availability:[],absences:[],
+   rules:{daily:528,weekly:2640,rest:660,pause:60,weeklyRest:1,restDay:'nenhum'},
+   timezone:'UTC',setup_version:1,
+  };
+  const r=generatePlan('2026-12-07',c as never);
+  expect(r.issues).toEqual([]);
+  expect(r.assignments.some(a=>a.employee_id===ct&&a.date==='2026-12-13')).toBe(false);
+ });
+ it('sundayRuleFindings sincroniza sunday_rotation_1x1 sem sex e respeita women_every_days',()=>{
+  const synced=sundayRuleFindings({[ct!]:['2026-12-06','2026-12-13']},'2026-12-01','2026-12-31',undefined,names,[ct!]);
+  expect(synced).toHaveLength(1);
+  expect(synced[0]?.severity).toBe('legal');
+  const every21=unitRulesSchema.parse({sex:{[ct!]:'F'},sunday_off:{women_every_days:21,men_per_month:1}});
+  expect(sundayRuleFindings({[ct!]:['2026-12-06','2026-12-13']},'2026-12-01','2026-12-31',every21,names)).toHaveLength(0);
+  expect(sundayRuleFindings({[ct!]:['2026-12-06','2026-12-13','2026-12-20']},'2026-12-01','2026-12-31',every21,names)).toHaveLength(1);
+ });
+ it('evaluateWeeklyHoursForPeriod alerta virada de 16/12/2026 em dezembro inteiro',()=>{
+  const ev=evaluateWeeklyHoursForPeriod(44,['2026-12-01','2026-12-15','2026-12-16','2026-12-31']);
+  expect(ev.severity).toBe('legal_review');
+  expect(ev.message).toContain('16/12/2026');
+  expect(ev.message).toContain('42h');
+ });
+});

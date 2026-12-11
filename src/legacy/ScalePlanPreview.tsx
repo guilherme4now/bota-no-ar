@@ -11,7 +11,7 @@ import { vacationOnDate } from '@/lib/scale-vacations';
 import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { applySubstitute, findEligibleSubstitutes, swapCellAssignments } from '@/lib/scale-substitutes';
-import { evaluateWeeklyHoursForDate } from '@/lib/scale/scale-transition-rules';
+import { evaluateWeeklyHoursForPeriod } from '@/lib/scale/scale-transition-rules';
 import { auditScale5x2Schedule, formatMinutesHM } from '@/lib/scale-5x2-rules';
 
 const DAY_SHIFT_THEMES = [
@@ -106,13 +106,22 @@ export default function ScalePlanPreview({
   const employeeRegimes: Record<string, EmployeeContractRegime> = {};
   for (const e of allEmployees) {
     const cfg = c.answers.employees_config?.[e.id];
+    const isFemale = c.answers.unit_rules?.sex?.[e.id] === 'F';
     if (cfg) {
       employeeRegimes[e.id] = {
         sector: cfg.sector,
         regime: cfg.regime,
         dailyHours: cfg.daily_hours,
         weeklyHours: cfg.weekly_hours,
-        sundayRotation1x1: cfg.sunday_rotation_1x1 === true,
+        sundayRotation1x1: cfg.sunday_rotation_1x1 === true || isFemale,
+      };
+    } else if (isFemale) {
+      employeeRegimes[e.id] = {
+        sector: c.answers.sectors[0] || 'Geral',
+        regime: '5x2_8h24',
+        dailyHours: Math.round(((c.answers.daily_minutes || 504) / 60) * 100) / 100,
+        weeklyHours: Math.round(((c.answers.weekly_minutes || 2520) / 60) * 100) / 100,
+        sundayRotation1x1: true,
       };
     }
   }
@@ -202,9 +211,9 @@ export default function ScalePlanPreview({
     }
   }
 
-  // Avaliação parametrizada da transição 44h -> 42h (16/12/2026) -> 40h (16/12/2027)
+  // Avaliação parametrizada da transição 44h -> 42h (16/12/2026) -> 40h (16/12/2027) considerando todas as datas do período
   const plannedWeeklyHours = Math.round(((c.answers.weekly_minutes || 2640) / 60) * 10) / 10;
-  const transitionEval = evaluateWeeklyHoursForDate(plannedWeeklyHours, rawDates[0] || monday);
+  const transitionEval = evaluateWeeklyHoursForPeriod(plannedWeeklyHours, rawDates.length ? rawDates : [monday]);
 
   const periodDemandIssues: string[] = [];
   if ((c.answers.period_demands?.length ?? 0) > 0 && rawDates.length > 0) {

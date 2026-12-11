@@ -26,7 +26,7 @@ export interface LegalTransitionRule {
   severity: TransitionAlertSeverity;
 }
 
-export const LEGAL_BASE_UPDATED_AT = '2026-11-28';
+export const LEGAL_BASE_UPDATED_AT = '2026-12-11';
 
 export const DEFAULT_TRANSITION_RULES: LegalTransitionRule[] = [
   {
@@ -37,11 +37,11 @@ export const DEFAULT_TRANSITION_RULES: LegalTransitionRule[] = [
     reference_daily_minutes_5x2: 528, // 8h48
     stage_label: 'Referência anterior à 1ª etapa da transição',
     description:
-      'Até 15/12/2026, 44h semanais representam a referência geral anterior à primeira etapa da transição. Jornadas de 42h ou 40h podem ser adotadas antecipadamente ou por condição mais favorável/CCT.',
+      'Até 15/12/2026, 44h semanais representam a referência geral anterior à primeira etapa da transição (EC 141/2026). Jornadas de 42h ou 40h podem ser adotadas antecipadamente ou por condição mais favorável/CCT.',
     official_source: 'https://www.gov.br/trabalho-e-emprego/pt-br/noticias-e-conteudo/2026/novembro/governo-do-brasil-regulamenta-jornada-de-trabalho-na-escala-5x2',
     last_updated_at: LEGAL_BASE_UPDATED_AT,
     rule_scope: 'geral',
-    alert_message: 'Referência geral de até 44h semanais vigente até 15/12/2026. Planeje a transição para 42h a partir de 16/12/2026.',
+    alert_message: 'Referência geral de até 44h semanais vigente até 15/12/2026. Em 16/12/2026 entra a 5x2 de 42h (8h24/dia) e as mudanças devem ser informadas no eSocial até 15/01/2027.',
     severity: 'info',
   },
   {
@@ -50,13 +50,13 @@ export const DEFAULT_TRANSITION_RULES: LegalTransitionRule[] = [
     end_date: '2027-12-15',
     reference_weekly_hours: 42,
     reference_daily_minutes_5x2: 504, // 8h24
-    stage_label: 'Etapa intermediária da transição (42h)',
+    stage_label: 'Etapa intermediária da transição (42h · EC 141/2026)',
     description:
-      'De 16/12/2026 a 15/12/2027, 42h semanais representam a referência geral da etapa intermediária. 40h podem ser adotadas antecipadamente.',
-    official_source: 'https://www.gov.br/planalto/pt-br/acompanhe-o-planalto/noticias/2026/11/presidente-lula-assina-decreto-que-regulamenta-a-jornada-5x2',
+      'De 16/12/2026 a 15/12/2027, 42h semanais em 5x2 (8h24/dia sem hora extra pelos 24 min além da 8ª hora na ausência de CCT, conforme liminar do STF de 11/12/2026) representam a referência geral sem redução salarial. Informar alterações no eSocial até 15/01/2027.',
+    official_source: 'https://www.gov.br/esocial/pt-br/noticias/fim-da-escala-6x1-empregadores-devem-informar-as-mudancas-nas-jornadas-de-trabalho-no-esocial-ate-15-de-janeiro',
     last_updated_at: LEGAL_BASE_UPDATED_AT,
     rule_scope: 'geral',
-    alert_message: 'Para datas entre 16/12/2026 e 15/12/2027, 42h semanais é a referência geral da etapa intermediária.',
+    alert_message: 'Para datas entre 16/12/2026 e 15/12/2027, 42h semanais (8h24/dia em 5x2) é a referência geral da EC 141/2026; atualize as jornadas no eSocial até 15/01/2027.',
     severity: 'legal_review',
   },
   {
@@ -65,13 +65,13 @@ export const DEFAULT_TRANSITION_RULES: LegalTransitionRule[] = [
     end_date: null,
     reference_weekly_hours: 40,
     reference_daily_minutes_5x2: 480, // 8h00
-    stage_label: 'Etapa final da transição (40h)',
+    stage_label: 'Etapa final da transição (40h · EC 141/2026)',
     description:
-      'A partir de 16/12/2027, 40h semanais representam a referência geral da etapa final da escala 5x2 sem redução salarial.',
+      'A partir de 16/12/2027, 40h semanais (8h/dia em 5x2) representam a referência geral da etapa final da EC 141/2026 sem redução salarial.',
     official_source: 'https://www.camara.leg.br/noticias/1311797-congresso-promulga-emenda-que-acaba-com-escala-6x1-e-estabelece-jornada-maxima-de-40-horas-semanais',
     last_updated_at: LEGAL_BASE_UPDATED_AT,
     rule_scope: 'geral',
-    alert_message: 'A partir de 16/12/2027, 40h semanais é a referência geral da etapa final.',
+    alert_message: 'A partir de 16/12/2027, 40h semanais (8h/dia) é a referência geral da etapa final.',
     severity: 'legal_review',
   },
 ];
@@ -132,4 +132,29 @@ export function evaluateWeeklyHoursForDate(
     referenceRule: ref,
     message: `Alinhada à referência geral de ${ref.reference_weekly_hours}h/sem (${ref.stage_label}). Confirme sempre eventual regra específica em CCT.`,
   };
+}
+
+/**
+ * Avalia um período inteiro (ex.: mês de dezembro/2026 que cruza a virada de 16/12/2026)
+ * aplicando a etapa legal mais restritiva vigente em qualquer data do período.
+ */
+export function evaluateWeeklyHoursForPeriod(
+  weeklyHours: number,
+  datesIso: string[],
+  rules: LegalTransitionRule[] = DEFAULT_TRANSITION_RULES,
+): TransitionEvaluation {
+  const validDates = datesIso.filter(Boolean).sort();
+  if (validDates.length <= 1) {
+    return evaluateWeeklyHoursForDate(weeklyHours, validDates[0] || new Date().toISOString().slice(0, 10), rules);
+  }
+  const firstRule = getTransitionRuleForDate(validDates[0]!, rules);
+  const lastRule = getTransitionRuleForDate(validDates[validDates.length - 1]!, rules);
+  const strictestEval = evaluateWeeklyHoursForDate(weeklyHours, validDates[validDates.length - 1]!, rules);
+  if (firstRule.id !== lastRule.id && lastRule.start_date) {
+    return {
+      ...strictestEval,
+      message: `Este período cruza a virada legal de ${lastRule.start_date.split('-').reverse().join('/')} (${firstRule.reference_weekly_hours}h → ${lastRule.reference_weekly_hours}h/sem). ${strictestEval.message}`,
+    };
+  }
+  return strictestEval;
 }

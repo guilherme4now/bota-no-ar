@@ -207,24 +207,64 @@ export function detectUnitRuleConflicts(rules: UnitRules | undefined, shifts: { 
  * Homens: ao menos `men_per_month` domingos de folga no período; e, quando `scale_5x2` está configurado,
  * no máximo `men_max_worked_per_month` domingo(s) trabalhado(s) no mês (conforme CCT informada pela contadora).
  */
-export function sundayRuleFindings(workedDates: Record<string, string[]>, start: string, end: string, rules: UnitRules | undefined, names: Map<string, string>): RuleFinding[] {
-  if (!rules) return [];
+export function sundayRuleFindings(
+  workedDates: Record<string, string[]>,
+  start: string,
+  end: string,
+  rules: UnitRules | undefined,
+  names: Map<string, string>,
+  sundayRotation1x1Ids?: Iterable<string>,
+): RuleFinding[] {
+  const rotation1x1Set = new Set(sundayRotation1x1Ids || []);
+  if (!rules && rotation1x1Set.size === 0) return [];
   const sundays: string[] = [];
   for (let d = parseISO(start); format(d, 'yyyy-MM-dd') <= end; d = addDays(d, 1)) if (d.getDay() === 0) sundays.push(format(d, 'yyyy-MM-dd'));
   const issues: RuleFinding[] = [];
-  for (const [id, sex] of Object.entries(rules.sex)) {
+  const womenEveryDays = rules?.sunday_off?.women_every_days ?? 15;
+  const maxConsecutiveWomenSundays = Math.max(0, Math.floor(womenEveryDays / 7) - 1);
+  const checkedWomen = new Set<string>();
+  const checkWoman = (id: string) => {
+    if (checkedWomen.has(id)) return;
+    checkedWomen.add(id);
     const set = new Set(workedDates[id] || []);
-    const off = sundays.filter((s) => !set.has(s));
-    if (sex === 'F') {
-      for (let i = 1; i < sundays.length; i++) if (set.has(sundays[i - 1]!) && set.has(sundays[i]!)) { issues.push({ severity: 'legal', source: 'lei', message: `${label(names, id)}: dois domingos seguidos trabalhados (${sundays[i - 1]} e ${sundays[i]}); mulheres têm folga de domingo a cada 15 dias (CLT art. 386).` }); break; }
-    } else if (sundays.length && off.length < Math.min(rules.sunday_off.men_per_month, sundays.length)) {
-      issues.push({ severity: 'operational', source: 'politica', message: `${label(names, id)}: menos de ${rules.sunday_off.men_per_month} domingo(s) de folga no período.` });
+    let streak = 0;
+    const streakDates: string[] = [];
+    for (const s of sundays) {
+      if (set.has(s)) {
+        streak++;
+        streakDates.push(s);
+        if (streak > maxConsecutiveWomenSundays) {
+          issues.push({
+            severity: 'legal',
+            source: 'lei',
+            message: `${label(names, id)}: ${streakDates.length > 1 ? `domingos seguidos trabalhados (${streakDates.slice(-2).join(' e ')})` : `domingo trabalhado (${s})`}; mulheres têm folga de domingo a cada ${womenEveryDays} dias (CLT art. 386).`,
+          });
+          break;
+        }
+      } else {
+        streak = 0;
+        streakDates.length = 0;
+      }
     }
-  }
-  if (rules.scale_5x2) {
-    for (const sAudit of evaluateMonthlySundaysMen(workedDates, rules.sex, start, end, rules.scale_5x2, names)) {
-      if (!sAudit.compliant) {
-        issues.push({ severity: 'legal', source: 'convencao', message: sAudit.message });
+  };
+  for (const id of rotation1x1Set) checkWoman(id);
+  if (rules) {
+    for (const [id, sex] of Object.entries(rules.sex)) {
+      if (sex === 'F') {
+        checkWoman(id);
+      } else if (!checkedWomen.has(id)) {
+        const set = new Set(workedDates[id] || []);
+        const off = sundays.filter((s) => !set.has(s));
+        if (sundays.length && off.length < Math.min(rules.sunday_off.men_per_month, sundays.length)) {
+          issues.push({ severity: 'operational', source: 'politica', message: `${label(names, id)}: menos de ${rules.sunday_off.men_per_month} domingo(s) de folga no período.` });
+        }
+      }
+    }
+    if (rules.scale_5x2) {
+      for (const sAudit of evaluateMonthlySundaysMen(workedDates, rules.sex, start, end, rules.scale_5x2, names)) {
+        if (!sAudit.compliant) {
+          issues.push({ severity: 'legal', source: 'convencao', message: sAudit.message });
+        }
       }
     }
   }
@@ -232,8 +272,15 @@ export function sundayRuleFindings(workedDates: Record<string, string[]>, start:
 }
 
 /** Versão em texto (todas as gravidades), mantida por compatibilidade. */
-export function sundayRuleIssues(workedDates: Record<string, string[]>, start: string, end: string, rules: UnitRules | undefined, names: Map<string, string>): string[] {
-  return sundayRuleFindings(workedDates, start, end, rules, names).map((f) => f.message);
+export function sundayRuleIssues(
+  workedDates: Record<string, string[]>,
+  start: string,
+  end: string,
+  rules: UnitRules | undefined,
+  names: Map<string, string>,
+  sundayRotation1x1Ids?: Iterable<string>,
+): string[] {
+  return sundayRuleFindings(workedDates, start, end, rules, names, sundayRotation1x1Ids).map((f) => f.message);
 }
 
 /**

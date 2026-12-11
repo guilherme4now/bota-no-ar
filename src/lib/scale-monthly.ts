@@ -212,7 +212,19 @@ export function generateMonthlyPlan(
     const unitNames = new Map(baseContext.employees.map((e) => [e.id, e.display_name]));
     const worked: Record<string, string[]> = {};
     for (const a of allAssignments) (worked[a.employee_id] ||= []).push(a.date);
-    warnings.push(...sundayRuleFindings(worked, monthDays[0] ?? `${monthKey}-01`, monthDays[monthDays.length - 1] ?? `${monthKey}-28`, baseContext.answers.unit_rules, unitNames));
+    const rotation1x1Ids = Object.entries(baseContext.answers.employees_config || {})
+      .filter(([, cfg]) => cfg?.sunday_rotation_1x1 === true)
+      .map(([empId]) => empId);
+    warnings.push(
+      ...sundayRuleFindings(
+        worked,
+        monthDays[0] ?? `${monthKey}-01`,
+        monthDays[monthDays.length - 1] ?? `${monthKey}-28`,
+        baseContext.answers.unit_rules,
+        unitNames,
+        rotation1x1Ids,
+      ),
+    );
   }
   const monthOnlyAssignments = allAssignments.filter((a) => monthDaySet.has(a.date));
   const monthOnlyMinutes = monthOnlyAssignments.reduce((acc, a) => {
@@ -228,13 +240,22 @@ export function generateMonthlyPlan(
   const employeeRegimes: Record<string, EmployeeContractRegime> = {};
   for (const e of employees) {
     const cfg = baseContext.answers.employees_config?.[e.id];
+    const isFemale = baseContext.answers.unit_rules?.sex?.[e.id] === 'F';
     if (cfg) {
       employeeRegimes[e.id] = {
         sector: cfg.sector,
         regime: cfg.regime,
         dailyHours: cfg.daily_hours,
         weeklyHours: cfg.weekly_hours,
-        sundayRotation1x1: cfg.sunday_rotation_1x1 === true,
+        sundayRotation1x1: cfg.sunday_rotation_1x1 === true || isFemale,
+      };
+    } else if (isFemale) {
+      employeeRegimes[e.id] = {
+        sector: baseContext.answers.sectors[0] || 'Geral',
+        regime: '5x2_8h24',
+        dailyHours: Math.round(((baseContext.answers.daily_minutes || 504) / 60) * 100) / 100,
+        weeklyHours: Math.round(((baseContext.answers.weekly_minutes || 2520) / 60) * 100) / 100,
+        sundayRotation1x1: true,
       };
     }
   }
