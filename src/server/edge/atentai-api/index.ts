@@ -58,8 +58,18 @@ async function authenticate(req: Request): Promise<RequestContext> {
   return { client, userId: data.user.id, email: data.user.email || "" };
 }
 
-async function parseBody(req: Request): Promise<JsonRecord> {
-  const body = await req.json();
+async function parseBody(req: Request, allowEmpty = false): Promise<JsonRecord> {
+  const raw = await req.text();
+  if (!raw.trim()) {
+    if (allowEmpty) return {};
+    throw new Error("Invalid request body");
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    throw new Error("Invalid request body");
+  }
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid request body");
   return body as JsonRecord;
 }
@@ -112,7 +122,7 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   if (path === '/scale/setup') return handleScaleSetup(req, context.client);
   if (path === '/scale/planning') return handleScalePlanning(req, context.client, context.userId);
   if (path === '/scale/vacations') return handleScaleVacations(req, context.client);
-  const body = req.method === "GET" ? {} : await parseBody(req);
+  const body = req.method === "GET" || req.method === "HEAD" ? {} : await parseBody(req, req.method === "DELETE");
 
   if (req.method === "GET" && path === "/me") {
     const { data: memberships, error: membershipError } = await context.client.from("company_members").select("id, company_id, unit_id, role, companies(id, name), company_units(id, name, timezone)").eq("user_id", context.userId);
