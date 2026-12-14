@@ -48,6 +48,11 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notifyNotice, setNotifyNotice] = useState('');
+  const [confirmations, setConfirmations] = useState<{
+    summary: { total_employees: number; confirmed_count: number; pending_count: number; issue_count: number; no_phone_count: number };
+    employees: Array<{ employee_id: string; display_name: string; has_phone: boolean; total_shifts: number; confirmed_shifts: number; status: 'confirmed' | 'issue' | 'no_phone' | 'pending'; last_message: string | null }>;
+  } | null>(null);
+  const [loadingConfirmations, setLoadingConfirmations] = useState(false);
   const [confirmation, setConfirmation] = useState<'save' | 'publish' | null>(null);
   const [variation, setVariation] = useState(0);
   const [previewContext, setPreviewContext] = useState<PlanningContext | null>(null);
@@ -516,10 +521,61 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 <Send className="size-4 mr-2" /> Notificar equipe no WhatsApp
               </Button>
             )}
+            {stored?.status === 'published' && (
+              <Button
+                variant="outline"
+                disabled={loadingConfirmations}
+                onClick={async () => {
+                  setLoadingConfirmations(true);
+                  try {
+                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
+                    const pStart = periodDates[0] || monday;
+                    const pEnd = periodDates[periodDates.length - 1] || monday;
+                    const res = await apiFetch(
+                      `/scale/confirmations-summary?company_id=${companyId}&unit_id=${unitId}&period_start=${pStart}&period_end=${pEnd}`,
+                    );
+                    const body = await res.json().catch(() => ({}));
+                    if (res.ok && body.data) setConfirmations(body.data);
+                  } finally {
+                    setLoadingConfirmations(false);
+                  }
+                }}
+              >
+                {loadingConfirmations ? 'Atualizando…' : 'Ver confirmações (WhatsApp)'}
+              </Button>
+            )}
             {notifyNotice && (
               <p role="status" className="w-full rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-foreground">
                 {notifyNotice}
               </p>
+            )}
+            {confirmations && (
+              <div className="w-full rounded-xl border border-border bg-card p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-foreground">Confirmações da equipe (WhatsApp / App)</strong>
+                  <span className="text-muted-foreground">
+                    {confirmations.summary.confirmed_count}/{confirmations.summary.total_employees} confirmados · {confirmations.summary.pending_count} aguardando
+                    {confirmations.summary.no_phone_count > 0 ? ` · ${confirmations.summary.no_phone_count} sem WhatsApp` : ''}
+                    {confirmations.summary.issue_count > 0 ? ` · ${confirmations.summary.issue_count} com ajuste` : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {confirmations.employees.map((emp) => (
+                    <div key={emp.employee_id} className="flex items-center justify-between gap-2 rounded-lg border border-border/70 px-2.5 py-1.5">
+                      <span className="font-medium truncate">{emp.display_name}</span>
+                      <span className="shrink-0 text-[11px]">
+                        {emp.status === 'confirmed'
+                          ? `✅ Confirmou (${emp.confirmed_shifts}/${emp.total_shifts})`
+                          : emp.status === 'issue'
+                            ? '❗ Ajuste solicitado'
+                            : emp.status === 'no_phone'
+                              ? '⚠️ Sem WhatsApp'
+                              : '⏳ Aguardando'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
             <Button
               variant="outline"

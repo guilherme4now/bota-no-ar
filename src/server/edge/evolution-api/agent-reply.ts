@@ -11,6 +11,7 @@ import { LEGAL_BASE_UPDATED_AT } from '../../../lib/scale/scale-transition-rules
 import { routeSmartAiInference } from '../shared/smart-ai-router';
 import {
   buildSmartSwapAdviceForAgent,
+  createPendingSwapRequestFromWhatsApp,
   isDayOffSwapIntent,
   tryConfirmEmployeeShiftsViaWhatsApp,
 } from '../shared/scale-notifications';
@@ -312,7 +313,12 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
       const swapAdvice = await buildSmartSwapAdviceForAgent(admin, instance.company_id, null, null, text);
       if (swapAdvice) dataContext += swapAdvice;
     } else if (moduleKey === "scale" && !manager && isDayOffSwapIntent(text)) {
-      dataContext += "\nORIENTAÇÃO DE TROCA DE FOLGA (FUNCIONÁRIO): acolha o pedido, pergunte a data desejada caso não esteja clara e informe que o gestor receberá a análise inteligente de troca de folga sem hora extra para aprovar. Nunca revele a escala de colegas.";
+      const createdReq = employee?.id
+        ? await createPendingSwapRequestFromWhatsApp(admin, instance.company_id, employee.id, text)
+        : { created: false };
+      dataContext += createdReq.created
+        ? "\nORIENTAÇÃO DE TROCA DE FOLGA (FUNCIONÁRIO): uma solicitação pendente de troca já foi registrada automaticamente no painel do gestor. Informe ao colaborador que o pedido foi enviado ao gestor para aprovar a melhor troca sem hora extra e avisar ambos no WhatsApp. Nunca revele a escala de colegas."
+        : "\nORIENTAÇÃO DE TROCA DE FOLGA (FUNCIONÁRIO): acolha o pedido, pergunte a data desejada caso não esteja clara e informe que o gestor receberá a análise inteligente de troca de folga sem hora extra para aprovar. Nunca revele a escala de colegas.";
     }
     const resolvedInstructions = moduleInstructions
       .replace(/\{DATA_DE_REFERENCIA\}/g, nowBr.slice(0, 10))

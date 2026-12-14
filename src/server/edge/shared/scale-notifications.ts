@@ -382,3 +382,381 @@ export async function buildSmartSwapAdviceForAgent(
     return '';
   }
 }
+
+export async function handleScaleConfirmationsSummary(
+  req: Request,
+  client: SupabaseClient,
+): Promise<Response> {
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
+  try {
+    if (req.method !== 'GET') return json({ error: 'Método não permitido.' }, 405);
+    const url = new URL(req.url);
+    const companyId = url.searchParams.get('company_id') || '';
+    const unitId = url.searchParams.get('unit_id') || '';
+    const periodStart = (url.searchParams.get('period_start') || '').slice(0, 10);
+    const periodEnd = (url.searchParams.get('period_end') || '').slice(0, 10) ||
+      (periodStart && /^\d{4}-\d{2}-\d{2}$/.test(periodStart) ? format(addDays(parseISO(periodStart), 6), 'yyyy-MM-dd') : '');
+
+    if (!UUID_RE.test(companyId) || !UUID_RE.test(unitId)) {
+      return json({ error: 'Empresa ou unidade inválida.' }, 400);
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(periodStart)) {
+      return json({ error: 'Informe period_start válido.' }, 400);
+    }
+
+    const { data: allowed } = await client.rpc('has_company_access', {
+      p_company_id: companyId,
+      p_unit_id: unitId,
+      p_manager_only: true,
+    });
+    if (!allowed) return json({ error: 'Apenas gestores autorizados.' }, 403);
+
+    const [shiftsRes, empRes, confRes] = await Promise.all([
+      client
+        .from('scale_shifts')
+        .select('id,employee_id,starts_at,status')
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .eq('status', 'published')
+        .gte('starts_at', `${periodStart}T00:00:00Z`)
+        .lte('starts_at', `${periodEnd}T23:59:59Z`),
+      client
+        .from('scale_employees')
+        .select('id,display_name,phone,active,scale_crm_records(notes,deleted_at)')
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .order('display_name'),
+      client
+        .from('scale_shift_confirmations')
+        .select('shift_id,employee_id,response,message,responded_at')
+        .eq('unit_id', unitId),
+    ]);
+
+    const publishedShifts = shiftsRes.data || [];
+    const shiftIdsByEmp = new Map<string, Set<string>>();
+    for (const s of publishedShifts) {
+      if (!s.employee_id) continue;
+      const set = shiftIdsByEmp.get(s.employee_id) || new Set<string>();
+      set.add(s.id);
+      shiftIdsByEmp.set(s.employee_id, set);
+    }
+
+    const confByShiftAndEmp = new Map<string, { response: string; message: string | null; responded_at: string | null }>();
+    for (const c of confRes.data || []) {
+      confByShiftAndEmp.set(`${c.shift_id}:${c.employee_id}`, {
+        response: c.response,
+        message: c.message ?? null,
+        responded_at: c.responded_at ?? null,
+      });
+    }
+
+    const employees: Array<{
+      employee_id: string;
+      display_name: string;
+      has_phone: boolean;
+      total_shifts: number;
+      confirmed_shifts: number;
+      issue_shifts: number;
+      status: 'confirmed' | 'issue' | 'no_phone' | 'pending';
+      last_responded_at: string | null;
+      last_message: string | null;
+    }> = [];
+
+    for (const emp of empRes.data || []) {
+      const shiftSet = shiftIdsByEmp.get(emp.id);
+      if (!shiftSet || shiftSet.size === 0) continue;
+      const crm = Array.isArray(emp.scale_crm_records) ? emp.scale_crm_records[0] : emp.scale_crm_records;
+      if (isArchivedCrmRecord(crm)) continue;
+
+      let hasPhone = false;
+      try {
+        hasPhone = Boolean(emp.phone && normalizeEmployeePhone(emp.phone));
+      } catch {
+        hasPhone = false;
+      }
+
+      let confirmedShifts = 0;
+      let issueShifts = 0;
+      let lastRespondedAt: string | null = null;
+      let lastMessage: string | null = null;
+
+      for (const sid of shiftSet) {
+        const conf = confByShiftAndEmp.get(`${sid}:${emp.id}`);
+        if (!conf) continue;
+        if (conf.response === 'confirmed') confirmedShifts++;
+        else issueShifts++;
+        if (conf.responded_at && (!lastRespondedAt || conf.responded_at > lastRespondedAt)) {
+          lastRespondedAt = conf.responded_at;
+          lastMessage = conf.message;
+        }
+      }
+
+      const status: 'confirmed' | 'issue' | 'no_phone' | 'pending' =
+        issueShifts > 0
+          ? 'issue'
+          : confirmedShifts >= shiftSet.size
+            ? 'confirmed'
+            : !hasPhone
+              ? 'no_phone'
+              : 'pending';
+
+      employees.push({
+        employee_id: emp.id,
+        display_name: emp.display_name,
+        has_phone: hasPhone,
+        total_shifts: shiftSet.size,
+        confirmed_shifts: confirmedShifts,
+        issue_shifts: issueShifts,
+        status,
+        last_responded_at: lastRespondedAt,
+        last_message: lastMessage,
+      });
+    }
+
+    return json({
+      data: {
+        summary: {
+          total_employees: employees.length,
+          confirmed_count: employees.filter((e) => e.status === 'confirmed').length,
+          pending_count: employees.filter((e) => e.status === 'pending').length,
+          issue_count: employees.filter((e) => e.status === 'issue').length,
+          no_phone_count: employees.filter((e) => e.status === 'no_phone').length,
+        },
+        employees,
+      },
+    });
+  } catch (err) {
+    return json({ error: err instanceof Error ? err.message : 'Não foi possível consultar confirmações.' }, 400);
+  }
+}
+
+export async function createPendingSwapRequestFromWhatsApp(
+  adminClient: SupabaseClient,
+  companyId: string,
+  employeeId: string,
+  text: string,
+): Promise<{ created: boolean; requestId?: string }> {
+  try {
+    const nowIso = new Date().toISOString();
+    const { data: nextShift } = await adminClient
+      .from('scale_shifts')
+      .select('id,unit_id,starts_at,ends_at')
+      .eq('company_id', companyId)
+      .eq('employee_id', employeeId)
+      .eq('status', 'published')
+      .gte('starts_at', nowIso)
+      .order('starts_at')
+      .limit(1)
+      .maybeSingle();
+
+    if (!nextShift?.id || !nextShift.unit_id) return { created: false };
+
+    const { data: existing } = await adminClient
+      .from('scale_shift_requests')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('requester_employee_id', employeeId)
+      .eq('target_shift_id', nextShift.id)
+      .eq('request_type', 'swap')
+      .eq('status', 'pending')
+      .limit(1)
+      .maybeSingle();
+
+    if (existing?.id) return { created: false, requestId: existing.id };
+
+    const { data: inserted, error } = await adminClient
+      .from('scale_shift_requests')
+      .insert({
+        company_id: companyId,
+        unit_id: nextShift.unit_id,
+        requester_employee_id: employeeId,
+        target_shift_id: nextShift.id,
+        request_type: 'swap',
+        requested_starts_at: nextShift.starts_at,
+        requested_ends_at: nextShift.ends_at,
+        reason: text.trim().slice(0, 500),
+        status: 'pending',
+      })
+      .select('id')
+      .maybeSingle();
+
+    if (error || !inserted?.id) return { created: false };
+    return { created: true, requestId: inserted.id };
+  } catch {
+    return { created: false };
+  }
+}
+
+export async function handleExecutePublishedSwap(
+  req: Request,
+  client: SupabaseClient,
+  adminClient: SupabaseClient,
+  userId: string,
+  sendTextFn?: (instanceName: string, phone: string, text: string) => Promise<unknown>,
+): Promise<Response> {
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
+  try {
+    if (req.method !== 'POST') return json({ error: 'Método não permitido.' }, 405);
+    const body = (await req.json()) as Record<string, unknown>;
+    const companyId = typeof body['company_id'] === 'string' ? body['company_id'] : '';
+    const unitId = typeof body['unit_id'] === 'string' ? body['unit_id'] : '';
+    const targetShiftId = typeof body['target_shift_id'] === 'string' ? body['target_shift_id'] : '';
+    const substituteEmployeeId = typeof body['substitute_employee_id'] === 'string' ? body['substitute_employee_id'] : '';
+    const compensationShiftId = typeof body['compensation_shift_id'] === 'string' && UUID_RE.test(body['compensation_shift_id'])
+      ? body['compensation_shift_id']
+      : null;
+    const requestId = typeof body['request_id'] === 'string' && UUID_RE.test(body['request_id'])
+      ? body['request_id']
+      : null;
+    const notifyWhatsApp = body['notify_whatsapp'] !== false;
+
+    if (!UUID_RE.test(companyId) || !UUID_RE.test(unitId) || !UUID_RE.test(targetShiftId) || !UUID_RE.test(substituteEmployeeId)) {
+      return json({ error: 'Dados da troca inválidos.' }, 400);
+    }
+    if (body['confirmed'] !== true) {
+      return json({ error: 'Confirme a troca antes de alterar a escala publicada.' }, 400);
+    }
+
+    const { data: allowed } = await client.rpc('has_company_access', {
+      p_company_id: companyId,
+      p_unit_id: unitId,
+      p_manager_only: true,
+    });
+    if (!allowed) return json({ error: 'Apenas gestores autorizados podem aprovar e executar trocas.' }, 403);
+
+    const { data: targetShift } = await adminClient
+      .from('scale_shifts')
+      .select('id,employee_id,starts_at,ends_at,status')
+      .eq('id', targetShiftId)
+      .eq('company_id', companyId)
+      .eq('unit_id', unitId)
+      .maybeSingle();
+
+    if (!targetShift || !targetShift.employee_id) {
+      return json({ error: 'Turno alvo não encontrado nesta unidade.' }, 404);
+    }
+    if (targetShift.employee_id === substituteEmployeeId) {
+      return json({ error: 'Selecione um colaborador diferente para a substituição.' }, 400);
+    }
+
+    const originalEmployeeId = targetShift.employee_id;
+    let compShift: { id: string; employee_id: string | null; starts_at: string; ends_at: string } | null = null;
+
+    if (compensationShiftId) {
+      const { data: foundComp } = await adminClient
+        .from('scale_shifts')
+        .select('id,employee_id,starts_at,ends_at')
+        .eq('id', compensationShiftId)
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .maybeSingle();
+      if (!foundComp || foundComp.employee_id !== substituteEmployeeId) {
+        return json({ error: 'Turno de compensação não pertence ao substituto informado.' }, 400);
+      }
+      compShift = foundComp;
+    }
+
+    // Apply shift reassignment(s)
+    const { error: updTargetErr } = await adminClient
+      .from('scale_shifts')
+      .update({ employee_id: substituteEmployeeId })
+      .eq('id', targetShiftId);
+    if (updTargetErr) throw updTargetErr;
+
+    if (compShift) {
+      const { error: updCompErr } = await adminClient
+        .from('scale_shifts')
+        .update({ employee_id: originalEmployeeId })
+        .eq('id', compShift.id);
+      if (updCompErr) throw updCompErr;
+    }
+
+    // Clear old confirmations on changed shifts so both can re-confirm
+    const changedShiftIds = compShift ? [targetShiftId, compShift.id] : [targetShiftId];
+    await adminClient.from('scale_shift_confirmations').delete().in('shift_id', changedShiftIds);
+
+    // Approve linked request if provided
+    if (requestId) {
+      await adminClient
+        .from('scale_shift_requests')
+        .update({ status: 'approved', reviewed_by: userId, reviewed_at: new Date().toISOString() })
+        .eq('id', requestId)
+        .eq('company_id', companyId);
+    }
+
+    let notifiedCount = 0;
+    if (notifyWhatsApp) {
+      const [unitRes, instanceRes, empsRes] = await Promise.all([
+        adminClient.from('company_units').select('name,timezone').eq('id', unitId).maybeSingle(),
+        adminClient
+          .from('whatsapp_instances')
+          .select('instance_name,status')
+          .eq('company_id', companyId)
+          .eq('module_key', 'scale')
+          .in('status', ['open', 'connected'])
+          .limit(1)
+          .maybeSingle(),
+        adminClient
+          .from('scale_employees')
+          .select('id,display_name,phone')
+          .in('id', [originalEmployeeId, substituteEmployeeId]),
+      ]);
+
+      if (instanceRes.data?.instance_name && empsRes.data?.length) {
+        const tz = unitRes.data?.timezone || 'America/Sao_Paulo';
+        const targetDay = formatInTimeZone(parseISO(targetShift.starts_at), tz, 'dd/MM (HH:mm)');
+        const compDay = compShift ? formatInTimeZone(parseISO(compShift.starts_at), tz, 'dd/MM (HH:mm)') : null;
+        const empA = empsRes.data.find((e) => e.id === originalEmployeeId);
+        const empB = empsRes.data.find((e) => e.id === substituteEmployeeId);
+
+        const sender =
+          sendTextFn ||
+          (async (instanceName: string, phone: string, text: string) => {
+            const config = await getEvolutionConfig();
+            return evolutionFetch(config, 'POST', `/message/sendText/${encodeName(instanceName)}`, { number: phone, text });
+          });
+
+        const notices: Array<{ phone: string | null; text: string }> = [
+          {
+            phone: empA?.phone ?? null,
+            text: compDay
+              ? `Olá, ${empA?.display_name || 'colaborador'}! Sua troca de folga foi aprovada pelo gestor: ${empB?.display_name || 'um colega'} cobrirá seu turno de ${targetDay} e você assumirá o turno de ${compDay}. Responda CONFIRMO para registrar ciência.`
+              : `Olá, ${empA?.display_name || 'colaborador'}! Sua substituição no turno de ${targetDay} foi aprovada pelo gestor. Responda CONFIRMO para registrar ciência.`,
+          },
+          {
+            phone: empB?.phone ?? null,
+            text: compDay
+              ? `Olá, ${empB?.display_name || 'colaborador'}! O gestor aprovou a troca de folga: você assumirá o turno de ${targetDay} e folgará no turno de ${compDay}. Responda CONFIRMO para confirmar sua nova escala.`
+              : `Olá, ${empB?.display_name || 'colaborador'}! O gestor escalou você para cobrir o turno de ${targetDay}. Responda CONFIRMO para confirmar o recebimento.`,
+          },
+        ];
+
+        for (const n of notices) {
+          if (!n.phone) continue;
+          try {
+            const norm = normalizeEmployeePhone(n.phone);
+            if (!norm) continue;
+            await sender(instanceRes.data.instance_name, norm, n.text);
+            notifiedCount++;
+          } catch {
+            // Non-fatal if one WhatsApp send fails after DB swap succeeded
+          }
+        }
+      }
+    }
+
+    return json({
+      data: {
+        success: true,
+        swapped: true,
+        compensated: Boolean(compShift),
+        notified_count: notifiedCount,
+        message: compShift
+          ? `Troca de folga (0h extras) efetivada na escala publicada.${notifiedCount > 0 ? ` ${notifiedCount} colaborador(es) avisado(s) no WhatsApp.` : ''}`
+          : `Substituição efetivada na escala publicada.${notifiedCount > 0 ? ` ${notifiedCount} colaborador(es) avisado(s) no WhatsApp.` : ''}`,
+      },
+    });
+  } catch (err) {
+    return json({ error: err instanceof Error ? err.message : 'Não foi possível efetivar a troca.' }, 400);
+  }
+}

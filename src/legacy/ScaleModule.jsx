@@ -900,15 +900,56 @@ function RequestsTab({ selectedUnit, companyId, setShowAddRequest }) {
     finally { setLoading(false); }
   }, [selectedUnit]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  const [employees, setEmployees] = useState([]);
+  const [swapTarget, setSwapTarget] = useState(null);
+  const [swapSubId, setSwapSubId] = useState('');
+  const [swapNotice, setSwapNotice] = useState('');
+
+  useEffect(() => {
+    loadData();
+    apiFetch(`/scale/employees?unit_id=${selectedUnit}`)
+      .then((res) => (res.ok ? res.json() : { data: [] }))
+      .then((body) => setEmployees((body.data || []).filter((e) => e.active)))
+      .catch(() => {});
+  }, [loadData, selectedUnit]);
 
   async function handleApprove(id, approved) {
     setError('');
+    setSwapNotice('');
     try {
       const res = await apiFetch(`/scale/requests/${id}/decision`, { method: 'POST', body: JSON.stringify({ approved }) });
       if (!res.ok) throw new Error();
       loadData();
     } catch { setError(approved ? 'Não foi possível aprovar.' : 'Não foi possível rejeitar.'); }
+  }
+
+  async function handleExecuteSwap(reqRow) {
+    if (!swapSubId || !reqRow.target_shift_id) return;
+    if (!confirm('Aprovar a troca, atualizar a escala publicada e avisar os colaboradores no WhatsApp?')) return;
+    setError('');
+    setSwapNotice('');
+    try {
+      const res = await apiFetch('/scale/execute-swap', {
+        method: 'POST',
+        body: JSON.stringify({
+          company_id: companyId,
+          unit_id: selectedUnit,
+          target_shift_id: reqRow.target_shift_id,
+          substitute_employee_id: swapSubId,
+          request_id: reqRow.id,
+          notify_whatsapp: true,
+          confirmed: true,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'Não foi possível efetivar a troca.');
+      setSwapTarget(null);
+      setSwapSubId('');
+      setSwapNotice(body.data?.message || 'Troca efetivada na escala publicada.');
+      loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível efetivar a troca.');
+    }
   }
 
   return (
@@ -917,18 +958,52 @@ function RequestsTab({ selectedUnit, companyId, setShowAddRequest }) {
         <Button size="sm" type="button" onClick={() => setShowAddRequest(true)}>+ Nova solicitação</Button>
       </div>
       {error && <p className="auth-error" role="alert">{error}</p>}
+      {swapNotice && <p role="status" className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-foreground">{swapNotice}</p>}
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="admin-list">
         {requests?.map((r) => (
-          <div key={r.id} className="admin-row">
+          <div key={r.id} className="admin-row flex-wrap gap-2">
             <div>
               <span className="row-title">{r.request_type === 'time_off' ? 'Folga' : r.request_type === 'swap' ? 'Troca' : r.request_type === 'unavailability' ? 'Indisponibilidade' : 'Correção'}</span>
               <span className="row-sub">{r.scale_employees?.display_name || 'Funcionário'} · {r.status === 'pending' ? 'Pendente' : r.status === 'approved' ? 'Aprovada' : r.status === 'rejected' ? 'Rejeitada' : 'Cancelada'}{r.reason ? ` · ${r.reason}` : ''}</span>
             </div>
             {r.status === 'pending' && (
-              <div className="flex items-center gap-1.5">
-                <Button size="sm" type="button" className="h-7 px-2.5 text-xs" onClick={() => handleApprove(r.id, true)}>Aprovar</Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {r.request_type === 'swap' && r.target_shift_id && (
+                  <Button
+                    size="sm"
+                    type="button"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => {
+                      setSwapTarget(swapTarget === r.id ? null : r.id);
+                      const firstSub = employees.find((e) => e.id !== r.requester_employee_id);
+                      setSwapSubId(firstSub?.id || '');
+                    }}
+                  >
+                    Trocar na escala + WhatsApp
+                  </Button>
+                )}
+                <Button size="sm" type="button" variant={r.request_type === 'swap' && r.target_shift_id ? 'outline' : 'default'} className="h-7 px-2.5 text-xs" onClick={() => handleApprove(r.id, true)}>Aprovar</Button>
                 <Button variant="outline" size="sm" type="button" className="h-7 px-2.5 text-xs" onClick={() => handleApprove(r.id, false)}>Rejeitar</Button>
+              </div>
+            )}
+            {swapTarget === r.id && (
+              <div className="w-full flex flex-wrap items-center gap-2 pt-2 border-t border-border/60">
+                <select
+                  className="admin-select text-xs"
+                  aria-label="Selecionar substituto"
+                  value={swapSubId}
+                  onChange={(e) => setSwapSubId(e.target.value)}
+                >
+                  {employees
+                    .filter((e) => e.id !== r.requester_employee_id)
+                    .map((e) => (
+                      <option key={e.id} value={e.id}>{e.display_name}</option>
+                    ))}
+                </select>
+                <Button size="sm" type="button" className="h-7 px-2.5 text-xs" disabled={!swapSubId} onClick={() => handleExecuteSwap(r)}>
+                  Confirmar troca e avisar
+                </Button>
               </div>
             )}
           </div>

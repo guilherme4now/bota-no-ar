@@ -4,7 +4,9 @@ import { setupAnswersSchema } from '../lib/scale-setup';
 import { makeAssignment, type PlanningContext } from '../lib/scale-planning';
 import { applySmartSwap, findSmartDayOffSwaps } from '../lib/scale-substitutes';
 import {
+  handleExecutePublishedSwap,
   handleNotifyPublishedScale,
+  handleScaleConfirmationsSummary,
   isEmployeeScaleConfirmationMessage,
   isDayOffSwapIntent,
   tryConfirmEmployeeShiftsViaWhatsApp,
@@ -197,5 +199,151 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
     expect(sentMessages[0]?.text).toContain('Douglas');
     expect(sentMessages[0]?.text).not.toContain('Carlos');
     expect(sentMessages[0]?.text).toContain('CONFIRMO');
+  });
+
+  it('returns live per-employee confirmations summary (confirmed, pending, no_phone)', async () => {
+    const client = {
+      rpc: async () => ({ data: true, error: null }),
+      from: (table: string) => {
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          eq: () => chain,
+          gte: () => chain,
+          lte: () => chain,
+          order: () => chain,
+          then: (resolve: (v: unknown) => void) => {
+            if (table === 'scale_shifts') {
+              return resolve({
+                data: [
+                  { id: 's1', employee_id: EMP_A, starts_at: '2026-12-21T11:00:00Z', status: 'published' },
+                  { id: 's2', employee_id: EMP_B, starts_at: '2026-12-21T11:00:00Z', status: 'published' },
+                  { id: 's3', employee_id: EMP_NO_PHONE, starts_at: '2026-12-21T11:00:00Z', status: 'published' },
+                ],
+                error: null,
+              });
+            }
+            if (table === 'scale_employees') {
+              return resolve({
+                data: [
+                  { id: EMP_A, display_name: 'Douglas', phone: '5511999998888', active: true, scale_crm_records: [{ notes: '', deleted_at: null }] },
+                  { id: EMP_B, display_name: 'Thaigo', phone: '5511999997777', active: true, scale_crm_records: [{ notes: '', deleted_at: null }] },
+                  { id: EMP_NO_PHONE, display_name: 'Carlos', phone: null, active: true, scale_crm_records: [{ notes: '', deleted_at: null }] },
+                ],
+                error: null,
+              });
+            }
+            if (table === 'scale_shift_confirmations') {
+              return resolve({
+                data: [{ shift_id: 's1', employee_id: EMP_A, response: 'confirmed', message: 'Confirmo', responded_at: '2026-12-20T12:00:00Z' }],
+                error: null,
+              });
+            }
+            return resolve({ data: [], error: null });
+          },
+        };
+        return chain;
+      },
+    } as unknown as SupabaseClient;
+
+    const res = await handleScaleConfirmationsSummary(
+      new Request(`https://app.test/scale/confirmations-summary?company_id=${COMPANY_ID}&unit_id=${UNIT_ID}&period_start=2026-12-21&period_end=2026-12-27`),
+      client,
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.data.summary).toMatchObject({
+      total_employees: 3,
+      confirmed_count: 1,
+      pending_count: 1,
+      no_phone_count: 1,
+    });
+    expect(body.data.employees.find((e: { employee_id: string }) => e.employee_id === EMP_A)?.status).toBe('confirmed');
+    expect(body.data.employees.find((e: { employee_id: string }) => e.employee_id === EMP_B)?.status).toBe('pending');
+    expect(body.data.employees.find((e: { employee_id: string }) => e.employee_id === EMP_NO_PHONE)?.status).toBe('no_phone');
+  });
+
+  it('executes published 0h-overtime swap, approves request, and notifies both employees on WhatsApp', async () => {
+    const TARGET_SHIFT_ID = '77777777-7777-4777-8777-777777777777';
+    const COMP_SHIFT_ID = '88888888-8888-4888-8888-888888888888';
+    const REQ_ID = '99999999-9999-4999-8999-999999999999';
+    const updates: Array<{ table: string; payload: Record<string, unknown> }> = [];
+    const sent: Array<{ phone: string; text: string }> = [];
+
+    const client = {
+      rpc: async () => ({ data: true, error: null }),
+      from: (table: string) => {
+        let eqId = '';
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          eq: (col: string, val: string) => {
+            if (col === 'id') eqId = val;
+            return chain;
+          },
+          in: () => chain,
+          limit: () => chain,
+          update: (payload: Record<string, unknown>) => {
+            updates.push({ table, payload });
+            return chain;
+          },
+          delete: () => chain,
+          maybeSingle: async () => {
+            if (table === 'scale_shifts' && eqId === TARGET_SHIFT_ID) {
+              return { data: { id: TARGET_SHIFT_ID, employee_id: EMP_A, starts_at: '2026-12-21T11:00:00Z', ends_at: '2026-12-21T20:24:00Z', status: 'published' }, error: null };
+            }
+            if (table === 'scale_shifts' && eqId === COMP_SHIFT_ID) {
+              return { data: { id: COMP_SHIFT_ID, employee_id: EMP_B, starts_at: '2026-12-26T11:00:00Z', ends_at: '2026-12-26T20:24:00Z', status: 'published' }, error: null };
+            }
+            if (table === 'company_units') return { data: { name: 'Matriz', timezone: 'America/Sao_Paulo' }, error: null };
+            if (table === 'whatsapp_instances') return { data: { instance_name: 'escala-matriz', status: 'open' }, error: null };
+            return { data: null, error: null };
+          },
+          then: (resolve: (v: unknown) => void) => {
+            if (table === 'scale_employees') {
+              return resolve({
+                data: [
+                  { id: EMP_A, display_name: 'Douglas', phone: '5511999998888' },
+                  { id: EMP_B, display_name: 'Thaigo', phone: '5511999997777' },
+                ],
+                error: null,
+              });
+            }
+            return resolve({ data: null, error: null });
+          },
+        };
+        return chain;
+      },
+    } as unknown as SupabaseClient;
+
+    const res = await handleExecutePublishedSwap(
+      new Request('https://app.test/scale/execute-swap', {
+        method: 'POST',
+        body: JSON.stringify({
+          company_id: COMPANY_ID,
+          unit_id: UNIT_ID,
+          target_shift_id: TARGET_SHIFT_ID,
+          substitute_employee_id: EMP_B,
+          compensation_shift_id: COMP_SHIFT_ID,
+          request_id: REQ_ID,
+          notify_whatsapp: true,
+          confirmed: true,
+        }),
+      }),
+      client,
+      client,
+      'manager-user',
+      async (_inst, phone, text) => {
+        sent.push({ phone, text });
+      },
+    );
+
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.data.swapped).toBe(true);
+    expect(body.data.compensated).toBe(true);
+    expect(body.data.notified_count).toBe(2);
+    expect(sent.length).toBe(2);
+    expect(updates.some((u) => u.table === 'scale_shifts' && u.payload['employee_id'] === EMP_B)).toBe(true);
+    expect(updates.some((u) => u.table === 'scale_shifts' && u.payload['employee_id'] === EMP_A)).toBe(true);
+    expect(updates.some((u) => u.table === 'scale_shift_requests' && u.payload['status'] === 'approved')).toBe(true);
   });
 });

@@ -6,7 +6,11 @@ import { handleScaleCrm, handleScaleEmployeeDelete } from '../shared/scale-crm';
 import { handleScaleSetup } from '../shared/scale-setup';
 import { handleScalePlanning } from '../shared/scale-planning-api';
 import { handleScaleVacations } from '../shared/scale-vacations-api';
-import { handleNotifyPublishedScale } from '../shared/scale-notifications';
+import {
+  handleExecutePublishedSwap,
+  handleNotifyPublishedScale,
+  handleScaleConfirmationsSummary,
+} from '../shared/scale-notifications';
 import { corsHeadersFor } from '../_cors';
 
 const corsHeaders = {
@@ -123,6 +127,13 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   if (path === '/scale/notify-published') {
     const { supabaseAdmin } = await import('../../../integrations/supabase/client.server');
     return handleNotifyPublishedScale(req, context.client, supabaseAdmin, context.userId);
+  }
+  if (path === '/scale/confirmations-summary') {
+    return handleScaleConfirmationsSummary(req, context.client);
+  }
+  if (path === '/scale/execute-swap') {
+    const { supabaseAdmin } = await import('../../../integrations/supabase/client.server');
+    return handleExecutePublishedSwap(req, context.client, supabaseAdmin, context.userId);
   }
   if (path === '/scale/setup') return handleScaleSetup(req, context.client);
   if (path === '/scale/planning') return handleScalePlanning(req, context.client, context.userId);
