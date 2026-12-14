@@ -241,3 +241,89 @@ export function buildNfseWhatsappDraftReply(
     plainText: summary,
   };
 }
+
+export async function tryHandleNfseWhatsAppMessage(
+  adminClient: any,
+  companyId: string,
+  text: string,
+): Promise<{ handled: boolean; reply?: string; intent?: NfseWhatsappIntent; readyToConfirm?: boolean }> {
+  if (!isNfseWhatsappIntent(text)) {
+    return { handled: false };
+  }
+  try {
+    const [companyRes, cfgRes, invoicesRes] = await Promise.all([
+      adminClient.from('companies').select('name').eq('id', companyId).maybeSingle(),
+      adminClient
+        .from('nfse_company_configs')
+        .select('cnpj,city_code,simples_option,dps_series,default_service_code,cert_encrypted,cert_cnpj,cert_valid_until,environment')
+        .eq('company_id', companyId)
+        .maybeSingle(),
+      adminClient
+        .from('nfse_invoices')
+        .select('status,value_cents,taker_tax_id,taker_name,competence')
+        .eq('company_id', companyId)
+        .order('created_at', { ascending: false })
+        .limit(30),
+    ]);
+
+    const cfg = cfgRes?.data || null;
+    const invoices = Array.isArray(invoicesRes?.data) ? invoicesRes.data : [];
+
+    const knownClientsMap = new Map<string, SavedNfseClient>();
+    for (const inv of invoices) {
+      if (inv.taker_name && inv.taker_tax_id && !knownClientsMap.has(inv.taker_tax_id)) {
+        knownClientsMap.set(inv.taker_tax_id, {
+          name: String(inv.taker_name),
+          taxId: String(inv.taker_tax_id),
+        });
+      }
+    }
+
+    const recentInvoices: RecentInvoiceFingerprint[] = invoices.map((inv: any) => ({
+      takerTaxId: inv.taker_tax_id ? String(inv.taker_tax_id) : null,
+      takerName: inv.taker_name ? String(inv.taker_name) : null,
+      valueCents: Number(inv.value_cents || 0),
+      competence: String(inv.competence || new Date().toISOString().slice(0, 10)),
+      status: String(inv.status || 'draft'),
+    }));
+
+    const liveEnabled = Boolean(
+      process.env['NFSE_SIGNER_URL'] &&
+      process.env['NFSE_SIGNER_TOKEN'] &&
+      process.env['NFSE_CERT_ENCRYPTION_KEY'],
+    );
+
+    const issuer: AuditIssuerInput | undefined = cfg
+      ? {
+          cnpj: cfg.cnpj || null,
+          cityCode: cfg.city_code || null,
+          simplesOption: cfg.simples_option || null,
+          dpsSeries: cfg.dps_series || null,
+          environment: cfg.environment === 'production' ? 'production' : 'restricted',
+          hasCertificate: Boolean(cfg.cert_encrypted),
+          certCnpj: cfg.cert_cnpj || null,
+          certValidUntil: cfg.cert_valid_until || null,
+          integrationReady: liveEnabled,
+        }
+      : undefined;
+
+    const draft = buildNfseWhatsappDraftReply(text, {
+      ...(companyRes?.data?.name ? { companyName: String(companyRes.data.name) } : {}),
+      ...(cfg?.default_service_code ? { defaultServiceCode: String(cfg.default_service_code) } : {}),
+      liveEnabled,
+      ...(issuer ? { issuer } : {}),
+      knownClients: [...knownClientsMap.values()],
+      recentInvoices,
+    });
+
+    if (!draft.handled) return { handled: false };
+    return {
+      handled: true,
+      reply: draft.plainText,
+      intent: draft.intent,
+      readyToConfirm: draft.readyToConfirm,
+    };
+  } catch {
+    return { handled: false };
+  }
+}

@@ -15,6 +15,7 @@ import {
   isDayOffSwapIntent,
   tryConfirmEmployeeShiftsViaWhatsApp,
 } from '../shared/scale-notifications';
+import { tryHandleNfseWhatsAppMessage } from '../shared/nfse-agent-actions';
 
 const RECENT_WINDOW_SECONDS = 300;
 const UNAVAILABLE_MESSAGE = "O assistente não está disponível no momento. Tente novamente mais tarde.";
@@ -299,6 +300,20 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
   try {
     const { data: membership } = userId ? await admin.from('company_members').select('role').eq('company_id', instance.company_id).eq('user_id', userId).maybeSingle() : { data: null };
     const manager = ['owner', 'admin', 'manager'].includes(membership?.role);
+
+    // Atentai NF (NFS-e) via WhatsApp — restrito a gestores/administradores da empresa (0 tokens de IA)
+    if (manager) {
+      const nfseRes = await tryHandleNfseWhatsAppMessage(admin, instance.company_id, text);
+      if (nfseRes.handled && nfseRes.reply) {
+        await send(normalizeAgentText(nfseRes.reply));
+        log("agent.nfse_handled_via_whatsapp", {
+          instanceName: instance.instance_name,
+          intent: nfseRes.intent,
+          readyToConfirm: nfseRes.readyToConfirm,
+        });
+        return;
+      }
+    }
     const { data: userProfile } = userId
       ? await admin.from('bolso_profiles').select('display_name').eq('user_id', userId).maybeSingle().then((r: any) => r, () => ({ data: null }))
       : { data: null };
