@@ -779,10 +779,10 @@ export default function ScaleSetupChatMode({
             <Button variant="outline"
               type="button"
               disabled={saving}
-              onClick={() => void applyWorkload('42h/sem (8h24/dia) · EC 141/2026', 2520, 504, 'suggest')}
+              onClick={() => void applyWorkload('42h/sem (8h24/dia) · Regra 16/12/2026 (EC 141/2026)', 2520, 504, 'suggest')}
               className="rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
             >
-              ✓ 42h/sem · 8h24/dia (EC 141/2026)
+              ✓ 42h/sem · 8h24/dia (Regra 16/12/2026)
             </Button>
             <Button variant="outline"
               type="button"
@@ -790,23 +790,15 @@ export default function ScaleSetupChatMode({
               onClick={() => void applyWorkload('40h/sem (8h/dia) · 5x2 etapa final', 2400, 480, 'suggest')}
               className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
-              40h/sem · 8h/dia (Etapa final)
+              40h/sem · 8h/dia (Etapa final / antecipada)
             </Button>
             <Button variant="outline"
               type="button"
               disabled={saving}
-              onClick={() => void applyWorkload('44h/sem (8h48/dia) · Histórico até 15/12', 2640, 528, 'suggest')}
+              onClick={() => void applyWorkload('36h/sem (7h12/dia) · Reduzida 5x2', 2160, 432, 'suggest')}
               className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
-              44h/sem · 8h48/dia (Histórico)
-            </Button>
-            <Button variant="outline"
-              type="button"
-              disabled={saving}
-              onClick={() => void applyWorkload('44h/sem (até 9h/dia) · Compensada', 2640, 540, 'suggest')}
-              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
-            >
-              44h/sem · até 9h/dia (Compensada)
+              36h/sem · 7h12/dia (Reduzida)
             </Button>
           </div>
         )}

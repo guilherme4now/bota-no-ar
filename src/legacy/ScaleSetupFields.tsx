@@ -1871,10 +1871,11 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[
-                { label: '42h/sem · 8h 24min/dia', sub: 'Nova regra 16/12 (EC 141/2026)', weekly: 2520, daily: 504 },
+                { label: '42h/sem · 8h 24min/dia', sub: 'Regra vigente 16/12/2026 (EC 141/2026)', weekly: 2520, daily: 504 },
                 { label: '40h/sem · 8h/dia', sub: '5x2 etapa final (ou antecipada)', weekly: 2400, daily: 480 },
-                { label: '44h/sem · 8h 48min/dia', sub: 'Histórico até 15/12 / exceção CCT', weekly: 2640, daily: 528 },
-                { label: '44h/sem · até 9h/dia', sub: 'Compensada (histórico / CCT)', weekly: 2640, daily: 540 },
+                ...(a.weekly_minutes === 2640
+                  ? [{ label: '44h/sem · 8h 48min/dia', sub: 'Cadastro anterior / exceção em CCT', weekly: 2640, daily: 528 }]
+                  : []),
               ].map((preset) => {
                 const active = a.weekly_minutes === preset.weekly && a.daily_minutes === preset.daily;
                 return (
@@ -1894,6 +1895,9 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                 );
               })}
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              Cada setor e colaborador pode manter horários ou jornadas próprias (ex.: Portaria 24h, 36h, 12x36, tempo parcial ou exceção em CCT nas opções avançadas).
+            </p>
             {rebalanceNotice && (
               <p
                 role="status"
@@ -1907,7 +1911,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
 
           <details className="rounded-xl border border-border bg-muted/15 p-3 text-xs">
             <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground select-none">
-              Opções avançadas (ajuste fino em horas/minutos e Súmula 60 do TST)
+              Opções avançadas (ajuste fino por empresa/CCT em horas/minutos e Súmula 60 do TST)
             </summary>
             <div className="mt-3 space-y-3 pt-3 border-t border-border/60">
               <label className="flex items-start gap-2.5 rounded-lg border border-border bg-card p-3 text-xs cursor-pointer">
