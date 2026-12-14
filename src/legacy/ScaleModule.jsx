@@ -942,6 +942,8 @@ function RequestsTab({ selectedUnit, companyId, setShowAddRequest }) {
 function EmployeesTab({ selectedUnit, companyId, setShowAddEmployee }) {
   const [employees, setEmployees] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const [busyId, setBusyId] = useState(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -954,13 +956,38 @@ function EmployeesTab({ selectedUnit, companyId, setShowAddEmployee }) {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  async function handleDelete(id) {
-    if (!confirm('Remover este funcionário?')) return;
+  async function handleDelete(emp, mode = 'delete') {
+    if (mode === 'delete') {
+      if (!confirm('Deseja realmente excluir este colaborador? Esta ação não poderá ser desfeita.')) return;
+    }
+    setBusyId(emp.id);
+    setFeedback(null);
     try {
-      const res = await apiFetch(`/scale/employees?id=${id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error();
-      loadData();
-    } catch { /* ignore */ }
+      const query = mode === 'archive' ? `/scale/employees?id=${emp.id}&mode=archive` : `/scale/employees?id=${emp.id}`;
+      const res = await apiFetch(query, { method: 'DELETE' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: body.error || 'Não foi possível excluir o colaborador.',
+          canArchive: Boolean(body.can_archive),
+          employee: emp,
+        });
+        return;
+      }
+      setFeedback({
+        type: 'success',
+        text: body.message || (mode === 'archive' ? 'Colaborador arquivado com sucesso.' : 'Colaborador excluído com sucesso.'),
+      });
+      await loadData();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Não foi possível excluir o colaborador.',
+      });
+    } finally {
+      setBusyId(null);
+    }
   }
 
   return (
@@ -968,12 +995,45 @@ function EmployeesTab({ selectedUnit, companyId, setShowAddEmployee }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button size="sm" type="button" onClick={() => setShowAddEmployee(true)}>+ Novo funcionário</Button>
       </div>
+      {feedback && (
+        <div
+          role={feedback.type === 'error' ? 'alert' : 'status'}
+          className={`rounded-md border px-3 py-2 text-sm space-y-2 ${
+            feedback.type === 'error'
+              ? 'border-destructive/40 bg-destructive/10 text-destructive'
+              : 'border-emerald-500/40 bg-emerald-500/10 text-foreground'
+          }`}
+        >
+          <p>{feedback.text}</p>
+          {feedback.canArchive && feedback.employee && (
+            <Button
+              size="sm"
+              type="button"
+              variant="outline"
+              disabled={busyId === feedback.employee.id}
+              onClick={() => handleDelete(feedback.employee, 'archive')}
+            >
+              Arquivar {feedback.employee.display_name} (preservar histórico)
+            </Button>
+          )}
+        </div>
+      )}
       {loading && <p className="loading-text">Carregando...</p>}
       <div className="admin-list">
         {employees?.map((emp) => (
           <div key={emp.id} className="admin-row">
             <div><span className="row-title">{emp.display_name}</span><span className="row-sub">{emp.active ? 'Ativo' : 'Inativo'}</span></div>
-            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDelete(emp.id)} title="Remover"><IconTrash /></Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-muted-foreground hover:text-destructive"
+              disabled={busyId === emp.id}
+              onClick={() => handleDelete(emp, 'delete')}
+              title="Excluir colaborador"
+              aria-label={`Excluir ${emp.display_name}`}
+            >
+              <IconTrash />
+            </Button>
           </div>
         ))}
         {employees?.length === 0 && <p className="empty-state">Nenhum funcionário cadastrado.</p>}

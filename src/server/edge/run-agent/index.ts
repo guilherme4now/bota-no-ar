@@ -134,8 +134,24 @@ async function buildScaleContext(client: any, userId: string, requestedUnitId?: 
   const setupShifts = Array.isArray(answers.shifts)
     ? answers.shifts.map((s: any) => `${s.name} (${s.sector}: ${s.start}-${s.end}, pausa ${s.pause}min)`).join("; ")
     : "";
+  const sectorSchedules = answers.sector_schedules && typeof answers.sector_schedules === "object"
+    ? Object.entries(answers.sector_schedules as Record<string, any[]>)
+        .map(([sec, rows]) => {
+          const is24h = Array.isArray(rows) && rows.some((r: any) => r?.is_24h || (r?.open === "00:00" && r?.close === "23:59"));
+          return `${sec}: ${is24h ? "24h" : "horário específico"}`;
+        })
+        .join("; ")
+    : "";
+  const employeeRegimesSummary = answers.employees_config && typeof answers.employees_config === "object"
+    ? Object.entries(answers.employees_config as Record<string, any>)
+        .map(([empId, cfg]) => {
+          const empName = (employees ?? []).find((e: any) => e.id === empId)?.display_name ?? empId;
+          return `${empName} (${cfg?.sector ?? "Geral"}, ${cfg?.regime ?? "5x2_8h24"}, ${cfg?.weekly_hours ?? 42}h/sem)`;
+        })
+        .join("; ")
+    : "";
   const setupText = setupConfig
-    ? `Configuração (${setupConfig.status}): segmento=${answers.segment ?? "não definido"}, abertura=${answers.opening_time ?? "-"}, fechamento=${answers.closing_time ?? "-"}, pico=${answers.peak_hours_start ?? "-"}-${answers.peak_hours_end ?? "-"}, setores=${Array.isArray(answers.sectors) ? answers.sectors.join(", ") : "-"}, turnos=${setupShifts || "nenhum"}.`
+    ? `Configuração (${setupConfig.status}): segmento=${answers.segment ?? "não definido"}, abertura=${answers.opening_time ?? "-"}, fechamento=${answers.closing_time ?? "-"}, pico=${answers.peak_hours_start ?? "-"}-${answers.peak_hours_end ?? "-"}, setores=${Array.isArray(answers.sectors) ? answers.sectors.join(", ") : "-"}, operação por setor=${sectorSchedules || "conforme horários configurados"}, turnos=${setupShifts || "nenhum"}${employeeRegimesSummary ? `, jornadas cadastradas=${employeeRegimesSummary}` : ""}.`
     : "Configuração guiada: ainda não iniciada.";
 
   const vacationList = (vacations ?? []).map((v: any) =>
@@ -155,7 +171,8 @@ async function buildScaleContext(client: any, userId: string, requestedUnitId?: 
       `Funcionários:\n${employeeList}\n` +
       `Férias:\n${vacationList}\n` +
       `Turnos dos próximos 7 dias:\n${shiftList}\n` +
-      `${rulesText}\n\n`,
+      `${rulesText}\n` +
+      `DIRETRIZES OPERACIONAIS OBRIGATÓRIAS: compreenda a operação de cada setor antes de apontar falta de funcionários; não presuma que todos os setores funcionam 24h (apenas setores explicitamente configurados como 24h exigem cobertura na madrugada); não confunda postos/coberturas semanais com quantidade de colaboradores; verifique cobertura com a equipe cadastrada e apresente alternativas antes de sugerir contratações; nunca altere automaticamente escalas já aprovadas ou histórico.\n\n`,
   };
 }
 

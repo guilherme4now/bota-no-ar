@@ -2,7 +2,7 @@
 import { Deno } from "../_shim";
 // Atentai API - updated for /me email + display_name
 import { createClient } from "../_shim";
-import { handleScaleCrm } from '../shared/scale-crm';
+import { handleScaleCrm, handleScaleEmployeeDelete } from '../shared/scale-crm';
 import { handleScaleSetup } from '../shared/scale-setup';
 import { handleScalePlanning } from '../shared/scale-planning-api';
 import { handleScaleVacations } from '../shared/scale-vacations-api';
@@ -708,12 +708,7 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   }
 
   if (req.method === "DELETE" && path === "/scale/employees") {
-    const employeeId = url.searchParams.get("id");
-    if (!employeeId) return badRequest("id is required");
-    const { data, error } = await context.client.from("scale_employees").delete().eq("id", employeeId).select("id").maybeSingle();
-    if (error) throw error;
-    if (!data) return response({ error: "Colaborador não encontrado ou sem permissão." }, 404);
-    return response({ success: true });
+    return handleScaleEmployeeDelete(req, context.client, context.userId);
   }
 
   if (req.method === "POST" && path === "/scale/companies") {

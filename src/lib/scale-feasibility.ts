@@ -443,7 +443,7 @@ export function diagnoseScaleFeasibility(
       (f) => f.code.startsWith('day_capacity_') || f.code.startsWith('period_coverage_deficit_'),
     );
     const modelLabel = scaleModelLabel(answers.model);
-    const baseMsg = `Cobertura mínima exige ${weeklyDemandSlots} posto(s)/semana, mas a equipe selecionada (${activeSelected.length} colaborador(es)) cobre no máximo ${weeklyCapacitySlots}. Faltam ${deficit} posto(s)/semana — adicione colaboradores ou reduza o mínimo.`;
+    const baseMsg = `Cobertura mínima exige ${weeklyDemandSlots} posto(s)/semana (turnos × dias, não confundir com quantidade de pessoas), mas a equipe selecionada (${activeSelected.length} colaborador(es)) cobre no máximo ${weeklyCapacitySlots} posto(s)/semana dentro do limite de folgas. Diferença de ${deficit} posto(s)/semana — revise primeiro os horários de cada setor (ex.: apenas setores 24h precisam de madrugada), vínculos da equipe cadastrada ou mínimos por turno antes de pensar em novas contratações.`;
     findings.push({
       code: 'global_capacity_shortfall',
       severity: 'error',
@@ -476,11 +476,18 @@ export function diagnoseScaleFeasibility(
         linkedEmployees.length > 0 && linkedEmployees.length <= 4
           ? ` (${linkedEmployees.map((e) => e.display_name).join(', ')})`
           : '';
+      const linkedIds = new Set(linkedEmployees.map((e) => e.id));
+      const sameSectorUnlinked = activeSelected.filter(
+        (emp) => !linkedIds.has(emp.id) && (answers.employees_config?.[emp.id]?.sector || '') === shift.sector,
+      );
+      const alternativeHint = sameSectorUnlinked.length > 0
+        ? ` Há ${sameSectorUnlinked.length} colaborador(es) ativo(s) no setor "${shift.sector}" ainda não vinculado(s) a este turno (${sameSectorUnlinked.slice(0, 3).map((e) => e.display_name).join(', ')}) — verifique se podem alternar cobertura antes de contratar.`
+        : ' Verifique a configuração completa do setor (dias/turnos realmente necessários), vincule colaboradores compatíveis da equipe atual na Etapa 4 ou ajuste a cobertura antes de concluir que faltam contratações.';
       findings.push({
         code: `shift_capacity_${shift.id}`,
         severity: 'error',
         layer: 'coverage',
-        message: `Turno "${shift.name}" exige ${shiftDemand} posto(s)/semana, mas apenas ${linkedEmployees.length} colaborador(es)${linkedNames} estão vinculados (máx. ${shiftCapacity} posto(s)/semana). Vincule mais pessoas na Etapa 4 ou ajuste a cobertura.`,
+        message: `Turno "${shift.name}" exige ${shiftDemand} posto(s)/semana, mas apenas ${linkedEmployees.length} colaborador(es)${linkedNames} estão vinculados (limite de ${shiftCapacity} posto(s)/semana).${alternativeHint}`,
       });
     }
 

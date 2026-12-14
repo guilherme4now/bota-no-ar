@@ -1,18 +1,282 @@
-import { describe, it, expect } from 'vitest';
-import { normalizeEmployeePhone, canManageScale, CRM_STAGES } from '../legacy/lib/scaleCrm';
-import { handleScaleCrm } from '../server/edge/shared/scale-crm';
+import { createElement } from 'react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import {
+  normalizeEmployeePhone,
+  canManageScale,
+  CRM_STAGES,
+  getEmployeeLifecycleStatus,
+  extractCrmMeta,
+} from '../legacy/lib/scaleCrm';
+import { handleScaleCrm, handleScaleEmployeeDelete } from '../server/edge/shared/scale-crm';
+import ScaleCrmEditor from '../legacy/ScaleCrmEditor';
+import { diagnoseScaleFeasibility } from '../lib/scale-feasibility';
 import type { SupabaseClient } from '@supabase/supabase-js';
+
+const COMPANY_ID = '8c646931-a7a3-49a0-b102-23b04e2ccbb0';
+const UNIT_ID = '11111111-1111-4111-8111-111111111111';
+const EMP_ID = '22222222-2222-4222-8222-222222222222';
+const EMP_ID_2 = '33333333-3333-4333-8333-333333333333';
+const SHIFT_ID = '44444444-4444-4444-8444-444444444444';
+
+function createMockSupabase(options: {
+  shiftsCount?: number;
+  requestsCount?: number;
+  vacationsCount?: number;
+  setupAnswers?: Record<string, unknown>;
+  onSetupUpdate?: (payload: Record<string, unknown>) => void;
+  onEmployeeDelete?: () => void;
+  onEmployeeUpdate?: (payload: Record<string, unknown>) => void;
+  onCrmUpdate?: (payload: Record<string, unknown>) => void;
+}) {
+  return {
+    rpc: vi.fn(async (name: string) => {
+      if (name === 'has_company_access') return { data: true, error: null };
+      if (name === 'save_scale_crm_contact') return { data: EMP_ID, error: null };
+      return { data: null, error: null };
+    }),
+    from: vi.fn((table: string) => {
+      const state: { isCount?: boolean; mode?: 'select' | 'delete' | 'update' | 'insert'; payload?: Record<string, unknown> } = {};
+      const chain: Record<string, unknown> = {
+        select: (_cols?: string, opts?: { count?: string; head?: boolean }) => {
+          state.isCount = Boolean(opts?.count);
+          if (!state.mode) state.mode = 'select';
+          return chain;
+        },
+        eq: () => chain,
+        order: () => chain,
+        delete: () => {
+          state.mode = 'delete';
+          return chain;
+        },
+        update: (payload: Record<string, unknown>) => {
+          state.mode = 'update';
+          state.payload = payload;
+          if (table === 'scale_setup_configs') options.onSetupUpdate?.(payload);
+          if (table === 'scale_employees') options.onEmployeeUpdate?.(payload);
+          if (table === 'scale_crm_records') options.onCrmUpdate?.(payload);
+          return chain;
+        },
+        insert: (payload: Record<string, unknown>) => {
+          state.mode = 'insert';
+          state.payload = payload;
+          return chain;
+        },
+        maybeSingle: async () => {
+          if (table === 'company_members') return { data: { role: 'manager' }, error: null };
+          if (table === 'company_units') return { data: { id: UNIT_ID }, error: null };
+          if (table === 'scale_employees') {
+            if (state.mode === 'delete') {
+              options.onEmployeeDelete?.();
+              return { data: { id: EMP_ID }, error: null };
+            }
+            return { data: { id: EMP_ID, company_id: COMPANY_ID, unit_id: UNIT_ID, display_name: 'Douglas', active: true }, error: null };
+          }
+          if (table === 'scale_setup_configs') {
+            return { data: { id: 'setup-1', version: 1, answers: options.setupAnswers || { employee_ids: [EMP_ID], employees_config: {} } }, error: null };
+          }
+          if (table === 'scale_crm_records') {
+            return { data: { id: 'crm-1', notes: '[Setor: Portaria] [Escala: 5x2_8h24]' }, error: null };
+          }
+          return { data: null, error: null };
+        },
+        then: (resolve: (value: unknown) => void) => {
+          if (state.isCount) {
+            if (table === 'scale_shifts') return resolve({ count: options.shiftsCount ?? 0, error: null });
+            if (table === 'scale_shift_requests') return resolve({ count: options.requestsCount ?? 0, error: null });
+            if (table === 'scale_vacations') return resolve({ count: options.vacationsCount ?? 0, error: null });
+          }
+          return resolve({ data: [], error: null });
+        },
+      };
+      return chain;
+    }),
+  } as unknown as SupabaseClient;
+}
+
 describe('Employee CRM rules', () => {
   it('identifies a Brazilian employee number with DDD', () => { expect(normalizeEmployeePhone('(11) 98888-7777')).toBe('5511988887777'); });
   it('rejects invalid employee numbers', () => { expect(() => normalizeEmployeePhone('123')).toThrow(); });
   it('allows managers to organize the employee CRM', () => { expect(canManageScale('manager')).toBe(true); });
   it('does not let employees manage team records', () => { expect(canManageScale('employee')).toBe(false); });
   it('includes a follow-up stage for employees', () => { expect(CRM_STAGES.attention).toBe('Acompanhar'); });
+
+  it('separates active, inactive, and archived employee lifecycle states', () => {
+    expect(getEmployeeLifecycleStatus({ active: true, scale_crm_records: [{ stage: 'active', notes: '' }] })).toBe('active');
+    expect(getEmployeeLifecycleStatus({ active: false, scale_crm_records: [{ stage: 'inactive', notes: '' }] })).toBe('inactive');
+    expect(getEmployeeLifecycleStatus({ active: false, scale_crm_records: [{ stage: 'inactive', notes: '[Arquivado]' }] })).toBe('archived');
+    expect(getEmployeeLifecycleStatus({ active: false, scale_crm_records: [{ stage: 'inactive', notes: '', deleted_at: '2026-12-10T00:00:00Z' }] })).toBe('archived');
+    expect(extractCrmMeta('[Arquivado] [Setor: Portaria] [Escala: 5x2_8h]').archived).toBe(true);
+  });
+
   it('rejects changes before explicit confirmation', async () => {
     const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { role: 'manager', id: 'unit' } }) };
     const client = { from: () => chain, rpc: (name: string) => { if (name === 'has_company_access') return Promise.resolve({ data: true }); throw new Error('Write must not run'); } } as unknown as SupabaseClient;
-    const response = await handleScaleCrm(new Request('https://app.test/scale/crm', { method: 'POST', body: JSON.stringify({ company_id: '8c646931-a7a3-49a0-b102-23b04e2ccbb0', unit_id: '8c646931-a7a3-49a0-b102-23b04e2ccbb0', confirmed: false }) }), client, 'manager');
+    const response = await handleScaleCrm(new Request('https://app.test/scale/crm', { method: 'POST', body: JSON.stringify({ company_id: COMPANY_ID, unit_id: UNIT_ID, confirmed: false }) }), client, 'manager');
     expect(response.status).toBe(400);
     expect((await response.json()).error).toBe('Confirme o resumo antes de salvar.');
+  });
+
+  it('deletes an employee without historical dependencies and removes them from setup', async () => {
+    let deleted = false;
+    let updatedSetup: Record<string, unknown> | null = null;
+    const client = createMockSupabase({
+      shiftsCount: 0,
+      setupAnswers: { employee_ids: [EMP_ID, EMP_ID_2], employees_config: { [EMP_ID]: { sector: 'Portaria', regime: '5x2_8h24' } } },
+      onSetupUpdate: (payload) => { updatedSetup = payload; },
+      onEmployeeDelete: () => { deleted = true; },
+    });
+
+    const response = await handleScaleEmployeeDelete(
+      new Request(`https://app.test/scale/employees?id=${EMP_ID}`, { method: 'DELETE' }),
+      client,
+      'manager-user',
+    );
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.deleted).toBe(true);
+    expect(deleted).toBe(true);
+    expect((updatedSetup as { answers: { employee_ids: string[] } } | null)?.answers.employee_ids).toEqual([EMP_ID_2]);
+  });
+
+  it('blocks permanent deletion when employee has historical shifts and offers archiving', async () => {
+    const client = createMockSupabase({ shiftsCount: 3 });
+    const response = await handleScaleEmployeeDelete(
+      new Request(`https://app.test/scale/employees?id=${EMP_ID}`, { method: 'DELETE' }),
+      client,
+      'manager-user',
+    );
+    const body = await response.json();
+    expect(response.status).toBe(409);
+    expect(body.can_archive).toBe(true);
+    expect(body.error).toContain('3 turno(s)/escala(s)');
+  });
+
+  it('archives an employee when mode=archive, removing them from future setup while preserving history', async () => {
+    let deactivated = false;
+    let crmArchived = false;
+    let updatedSetup: Record<string, unknown> | null = null;
+    const client = createMockSupabase({
+      shiftsCount: 5,
+      setupAnswers: { employee_ids: [EMP_ID], employees_config: { [EMP_ID]: { sector: 'Portaria', regime: '5x2_8h24' } } },
+      onEmployeeUpdate: (p) => { if (p['active'] === false) deactivated = true; },
+      onCrmUpdate: (p) => { if (typeof p['notes'] === 'string' && p['notes'].includes('[Arquivado]')) crmArchived = true; },
+      onSetupUpdate: (p) => { updatedSetup = p; },
+    });
+
+    const response = await handleScaleEmployeeDelete(
+      new Request(`https://app.test/scale/employees?id=${EMP_ID}&mode=archive`, { method: 'DELETE' }),
+      client,
+      'manager-user',
+    );
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.archived).toBe(true);
+    expect(deactivated).toBe(true);
+    expect(crmArchived).toBe(true);
+    expect((updatedSetup as { answers: { employee_ids: string[] } } | null)?.answers.employee_ids).toEqual([]);
+  });
+
+  it('syncs updated regime from CRM save into scale_setup_configs for the generator', async () => {
+    let updatedSetup: Record<string, unknown> | null = null;
+    const client = createMockSupabase({
+      setupAnswers: { employee_ids: [EMP_ID], employees_config: { [EMP_ID]: { sector: 'Portaria', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42 } } },
+      onSetupUpdate: (p) => { updatedSetup = p; },
+    });
+
+    const response = await handleScaleCrm(
+      new Request('https://app.test/scale/crm', {
+        method: 'POST',
+        body: JSON.stringify({
+          company_id: COMPANY_ID,
+          unit_id: UNIT_ID,
+          employee_id: EMP_ID,
+          display_name: 'Douglas',
+          job_title: 'Porteiro',
+          phone: '11999998888',
+          stage: 'active',
+          sector: 'Portaria',
+          regime: '5x2_8h',
+          notes: '[Setor: Portaria] [Escala: 5x2_8h]',
+          follow_up_at: null,
+          confirmed: true,
+        }),
+      }),
+      client,
+      'manager-user',
+    );
+    expect(response.status).toBe(200);
+    const synced = (updatedSetup as { answers: { employees_config: Record<string, { regime: string; weekly_hours: number }> } } | null)?.answers.employees_config[EMP_ID];
+    expect(synced?.regime).toBe('5x2_8h');
+    expect(synced?.weekly_hours).toBe(40);
+  });
+
+  it('hides legacy 5x2 44h (8h48) option for new employees and renders optional Próximo acompanhamento field', () => {
+    const onSave = vi.fn(async () => {});
+    render(createElement(ScaleCrmEditor, { contact: null, saving: false, onClose: () => {}, onSave }));
+    const regimeSelect = screen.getByLabelText(/Tipo de Escala \/ Jornada/i) as HTMLSelectElement;
+    const optionValues = Array.from(regimeSelect.options).map((o) => o.value);
+    expect(optionValues).not.toContain('5x2_8h48');
+    expect(optionValues).toContain('5x2_8h24');
+    expect(screen.getByLabelText(/Próximo acompanhamento/i)).toBeInTheDocument();
+  });
+
+  it('keeps legacy 5x2 44h visible when editing an existing employee who already uses it and prompts on regime change', () => {
+    const onSave = vi.fn(async () => {});
+    render(
+      createElement(ScaleCrmEditor, {
+        contact: {
+          id: EMP_ID,
+          display_name: 'Douglas',
+          phone: '5511999998888',
+          job_title: 'Porteiro',
+          active: true,
+          scale_crm_records: [{ stage: 'active', notes: '[Setor: Portaria] [Escala: 5x2_8h48]', follow_up_at: null }],
+        },
+        saving: false,
+        onClose: () => {},
+        onSave,
+      }),
+    );
+    const regimeSelect = screen.getByLabelText(/Tipo de Escala \/ Jornada/i) as HTMLSelectElement;
+    expect(Array.from(regimeSelect.options).map((o) => o.value)).toContain('5x2_8h48');
+
+    fireEvent.change(regimeSelect, { target: { value: '5x2_8h' } });
+    expect(screen.getByText(/Aplicação da nova jornada/i)).toBeInTheDocument();
+  });
+
+  it('explains coverage conflict and suggests unlinked sector teammate before recommending hiring', () => {
+    const report = diagnoseScaleFeasibility(
+      {
+        model: '5x2',
+        operating_days: [1, 2, 3, 4, 5, 6, 0],
+        daily_minutes: 504,
+        weekly_minutes: 2520,
+        sectors: ['Portaria'],
+        shifts: [{ id: SHIFT_ID, name: 'Portaria Noite', sector: 'Portaria', start: '22:00', end: '06:00', pause: 60 }],
+        coverage: [1, 2, 3, 4, 5, 6, 0].map((day) => ({ day, shift_id: SHIFT_ID, minimum: 1, ideal: 1 })),
+        employee_ids: [EMP_ID, EMP_ID_2],
+        employee_shifts: { [EMP_ID]: [SHIFT_ID], [EMP_ID_2]: [] },
+        employees_config: {
+          [EMP_ID]: { sector: 'Portaria', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42 },
+          [EMP_ID_2]: { sector: 'Portaria', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42 },
+        },
+        rest_mode: 'flexible',
+        fixed_rest_days: {},
+        preferences: {},
+        special_dates: [],
+        sector_schedules: {},
+      } as never,
+      [
+        { id: EMP_ID, display_name: 'Douglas', active: true },
+        { id: EMP_ID_2, display_name: 'Thaigo', active: true },
+      ],
+      { strictShiftLinks: true },
+    );
+
+    const shiftFinding = report.findings.find((f) => f.code === `shift_capacity_${SHIFT_ID}`);
+    expect(shiftFinding?.message).toContain('Turno "Portaria Noite" exige 7 posto(s)/semana');
+    expect(shiftFinding?.message).toContain('Thaigo');
+    expect(shiftFinding?.message).toContain('antes de contratar');
   });
 });

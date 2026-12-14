@@ -1,4 +1,58 @@
 export const CRM_STAGES = { onboarding: 'Integração', active: 'Em atividade', attention: 'Acompanhar', inactive: 'Inativo' } as const;
+export const ARCHIVED_MARKER = '[Arquivado]';
+export const SCALE_REGIME_HOURS: Record<string, { daily_hours: number; weekly_hours: number }> = {
+  '5x2_8h48': { daily_hours: 8.8, weekly_hours: 44 },
+  '5x2_8h24': { daily_hours: 8.4, weekly_hours: 42 },
+  '5x2_8h': { daily_hours: 8, weekly_hours: 40 },
+  '5x2_36h': { daily_hours: 7.2, weekly_hours: 36 },
+  'scale_6x1': { daily_hours: 8, weekly_hours: 44 },
+  'alternating_6x1_4x3': { daily_hours: 8.4, weekly_hours: 42 },
+  'scale_6h': { daily_hours: 6, weekly_hours: 30 },
+  'part_time_26h': { daily_hours: 5.2, weekly_hours: 26 },
+  'part_time_30h': { daily_hours: 6, weekly_hours: 30 },
+  'scale_4x3_36h': { daily_hours: 9, weekly_hours: 36 },
+  'scale_12x36': { daily_hours: 12, weekly_hours: 42 },
+  'custom': { daily_hours: 8.4, weekly_hours: 42 },
+};
+
+export function isArchivedCrmRecord(record?: { notes?: string | null; deleted_at?: string | null } | null): boolean {
+  if (!record) return false;
+  return Boolean(record.deleted_at) || /\[Arquivado\]/i.test(record.notes || '');
+}
+
+export function extractCrmMeta(notes: string) {
+  const sectorMatch = notes.match(/\[Setor:\s*([^\]]+)\]/i);
+  const regimeMatch = notes.match(/\[Escala:\s*([^\]]+)\]/i);
+  const sexMatch = notes.match(/\[Sexo:\s*([FM])\]/i);
+  const archived = /\[Arquivado\]/i.test(notes);
+  const clean = notes
+    .replace(/\[Setor:\s*[^\]]+\]\s*/gi, '')
+    .replace(/\[Escala:\s*[^\]]+\]\s*/gi, '')
+    .replace(/\[Sexo:\s*[FM]\]\s*/gi, '')
+    .replace(/\[Arquivado\]\s*/gi, '')
+    .trim();
+  return {
+    sector: sectorMatch ? sectorMatch[1]?.trim() || '' : '',
+    regime: regimeMatch ? regimeMatch[1]?.trim() || '' : '',
+    sex: sexMatch ? (sexMatch[1]?.toUpperCase() as 'F' | 'M') : '',
+    archived,
+    cleanNotes: clean,
+  };
+}
+
+export type EmployeeLifecycleStatus = 'active' | 'inactive' | 'archived';
+
+export function getEmployeeLifecycleStatus(contact: {
+  active: boolean;
+  scale_crm_records?: { stage?: string; notes?: string | null; deleted_at?: string | null }[];
+}): EmployeeLifecycleStatus {
+  const record = contact.scale_crm_records?.[0];
+  if (isArchivedCrmRecord(record)) return 'archived';
+  const stage = record?.stage || (contact.active ? 'active' : 'inactive');
+  if (stage === 'inactive' || !contact.active) return 'inactive';
+  return 'active';
+}
+
 export function normalizeEmployeePhone(value: string): string | null {
   const digits = value.replace(/\D/g, '');
   if (!digits) return null;
