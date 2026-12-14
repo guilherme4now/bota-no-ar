@@ -9,6 +9,11 @@ import { processScaleAgentActions } from '../shared/scale-agent-actions';
 import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
 import { LEGAL_BASE_UPDATED_AT } from '../../../lib/scale/scale-transition-rules';
 import { routeSmartAiInference } from '../shared/smart-ai-router';
+import {
+  buildSmartSwapAdviceForAgent,
+  isDayOffSwapIntent,
+  tryConfirmEmployeeShiftsViaWhatsApp,
+} from '../shared/scale-notifications';
 
 const RECENT_WINDOW_SECONDS = 300;
 const UNAVAILABLE_MESSAGE = "O assistente não está disponível no momento. Tente novamente mais tarde.";
@@ -263,6 +268,19 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
     return;
   }
 
+  if (moduleKey === "scale" && employee?.id) {
+    const confirmResult = await tryConfirmEmployeeShiftsViaWhatsApp(admin, instance.company_id, employee.id, text);
+    if (confirmResult.handled && confirmResult.reply) {
+      await send(confirmResult.reply);
+      log("agent.scale_shift_confirmed_via_whatsapp", {
+        instanceName: instance.instance_name,
+        employeeId: employee.id,
+        confirmedCount: confirmResult.confirmedCount,
+      });
+      return;
+    }
+  }
+
   const { data: agent, error: agentError } = await admin
     .from("agent_registry")
     .select("slug, instructions, license_notice")
@@ -287,9 +305,15 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
     const firstName = rawName ? rawName.split(/\s+/)[0] : '';
     const userNameLine = firstName ? `NOME DO USUÁRIO: ${firstName} (chame-o pelo primeiro nome de forma natural).\n` : '';
     const nowBr = new Date().toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" });
-    const dataContext = moduleKey === "scale"
+    let dataContext = moduleKey === "scale"
       ? await buildScaleContext(admin, instance.company_id, employee?.id || null, manager)
       : await buildFinanceContext(admin, userId);
+    if (moduleKey === "scale" && manager) {
+      const swapAdvice = await buildSmartSwapAdviceForAgent(admin, instance.company_id, null, null, text);
+      if (swapAdvice) dataContext += swapAdvice;
+    } else if (moduleKey === "scale" && !manager && isDayOffSwapIntent(text)) {
+      dataContext += "\nORIENTAÇÃO DE TROCA DE FOLGA (FUNCIONÁRIO): acolha o pedido, pergunte a data desejada caso não esteja clara e informe que o gestor receberá a análise inteligente de troca de folga sem hora extra para aprovar. Nunca revele a escala de colegas.";
+    }
     const resolvedInstructions = moduleInstructions
       .replace(/\{DATA_DE_REFERENCIA\}/g, nowBr.slice(0, 10))
       .replace(/\{DATA_DA_BASE_LEGAL\}/g, LEGAL_BASE_UPDATED_AT);

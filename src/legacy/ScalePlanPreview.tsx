@@ -10,7 +10,7 @@ import { closedDate, coverageForDate } from '@/lib/scale-special-dates';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
-import { applySubstitute, findEligibleSubstitutes, swapCellAssignments } from '@/lib/scale-substitutes';
+import { applySmartSwap, applySubstitute, findEligibleSubstitutes, findSmartDayOffSwaps, swapCellAssignments } from '@/lib/scale-substitutes';
 import { evaluateWeeklyHoursForPeriod } from '@/lib/scale/scale-transition-rules';
 import { auditScale5x2Schedule, formatMinutesHM } from '@/lib/scale-5x2-rules';
 
@@ -983,6 +983,9 @@ export default function ScalePlanPreview({
                 scheduledOnDate.find((a) => a.employee_id === coverEmpId) || scheduledOnDate[0] || null;
               const targetShift = target ? c.answers.shifts.find((s) => s.id === target.shift_id) : null;
               const substitutes = target ? findEligibleSubstitutes(target, summary.assignments, c) : [];
+              const smartSwaps = target
+                ? findSmartDayOffSwaps(target, summary.assignments, c).filter((p) => p.kind === 'day_off_swap')
+                : [];
               return (
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1033,10 +1036,39 @@ export default function ScalePlanPreview({
                     </label>
                   </div>
 
+                  {target && targetShift && smartSwaps.length > 0 && (
+                    <div className="space-y-2">
+                      <span className="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        Trocas inteligentes de folga (0h extras · 100% CLT):
+                      </span>
+                      <div className="divide-y divide-border rounded-xl border border-emerald-500/30 bg-emerald-500/5 max-h-48 overflow-y-auto">
+                        {smartSwaps.map((prop) => (
+                          <div key={prop.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs">
+                            <div className="min-w-0">
+                              <strong className="block font-medium text-foreground truncate">{prop.substituteName}</strong>
+                              <span className="block text-[11px] text-muted-foreground">{prop.summary}</span>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="h-7 px-2.5 text-xs shrink-0"
+                              onClick={() => {
+                                onChange(applySmartSwap(summary.assignments, prop, c));
+                                setAssistOpen(false);
+                              }}
+                            >
+                              Aplicar troca
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {target && targetShift && (
                     <div className="space-y-2">
                       <span className="block text-[11px] font-medium text-muted-foreground">
-                        Substitutos avaliados para {targetShift.name} ({targetShift.start}–{targetShift.end}):
+                        Coberturas diretas avaliadas para {targetShift.name} ({targetShift.start}–{targetShift.end}):
                       </span>
                       <div className="divide-y divide-border rounded-xl border border-border bg-card max-h-64 overflow-y-auto">
                         {substitutes.map((cand) => (

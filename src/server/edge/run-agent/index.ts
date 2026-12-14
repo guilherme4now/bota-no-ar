@@ -10,6 +10,7 @@ import { processScaleAgentActions } from '../shared/scale-agent-actions';
 import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
 import { LEGAL_BASE_UPDATED_AT } from '../../../lib/scale/scale-transition-rules';
 import { routeSmartAiInference } from '../shared/smart-ai-router';
+import { buildSmartSwapAdviceForAgent } from '../shared/scale-notifications';
 import { corsHeadersFor } from '../_cors';
 
 const corsHeaders = {
@@ -327,7 +328,11 @@ export const handler = (async (req: Request) => {
       .replace(/\{DATA_DA_BASE_LEGAL\}/g, LEGAL_BASE_UPDATED_AT);
     const financeContext = moduleContext === "bolso" ? await buildMonthlyFinanceContext(client) : "";
     const scaleInfo = moduleContext === "escala" ? await buildScaleContext(client, userId, requestedUnitId) : { text: "", companyId: null, unitId: null, isManager: false };
-    const systemPrompt = `${userNameLine}Especialidade auxiliar: ${agent.display_name}.\nDATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${financeContext}${scaleInfo.text}\nLicense: ${agent.license_notice}`;
+    const swapAdvice =
+      moduleContext === "escala" && scaleInfo.isManager && scaleInfo.companyId
+        ? await buildSmartSwapAdviceForAgent(serviceClient(), scaleInfo.companyId, scaleInfo.unitId, null, message)
+        : "";
+    const systemPrompt = `${userNameLine}Especialidade auxiliar: ${agent.display_name}.\nDATA E HORA ATUAL (Brasília): ${nowBr}\n${moduleInstructions}\n\n${financeContext}${scaleInfo.text}${swapAdvice}\nLicense: ${agent.license_notice}`;
     const messages = [
       { role: "system", content: systemPrompt },
       ...conversationHistory.slice(-10).map((h: any) => ({

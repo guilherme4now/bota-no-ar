@@ -47,6 +47,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [stored, setStored] = useState<StoredPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notifyNotice, setNotifyNotice] = useState('');
   const [confirmation, setConfirmation] = useState<'save' | 'publish' | null>(null);
   const [variation, setVariation] = useState(0);
   const [previewContext, setPreviewContext] = useState<PlanningContext | null>(null);
@@ -471,7 +472,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           )}
 
           <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-border">
-            {stored?.status !== 'published' && (
+            {stored?.status !== 'published' ? (
               <>
                 <Button variant="outline" disabled={busy} onClick={() => setConfirmation('save')}>
                   <Save className="size-4 mr-2" /> Salvar Proposta
@@ -480,6 +481,45 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   <Send className="size-4 mr-2" /> Publicar Escala
                 </Button>
               </>
+            ) : (
+              <Button
+                variant="default"
+                disabled={busy}
+                onClick={async () => {
+                  if (!confirm('Enviar a escala publicada no WhatsApp de cada colaborador cadastrado no CRM? Cada pessoa receberá apenas os próprios turnos e poderá responder CONFIRMO.')) {
+                    return;
+                  }
+                  setError('');
+                  setNotifyNotice('');
+                  try {
+                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
+                    const periodStart = periodDates[0] || monday;
+                    const periodEnd = periodDates[periodDates.length - 1] || monday;
+                    const res = await apiFetch('/scale/notify-published', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        company_id: companyId,
+                        unit_id: unitId,
+                        period_start: periodStart,
+                        period_end: periodEnd,
+                        confirmed: true,
+                      }),
+                    });
+                    const body = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(body.error || 'Não foi possível notificar a equipe no WhatsApp.');
+                    setNotifyNotice(body.data?.message || 'Equipe notificada no WhatsApp.');
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Não foi possível notificar a equipe no WhatsApp.');
+                  }
+                }}
+              >
+                <Send className="size-4 mr-2" /> Notificar equipe no WhatsApp
+              </Button>
+            )}
+            {notifyNotice && (
+              <p role="status" className="w-full rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-foreground">
+                {notifyNotice}
+              </p>
             )}
             <Button
               variant="outline"

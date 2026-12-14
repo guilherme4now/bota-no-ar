@@ -1,0 +1,384 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { addDays, format, parseISO } from 'date-fns';
+import { formatInTimeZone } from 'date-fns-tz';
+import { isArchivedCrmRecord, normalizeEmployeePhone } from '../../../legacy/lib/scaleCrm';
+import { setupAnswersSchema } from '../../../lib/scale-setup';
+import type { PlanAssignment, PlanningContext } from '../../../lib/scale-planning';
+import {
+  findEligibleSubstitutes,
+  findSmartDayOffSwaps,
+  formatSmartSwapSummary,
+} from '../../../lib/scale-substitutes';
+import { encodeName, evolutionFetch, getEvolutionConfig } from '../evolution-api/common';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const CONFIRMATION_RE = /^(?:confirmo|confirmado|confirmada|ok|okay|recebi|recebido|aprovo|aprovado|de\s+acordo|estou\s+de\s+acordo|ciente|combinado|fechado|certo|beleza|tudo\s+certo|sim)[!.?\s]*$/i;
+
+export function isEmployeeScaleConfirmationMessage(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 60) return false;
+  return CONFIRMATION_RE.test(trimmed);
+}
+
+export function isDayOffSwapIntent(text: string): boolean {
+  return /(?:troc\w*\s+(?:(?:de|a|o|minha|meu|suas?|seus?)\s+)*folga|substitu\w*\s+(?:(?:a|o|minha|meu|suas?|seus?)\s+)*folga|substitu\w*|cobrir|cobertura|faltar|falta|atestado|troc\w*\s+(?:(?:de|a|o|minha|meu)\s+)*(?:turno|dia)|quem\s+pode\s+cobrir|quem\s+cobre)/i.test(text);
+}
+
+export function formatEmployeeScaleWhatsAppMessage(params: {
+  employeeName: string;
+  unitName: string;
+  timezone: string;
+  shifts: Array<{ starts_at: string; ends_at: string; break_minutes?: number | null }>;
+}): string {
+  const lines = [
+    `Olá, ${params.employeeName}!`,
+    `Sua escala publicada (${params.unitName}) já está disponível:`,
+    '',
+  ];
+  for (const s of params.shifts) {
+    const dayLabel = formatInTimeZone(parseISO(s.starts_at), params.timezone, 'dd/MM (EEE)');
+    const startTime = formatInTimeZone(parseISO(s.starts_at), params.timezone, 'HH:mm');
+    const endTime = formatInTimeZone(parseISO(s.ends_at), params.timezone, 'HH:mm');
+    const pause = s.break_minutes ? ` · intervalo ${s.break_minutes}min` : '';
+    lines.push(`- ${dayLabel}: ${startTime} às ${endTime}${pause}`);
+  }
+  lines.push('');
+  lines.push('Responda CONFIRMO para confirmar o recebimento da sua escala.');
+  lines.push('Se precisar solicitar troca de folga ou ajuste, envie sua mensagem por aqui para análise do gestor.');
+  return lines.join('\n');
+}
+
+export async function handleNotifyPublishedScale(
+  req: Request,
+  client: SupabaseClient,
+  adminClient: SupabaseClient,
+  userId: string,
+  sendTextFn?: (instanceName: string, phone: string, text: string) => Promise<unknown>,
+): Promise<Response> {
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
+  try {
+    if (req.method !== 'POST') return json({ error: 'Método não permitido.' }, 405);
+    const body = (await req.json()) as Record<string, unknown>;
+    const companyId = typeof body['company_id'] === 'string' ? body['company_id'] : '';
+    const unitId = typeof body['unit_id'] === 'string' ? body['unit_id'] : '';
+    const periodStart = typeof body['period_start'] === 'string' ? body['period_start'].slice(0, 10) : '';
+    const periodEnd =
+      typeof body['period_end'] === 'string' && /^\d{4}-\d{2}-\d{2}/.test(body['period_end'])
+        ? body['period_end'].slice(0, 10)
+        : periodStart
+          ? format(addDays(parseISO(periodStart), 6), 'yyyy-MM-dd')
+          : '';
+
+    if (!UUID_RE.test(companyId) || !UUID_RE.test(unitId)) {
+      return json({ error: 'Empresa ou unidade inválida.' }, 400);
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(periodStart)) {
+      return json({ error: 'Informe a data inicial da escala publicada.' }, 400);
+    }
+    if (body['confirmed'] !== true) {
+      return json({ error: 'Confirme o envio antes de notificar a equipe no WhatsApp.' }, 400);
+    }
+
+    const { data: allowed } = await client.rpc('has_company_access', {
+      p_company_id: companyId,
+      p_unit_id: unitId,
+      p_manager_only: true,
+    });
+    if (!allowed) {
+      return json({ error: 'Apenas gestores autorizados podem notificar a equipe.' }, 403);
+    }
+
+    const [unitRes, instanceRes, shiftsRes, employeesRes] = await Promise.all([
+      client.from('company_units').select('name,timezone').eq('id', unitId).eq('company_id', companyId).maybeSingle(),
+      adminClient
+        .from('whatsapp_instances')
+        .select('id,instance_name,status')
+        .eq('company_id', companyId)
+        .eq('module_key', 'scale')
+        .in('status', ['open', 'connected'])
+        .limit(1)
+        .maybeSingle(),
+      client
+        .from('scale_shifts')
+        .select('id,employee_id,starts_at,ends_at,break_minutes,status')
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .eq('status', 'published')
+        .gte('starts_at', `${periodStart}T00:00:00Z`)
+        .lte('starts_at', `${periodEnd}T23:59:59Z`)
+        .order('starts_at'),
+      client
+        .from('scale_employees')
+        .select('id,display_name,phone,active,scale_crm_records(notes,deleted_at)')
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId),
+    ]);
+
+    if (!unitRes.data) return json({ error: 'Unidade não encontrada.' }, 404);
+    if (!instanceRes.data) {
+      return json(
+        { error: 'Conecte o WhatsApp do módulo Escala antes de disparar notificações para a equipe.' },
+        409,
+      );
+    }
+
+    const publishedShifts = shiftsRes.data || [];
+    if (publishedShifts.length === 0) {
+      return json(
+        { error: 'Nenhum turno publicado encontrado neste período. Publique a escala antes de notificar.' },
+        400,
+      );
+    }
+
+    const shiftsByEmp = new Map<string, typeof publishedShifts>();
+    for (const s of publishedShifts) {
+      if (!s.employee_id) continue;
+      const list = shiftsByEmp.get(s.employee_id) || [];
+      list.push(s);
+      shiftsByEmp.set(s.employee_id, list);
+    }
+
+    const sender =
+      sendTextFn ||
+      (async (instanceName: string, phone: string, text: string) => {
+        const config = await getEvolutionConfig();
+        return evolutionFetch(config, 'POST', `/message/sendText/${encodeName(instanceName)}`, {
+          number: phone,
+          text,
+        });
+      });
+
+    const timezone = unitRes.data.timezone || 'America/Sao_Paulo';
+    const unitName = unitRes.data.name || 'Unidade';
+    const instanceName = instanceRes.data.instance_name;
+
+    let sentCount = 0;
+    const skippedNoPhone: string[] = [];
+    const failed: string[] = [];
+
+    for (const emp of employeesRes.data || []) {
+      const empShifts = shiftsByEmp.get(emp.id);
+      if (!empShifts || empShifts.length === 0) continue;
+      const crm = Array.isArray(emp.scale_crm_records) ? emp.scale_crm_records[0] : emp.scale_crm_records;
+      if (!emp.active || isArchivedCrmRecord(crm)) continue;
+
+      let normalizedPhone: string | null = null;
+      try {
+        normalizedPhone = emp.phone ? normalizeEmployeePhone(emp.phone) : null;
+      } catch {
+        normalizedPhone = null;
+      }
+      if (!normalizedPhone) {
+        skippedNoPhone.push(emp.display_name);
+        continue;
+      }
+
+      const text = formatEmployeeScaleWhatsAppMessage({
+        employeeName: emp.display_name,
+        unitName,
+        timezone,
+        shifts: empShifts,
+      });
+
+      try {
+        await sender(instanceName, normalizedPhone, text);
+        sentCount++;
+      } catch {
+        failed.push(emp.display_name);
+      }
+    }
+
+    return json({
+      data: {
+        sent_count: sentCount,
+        skipped_no_phone: skippedNoPhone,
+        failed,
+        message:
+          sentCount > 0
+            ? `Escala enviada no WhatsApp para ${sentCount} colaborador(es).` +
+              (skippedNoPhone.length ? ` Sem WhatsApp no CRM: ${skippedNoPhone.join(', ')}.` : '') +
+              (failed.length ? ` Falha no envio: ${failed.join(', ')}.` : '')
+            : 'Nenhum colaborador com WhatsApp cadastrado no CRM pôde ser notificado neste período.',
+      },
+    });
+  } catch (err) {
+    return json({ error: err instanceof Error ? err.message : 'Não foi possível notificar a equipe.' }, 400);
+  }
+}
+
+export async function tryConfirmEmployeeShiftsViaWhatsApp(
+  adminClient: SupabaseClient,
+  companyId: string,
+  employeeId: string,
+  text: string,
+): Promise<{ handled: boolean; reply?: string; confirmedCount?: number }> {
+  if (!isEmployeeScaleConfirmationMessage(text)) {
+    return { handled: false };
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: shifts, error } = await adminClient
+    .from('scale_shifts')
+    .select('id,unit_id,starts_at')
+    .eq('company_id', companyId)
+    .eq('employee_id', employeeId)
+    .eq('status', 'published')
+    .gte('starts_at', nowIso)
+    .order('starts_at')
+    .limit(20);
+
+  if (error || !shifts || shifts.length === 0) {
+    return { handled: false };
+  }
+
+  const rows = shifts.map((s) => ({
+    shift_id: s.id,
+    employee_id: employeeId,
+    company_id: companyId,
+    unit_id: s.unit_id,
+    response: 'confirmed',
+    message: text.trim().slice(0, 500),
+    responded_at: nowIso,
+  }));
+
+  const { error: upsertError } = await adminClient
+    .from('scale_shift_confirmations')
+    .upsert(rows, { onConflict: 'shift_id,employee_id' });
+
+  if (upsertError) {
+    return { handled: false };
+  }
+
+  return {
+    handled: true,
+    confirmedCount: rows.length,
+    reply: `Recebido! Registramos sua confirmação em ${rows.length} turno(s) publicado(s) e o gestor já vê no painel. Se precisar pedir alguma troca de folga depois, é só avisar por aqui.`,
+  };
+}
+
+/**
+ * Calcula sugestões reais de substituição e troca de folga (0h extras, 100% CLT)
+ * a partir dos turnos publicados próximos para enriquecer as respostas da IA (Web e WhatsApp).
+ */
+export async function buildSmartSwapAdviceForAgent(
+  adminClient: SupabaseClient,
+  companyId: string,
+  unitId: string | null,
+  focusEmployeeId: string | null,
+  userText: string,
+): Promise<string> {
+  if (!isDayOffSwapIntent(userText)) return '';
+  try {
+    let setupQuery = adminClient
+      .from('scale_setup_configs')
+      .select('unit_id,answers,version')
+      .eq('company_id', companyId)
+      .is('deleted_at', null);
+    if (unitId) setupQuery = setupQuery.eq('unit_id', unitId);
+    const { data: setup } = await setupQuery.limit(1).maybeSingle();
+    if (!setup?.answers || !setup.unit_id) return '';
+
+    const resolvedUnitId = setup.unit_id as string;
+    const answers = setupAnswersSchema.parse(setup.answers);
+    if (!answers.shifts.length) return '';
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const endIso = format(addDays(parseISO(todayIso), 10), 'yyyy-MM-dd');
+
+    const [unitRes, empRes, shiftRes, vacRes] = await Promise.all([
+      adminClient.from('company_units').select('timezone').eq('id', resolvedUnitId).maybeSingle(),
+      adminClient
+        .from('scale_employees')
+        .select('id,display_name,active,scale_crm_records(notes,deleted_at)')
+        .eq('company_id', companyId)
+        .eq('unit_id', resolvedUnitId),
+      adminClient
+        .from('scale_shifts')
+        .select('employee_id,starts_at,ends_at,break_minutes,status')
+        .eq('company_id', companyId)
+        .eq('unit_id', resolvedUnitId)
+        .neq('status', 'cancelled')
+        .gte('starts_at', `${todayIso}T00:00:00Z`)
+        .lte('starts_at', `${endIso}T23:59:59Z`)
+        .order('starts_at')
+        .limit(120),
+      adminClient
+        .from('scale_vacations')
+        .select('*')
+        .eq('company_id', companyId)
+        .eq('unit_id', resolvedUnitId)
+        .eq('status', 'approved'),
+    ]);
+
+    const timezone = unitRes.data?.timezone || 'America/Sao_Paulo';
+    const employees = (empRes.data || []).map((e: any) => {
+      const crm = Array.isArray(e.scale_crm_records) ? e.scale_crm_records[0] : e.scale_crm_records;
+      return { id: e.id, display_name: e.display_name, active: Boolean(e.active) && !isArchivedCrmRecord(crm) };
+    });
+
+    const shiftByTime = new Map(answers.shifts.map((s) => [`${s.start}-${s.end}`, s.id]));
+    const assignments: PlanAssignment[] = (shiftRes.data || [])
+      .filter((r: any) => Boolean(r.employee_id))
+      .map((r: any) => {
+        const startHHMM = formatInTimeZone(parseISO(r.starts_at), timezone, 'HH:mm');
+        const endHHMM = formatInTimeZone(parseISO(r.ends_at), timezone, 'HH:mm');
+        const date = formatInTimeZone(parseISO(r.starts_at), timezone, 'yyyy-MM-dd');
+        const shiftId = shiftByTime.get(`${startHHMM}-${endHHMM}`) || answers.shifts[0]?.id || '';
+        return {
+          employee_id: r.employee_id,
+          shift_id: shiftId,
+          date,
+          starts_at: r.starts_at,
+          ends_at: r.ends_at,
+          break_minutes: r.break_minutes ?? 60,
+        };
+      })
+      .filter((a) => Boolean(a.shift_id));
+
+    if (assignments.length === 0) return '';
+
+    // Identify target employee from focusEmployeeId or name mentioned in userText
+    const lowerText = userText.toLocaleLowerCase('pt-BR');
+    const mentionedEmp =
+      (focusEmployeeId ? employees.find((e) => e.id === focusEmployeeId) : null) ||
+      employees.find((e) => lowerText.includes(e.display_name.split(' ')[0]?.toLocaleLowerCase('pt-BR') || '___'));
+
+    const targetAssignment =
+      (mentionedEmp ? assignments.find((a) => a.employee_id === mentionedEmp.id) : null) ||
+      assignments[0];
+    if (!targetAssignment) return '';
+
+    const context: PlanningContext = {
+      answers,
+      employees,
+      availability: [],
+      absences: [],
+      vacations: vacRes.data || [],
+      existing: [],
+      timezone,
+      setup_version: setup.version || 1,
+      rules: {
+        daily: answers.daily_minutes,
+        weekly: answers.weekly_minutes,
+        rest: 660,
+        pause: 60,
+        weeklyRest: 1440,
+        restDay: 'flexible',
+      },
+    };
+
+    const proposals = findSmartDayOffSwaps(targetAssignment, assignments, context);
+    const blocked = findEligibleSubstitutes(targetAssignment, assignments, context);
+    const targetName = employees.find((e) => e.id === targetAssignment.employee_id)?.display_name || 'Colaborador';
+    const summary = formatSmartSwapSummary(proposals, blocked);
+
+    return (
+      `\nSIMULAÇÃO REAL DE SUBSTITUIÇÃO / TROCA DE FOLGA (use estes dados exatos para responder com inteligência; toda alteração depende de aprovação do gestor):\n` +
+      `Turno analisado: ${targetName} em ${targetAssignment.date}.\n` +
+      `${summary}\n`
+    );
+  } catch {
+    return '';
+  }
+}

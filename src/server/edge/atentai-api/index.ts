@@ -6,6 +6,7 @@ import { handleScaleCrm, handleScaleEmployeeDelete } from '../shared/scale-crm';
 import { handleScaleSetup } from '../shared/scale-setup';
 import { handleScalePlanning } from '../shared/scale-planning-api';
 import { handleScaleVacations } from '../shared/scale-vacations-api';
+import { handleNotifyPublishedScale } from '../shared/scale-notifications';
 import { corsHeadersFor } from '../_cors';
 
 const corsHeaders = {
@@ -119,6 +120,10 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   const url = new URL(req.url);
   const path = url.pathname.replace(/^.*\/(?:functions\/v1\/)?atentai-api/, "").replace(/\/$/, "") || "/";
   if (path === '/scale/crm') return handleScaleCrm(req, context.client, context.userId);
+  if (path === '/scale/notify-published') {
+    const { supabaseAdmin } = await import('../../../integrations/supabase/client.server');
+    return handleNotifyPublishedScale(req, context.client, supabaseAdmin, context.userId);
+  }
   if (path === '/scale/setup') return handleScaleSetup(req, context.client);
   if (path === '/scale/planning') return handleScalePlanning(req, context.client, context.userId);
   if (path === '/scale/vacations') return handleScaleVacations(req, context.client);

@@ -242,3 +242,263 @@ export function swapCellAssignments(
   }
   return next;
 }
+
+export interface SmartSwapProposal {
+  id: string;
+  kind: 'day_off_swap' | 'direct_no_overtime' | 'direct_overtime';
+  substituteEmployeeId: string;
+  substituteName: string;
+  substituteSector: string;
+  targetEmployeeId: string;
+  targetDate: string;
+  targetShiftId: string;
+  compensationDate?: string;
+  compensationShiftId?: string;
+  sameSector: boolean;
+  sameShiftLinked: boolean;
+  generatesOvertime: boolean;
+  summary: string;
+}
+
+function validateEmployeeSchedule(
+  empId: string,
+  empRows: PlanAssignment[],
+  wkDateSet: Set<string>,
+  limits: ReturnType<typeof employeeEffectiveLimits>,
+  context: PlanningContext,
+  includeExt: boolean,
+): { ok: boolean; overtime: boolean; reason?: string } {
+  const sorted = [...empRows].sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+
+  // Interjornada 11h + DSR 35h (Súmula 110 TST)
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1];
+    const curr = sorted[i];
+    if (!prev || !curr) continue;
+    const gapMin = (Date.parse(curr.starts_at) - Date.parse(prev.ends_at)) / 60_000;
+    if (gapMin < limits.minRestMinutes) {
+      return { ok: false, overtime: false, reason: 'Violaria descanso interjornada de 11h' };
+    }
+    const dayDiff = Math.round((Date.parse(`${curr.date}T12:00:00Z`) - Date.parse(`${prev.date}T12:00:00Z`)) / 86_400_000);
+    if (dayDiff >= 2 && gapMin < 2100) {
+      return { ok: false, overtime: false, reason: 'Violaria DSR + interjornada de 35h (Súmula 110 TST)' };
+    }
+  }
+
+  // Sequência máxima de dias seguidos
+  const workedDates = [...new Set(sorted.map((r) => r.date))].sort();
+  let streak = 1;
+  for (let i = 1; i < workedDates.length; i++) {
+    const prevD = workedDates[i - 1];
+    const currD = workedDates[i];
+    if (!prevD || !currD) continue;
+    const diff = Math.round((Date.parse(`${currD}T12:00:00Z`) - Date.parse(`${prevD}T12:00:00Z`)) / 86_400_000);
+    if (diff === 1) {
+      streak++;
+      if (streak > limits.maxStreak) {
+        return { ok: false, overtime: false, reason: `Ultrapassaria ${limits.maxStreak} dias seguidos sem folga` };
+      }
+    } else {
+      streak = 1;
+    }
+  }
+
+  const weekRows = sorted.filter((r) => wkDateSet.has(r.date));
+  const weekCltMin = weekRows.reduce((acc, r) => acc + effectiveCltMinutes(r, context.timezone, includeExt), 0);
+  const overtime = weekCltMin > limits.maxWeeklyMinutes;
+  return { ok: true, overtime };
+}
+
+/**
+ * Motor inteligente de substituição e troca de folga:
+ * 1) Procura trocas justas de folga na mesma semana (0h extras, respeitando 11h, 35h Súmula 110, férias e sequência 5x2 para AMBOS os colaboradores).
+ * 2) Inclui coberturas diretas sem hora extra e, como reserva, coberturas com hora extra.
+ */
+export function findSmartDayOffSwaps(
+  target: PlanAssignment,
+  allAssignments: PlanAssignment[],
+  context: PlanningContext,
+): SmartSwapProposal[] {
+  const targetShift = context.answers.shifts.find((s) => s.id === target.shift_id);
+  if (!targetShift) return [];
+
+  const targetDate = target.date;
+  const monday = format(startOfWeek(parseISO(targetDate), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  const wkDates = weekDates(monday);
+  const wkDateSet = new Set(wkDates);
+  const includeExt = context.answers.union_cct?.apply_night_extension_sumula_60 === true;
+
+  const targetEmp = context.employees.find((e) => e.id === target.employee_id);
+  const targetName = targetEmp?.display_name || 'Colaborador';
+  const targetSector = context.answers.employees_config?.[target.employee_id]?.sector || targetShift.sector || 'Geral';
+  const targetLimits = employeeEffectiveLimits(target.employee_id, wkDates, context, 0);
+  const targetEmpRows = allAssignments.filter((a) => a.employee_id === target.employee_id);
+  const targetWorkedDates = new Set(targetEmpRows.map((a) => a.date));
+
+  const directCandidates = findEligibleSubstitutes(target, allAssignments, context);
+  const proposals: SmartSwapProposal[] = [];
+
+  for (const cand of directCandidates) {
+    const sameSector = cand.sector.toLowerCase() === targetSector.toLowerCase();
+
+    // 1. Cobertura direta sem hora extra
+    if (cand.eligible && !cand.generatesOvertime) {
+      proposals.push({
+        id: `direct_0he_${cand.employeeId}_${targetDate}`,
+        kind: 'direct_no_overtime',
+        substituteEmployeeId: cand.employeeId,
+        substituteName: cand.displayName,
+        substituteSector: cand.sector,
+        targetEmployeeId: target.employee_id,
+        targetDate,
+        targetShiftId: target.shift_id,
+        sameSector,
+        sameShiftLinked: cand.sameShiftLinked,
+        generatesOvertime: false,
+        summary: `${cand.displayName} cobre ${targetName} em ${targetDate} sem hora extra (${Math.round(cand.weeklyMinutesAfter / 60)}h/${Math.round(cand.weeklyLimitMinutes / 60)}h na semana).`,
+      });
+    }
+
+    // 2. Troca justa de folga na mesma semana (B cobre A em targetDate, A cobre B em swapDate -> 0h extras para ambos)
+    const subRows = allAssignments.filter((a) => a.employee_id === cand.employeeId);
+    const subWorksOnTarget = subRows.some((a) => a.date === targetDate);
+    const subOnVacationTarget = Boolean(vacationOnDate(context.vacations || [], cand.employeeId, targetDate));
+    if (!subWorksOnTarget && !subOnVacationTarget) {
+      const subLimits = employeeEffectiveLimits(cand.employeeId, wkDates, context, 0);
+      const subWeekShifts = subRows.filter((a) => wkDateSet.has(a.date) && a.date !== targetDate);
+
+      for (const subShiftRow of subWeekShifts) {
+        const swapDate = subShiftRow.date;
+        if (targetWorkedDates.has(swapDate)) continue;
+        if (vacationOnDate(context.vacations || [], target.employee_id, swapDate)) continue;
+
+        const swapShiftDef = context.answers.shifts.find((s) => s.id === subShiftRow.shift_id);
+        if (!swapShiftDef) continue;
+
+        const bTakesTarget = makeAssignment(cand.employeeId, targetShift, targetDate, context.timezone);
+        const aTakesSwap = makeAssignment(target.employee_id, swapShiftDef, swapDate, context.timezone);
+
+        if (!assignmentAllowed(bTakesTarget, context) || !assignmentAllowed(aTakesSwap, context)) continue;
+
+        const nextARows = [
+          ...targetEmpRows.filter((a) => a.date !== targetDate),
+          aTakesSwap,
+        ];
+        const nextBRows = [
+          ...subRows.filter((a) => a.date !== swapDate),
+          bTakesTarget,
+        ];
+
+        const checkA = validateEmployeeSchedule(target.employee_id, nextARows, wkDateSet, targetLimits, context, includeExt);
+        const checkB = validateEmployeeSchedule(cand.employeeId, nextBRows, wkDateSet, subLimits, context, includeExt);
+
+        if (checkA.ok && checkB.ok && !checkA.overtime && !checkB.overtime) {
+          proposals.push({
+            id: `swap_${cand.employeeId}_${targetDate}_${swapDate}`,
+            kind: 'day_off_swap',
+            substituteEmployeeId: cand.employeeId,
+            substituteName: cand.displayName,
+            substituteSector: cand.sector,
+            targetEmployeeId: target.employee_id,
+            targetDate,
+            targetShiftId: target.shift_id,
+            compensationDate: swapDate,
+            compensationShiftId: subShiftRow.shift_id,
+            sameSector,
+            sameShiftLinked: cand.sameShiftLinked,
+            generatesOvertime: false,
+            summary: `Troca justa (0h extras): ${cand.displayName} cobre ${targetName} em ${targetDate} e ${targetName} cobre ${cand.displayName} em ${swapDate} (100% CLT).`,
+          });
+          break; // 1 melhor data de compensação por colega para manter lista limpa
+        }
+      }
+    }
+
+    // 3. Reserva: cobertura direta com hora extra
+    if (cand.eligible && cand.generatesOvertime) {
+      const extraMin = Math.max(0, cand.weeklyMinutesAfter - cand.weeklyLimitMinutes);
+      const extraH = Math.round((extraMin / 60) * 10) / 10;
+      proposals.push({
+        id: `direct_he_${cand.employeeId}_${targetDate}`,
+        kind: 'direct_overtime',
+        substituteEmployeeId: cand.employeeId,
+        substituteName: cand.displayName,
+        substituteSector: cand.sector,
+        targetEmployeeId: target.employee_id,
+        targetDate,
+        targetShiftId: target.shift_id,
+        sameSector,
+        sameShiftLinked: cand.sameShiftLinked,
+        generatesOvertime: true,
+        summary: `Reserva com hora extra: ${cand.displayName} pode cobrir ${targetDate} (+${extraH}h extras na semana, respeitando 11h/35h).`,
+      });
+    }
+  }
+
+  const kindRank = (k: SmartSwapProposal['kind']) =>
+    k === 'day_off_swap' ? 0 : k === 'direct_no_overtime' ? 1 : 2;
+
+  return proposals.sort((a, b) => {
+    if (kindRank(a.kind) !== kindRank(b.kind)) return kindRank(a.kind) - kindRank(b.kind);
+    if (a.sameSector !== b.sameSector) return a.sameSector ? -1 : 1;
+    if (a.sameShiftLinked !== b.sameShiftLinked) return a.sameShiftLinked ? -1 : 1;
+    return a.substituteName.localeCompare(b.substituteName, 'pt-BR');
+  });
+}
+
+/**
+ * Aplica uma proposta inteligente de substituição ou troca de folga (0h extras) no rascunho da escala.
+ */
+export function applySmartSwap(
+  allAssignments: PlanAssignment[],
+  proposal: SmartSwapProposal,
+  context: PlanningContext,
+): PlanAssignment[] {
+  const targetShift = context.answers.shifts.find((s) => s.id === proposal.targetShiftId);
+  if (!targetShift) return allAssignments;
+
+  if (proposal.kind === 'day_off_swap' && proposal.compensationDate && proposal.compensationShiftId) {
+    const compShift = context.answers.shifts.find((s) => s.id === proposal.compensationShiftId);
+    if (!compShift) return allAssignments;
+
+    const rest = allAssignments.filter(
+      (a) =>
+        !(a.employee_id === proposal.targetEmployeeId && a.date === proposal.targetDate) &&
+        !(a.employee_id === proposal.substituteEmployeeId && a.date === proposal.compensationDate),
+    );
+    return [
+      ...rest,
+      makeAssignment(proposal.substituteEmployeeId, targetShift, proposal.targetDate, context.timezone),
+      makeAssignment(proposal.targetEmployeeId, compShift, proposal.compensationDate, context.timezone),
+    ];
+  }
+
+  const rest = allAssignments.filter(
+    (a) => !(a.employee_id === proposal.targetEmployeeId && a.date === proposal.targetDate),
+  );
+  return [
+    ...rest,
+    makeAssignment(proposal.substituteEmployeeId, targetShift, proposal.targetDate, context.timezone),
+  ];
+}
+
+export function formatSmartSwapSummary(
+  proposals: SmartSwapProposal[],
+  blockedCandidates: SubstituteCandidate[],
+): string {
+  const lines: string[] = [];
+  if (proposals.length > 0) {
+    lines.push('Melhores opções calculadas (100% CLT):');
+    proposals.slice(0, 4).forEach((p, idx) => {
+      lines.push(`${idx + 1}. ${p.summary}`);
+    });
+  } else {
+    lines.push('Nenhuma troca automática sem conflito encontrada na equipe ativa desta semana.');
+  }
+  const blocked = blockedCandidates.filter((c) => !c.eligible && c.reason).slice(0, 3);
+  if (blocked.length > 0) {
+    lines.push('Impedidos por regra CLT:');
+    blocked.forEach((b) => lines.push(`- ${b.displayName}: ${b.reason}`));
+  }
+  return lines.join('\n');
+}
