@@ -10,7 +10,9 @@ import {
 } from '../legacy/lib/scaleCrm';
 import { handleScaleCrm, handleScaleEmployeeDelete } from '../server/edge/shared/scale-crm';
 import ScaleCrmEditor from '../legacy/ScaleCrmEditor';
-import { diagnoseScaleFeasibility } from '../lib/scale-feasibility';
+import { applyFeasibilityAlternative, diagnoseScaleFeasibility } from '../lib/scale-feasibility';
+import { setupAnswersSchema } from '../lib/scale-setup';
+import { generatePlan } from '../lib/scale-generator';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const COMPANY_ID = '8c646931-a7a3-49a0-b102-23b04e2ccbb0';
@@ -278,5 +280,88 @@ describe('Employee CRM rules', () => {
     expect(shiftFinding?.message).toContain('Turno "Portaria Noite" exige 7 posto(s)/semana');
     expect(shiftFinding?.message).toContain('Thaigo');
     expect(shiftFinding?.message).toContain('antes de contratar');
+    expect(shiftFinding?.alternatives?.some((a) => a.action.type === 'link_employee_shift' && a.action.employeeId === EMP_ID_2)).toBe(true);
+  });
+
+  it('applies 1-click alternative to link teammate and enable 24h only on Portaria, then generates valid Dec 16 2026 (42h/8h24) multi-sector plan', () => {
+    const SHIFT_REC = '55555555-5555-4555-8555-555555555555';
+    const EMP_REC = '66666666-6666-4666-8666-666666666666';
+
+    const initialAnswers = setupAnswersSchema.parse({
+      model: '5x2',
+      operating_days: [1, 2, 3, 4, 5, 6, 0],
+      daily_minutes: 504,
+      weekly_minutes: 2520,
+      sectors: ['Portaria', 'Recepção'],
+      shifts: [
+        { id: SHIFT_ID, name: 'Portaria Noite', sector: 'Portaria', start: '22:00', end: '06:00', pause: 60 },
+        { id: SHIFT_REC, name: 'Recepção Comercial', sector: 'Recepção', start: '08:00', end: '17:24', pause: 60 },
+      ],
+      coverage: [
+        ...[1, 2, 3, 4, 5, 6, 0].map((day) => ({ day, shift_id: SHIFT_ID, minimum: 1, ideal: 1 })),
+        ...[1, 2, 3, 4, 5].map((day) => ({ day, shift_id: SHIFT_REC, minimum: 1, ideal: 1 })),
+        ...[6, 0].map((day) => ({ day, shift_id: SHIFT_REC, minimum: 0, ideal: 0 })),
+      ],
+      employee_ids: [EMP_ID, EMP_ID_2, EMP_REC],
+      employee_shifts: { [EMP_ID]: [SHIFT_ID], [EMP_ID_2]: [], [EMP_REC]: [SHIFT_REC] },
+      employees_config: {
+        [EMP_ID]: { sector: 'Portaria', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42 },
+        [EMP_ID_2]: { sector: 'Portaria', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42 },
+        [EMP_REC]: { sector: 'Recepção', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42 },
+      },
+      sector_schedules: {
+        Recepção: [1, 2, 3, 4, 5].map((day) => ({ day, enabled: true, intervals: [{ start: '08:00', end: '18:00' }] })),
+      },
+      rest_mode: 'variable',
+    });
+
+    const employees = [
+      { id: EMP_ID, display_name: 'Douglas', active: true },
+      { id: EMP_ID_2, display_name: 'Thaigo', active: true },
+      { id: EMP_REC, display_name: 'Aline', active: true },
+    ];
+
+    const before = diagnoseScaleFeasibility(initialAnswers, employees, { strictShiftLinks: true });
+    expect(before.isLikelyFeasible).toBe(false);
+    const linkAlt = before.findings
+      .find((f) => f.code === `shift_capacity_${SHIFT_ID}`)
+      ?.alternatives?.find((a) => a.action.type === 'link_employee_shift' && a.action.employeeId === EMP_ID_2);
+    expect(linkAlt).toBeDefined();
+
+    let fixedAnswers = applyFeasibilityAlternative(initialAnswers, linkAlt!);
+    fixedAnswers = applyFeasibilityAlternative(fixedAnswers, {
+      id: 'enable_24h_Portaria',
+      label: 'Ativar 24h Portaria',
+      impact: '24h somente Portaria',
+      action: { type: 'enable_sector_24h', sector: 'Portaria' },
+    });
+
+    // Portaria is 24h, Recepção remains Mon-Fri 08:00-18:00
+    expect(fixedAnswers.sector_schedules['Portaria']?.length).toBe(7);
+    expect(fixedAnswers.sector_schedules['Recepção']?.length).toBe(5);
+
+    const after = diagnoseScaleFeasibility(fixedAnswers, employees, { strictShiftLinks: true });
+    expect(after.isLikelyFeasible).toBe(true);
+
+    const plan = generatePlan('2026-12-21', {
+      answers: fixedAnswers,
+      employees,
+      availability: [],
+      absences: [],
+      vacations: [],
+      existing: [],
+      timezone: 'America/Sao_Paulo',
+      setup_version: 1,
+      rules: { daily: 504, weekly: 2520, rest: 660, pause: 60, weeklyRest: 1440, restDay: 'flexible' },
+    });
+
+    expect(plan.issues).toEqual([]);
+    const alineShifts = plan.assignments.filter((a) => a.employee_id === EMP_REC);
+    const portariaShifts = plan.assignments.filter((a) => a.shift_id === SHIFT_ID);
+    expect(alineShifts.length).toBe(5);
+    expect(alineShifts.every((a) => a.shift_id === SHIFT_REC)).toBe(true);
+    expect(new Set(portariaShifts.map((a) => a.starts_at.slice(0, 10))).size).toBe(7);
+    expect(portariaShifts.filter((a) => a.employee_id === EMP_ID).length).toBe(5);
+    expect(portariaShifts.filter((a) => a.employee_id === EMP_ID_2).length).toBe(5);
   });
 });

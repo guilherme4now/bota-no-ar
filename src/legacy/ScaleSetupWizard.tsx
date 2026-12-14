@@ -25,7 +25,7 @@ import {
 } from '@/lib/scale-operating-engine';
 import { getSegmentPreset } from '@/lib/scale-segments';
 import { readLatestScaleOnboardingSeed } from '@/lib/onboarding/onboarding-modules';
-import { diagnoseScaleFeasibility } from '@/lib/scale-feasibility';
+import { applyFeasibilityAlternative, diagnoseScaleFeasibility } from '@/lib/scale-feasibility';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { apiFetch } from './lib/api';
 import ScaleSetupFields, { defaultRegimeFor, type SetupEmployee } from './ScaleSetupFields';
@@ -725,9 +725,31 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                       Cada "posto/sem" equivale a 1 turno preenchido em 1 dia da semana (soma de todos os turnos × dias abertos — não é o número de pessoas necessárias).
                     </p>
                     {feasibility.findings.length > 0 && (
-                      <ul className="space-y-1 pl-4 list-disc">
+                      <ul className="space-y-2 pl-4 list-disc">
                         {feasibility.findings.map((f) => (
-                          <li key={f.code}>{f.message}</li>
+                          <li key={f.code} className="space-y-1.5">
+                            <span>{f.message}</span>
+                            {f.alternatives && f.alternatives.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {f.alternatives.map((alt) => (
+                                  <Button
+                                    key={alt.id}
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    className="h-auto py-1 px-2.5 text-[11px] whitespace-normal text-left"
+                                    title={alt.impact}
+                                    onClick={() => setAnswers((prev) => applyFeasibilityAlternative(prev, alt))}
+                                  >
+                                    <span>
+                                      <strong className="font-semibold">{alt.label}</strong>
+                                      <span className="block text-[10px] opacity-80 font-normal">{alt.impact}</span>
+                                    </span>
+                                  </Button>
+                                ))}
+                              </div>
+                            )}
+                          </li>
                         ))}
                       </ul>
                     )}

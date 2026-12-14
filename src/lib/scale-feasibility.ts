@@ -26,11 +26,24 @@ export interface FeasibilityEmployee {
   active: boolean;
 }
 
+export type FeasibilityAlternativeAction =
+  | { type: 'link_employee_shift'; employeeId: string; shiftId: string }
+  | { type: 'enable_sector_24h'; sector: string }
+  | { type: 'reduce_shift_minimum'; shiftId: string; days: number[] };
+
+export interface FeasibilityAlternative {
+  id: string;
+  label: string;
+  impact: string;
+  action: FeasibilityAlternativeAction;
+}
+
 export interface FeasibilityFinding {
   code: string;
   severity: 'error' | 'warning';
   layer?: 'operating_hours' | 'coverage' | 'employee_rules' | undefined;
   message: string;
+  alternatives?: FeasibilityAlternative[] | undefined;
 }
 
 export interface FeasibilityReport {
@@ -302,6 +315,14 @@ export function diagnoseScaleFeasibility(
           severity: 'warning',
           layer: 'operating_hours',
           message: `Incompatibilidade no setor "${sector}": configurado para operar até ${formatHM(maxOperatingMin)}/dia (não 24h), mas os turnos exigidos somam ${formatHM(maxRequiredShiftSpan)}/dia (cobertura equivalente a 24h). Revise os turnos ou ative o modo 24h para este setor.`,
+          alternatives: [
+            {
+              id: `enable_24h_${sector}`,
+              label: `Ativar modo 24h apenas no setor "${sector}"`,
+              impact: `Habilita cobertura contínua (00h–24h) somente em "${sector}" sem alterar os horários dos demais setores.`,
+              action: { type: 'enable_sector_24h', sector },
+            },
+          ],
         });
       }
     }
@@ -480,6 +501,40 @@ export function diagnoseScaleFeasibility(
       const sameSectorUnlinked = activeSelected.filter(
         (emp) => !linkedIds.has(emp.id) && (answers.employees_config?.[emp.id]?.sector || '') === shift.sector,
       );
+      const otherUnlinked = sameSectorUnlinked.length === 0
+        ? activeSelected.filter((emp) => !linkedIds.has(emp.id))
+        : [];
+      const candidateEmployees = (sameSectorUnlinked.length > 0 ? sameSectorUnlinked : otherUnlinked).slice(0, 2);
+      const alternatives: FeasibilityAlternative[] = candidateEmployees.map((emp) => {
+        const empCap = capacityByEmployee.get(emp.id) ?? 5;
+        return {
+          id: `link_${emp.id}_${shift.id}`,
+          label: `Vincular ${emp.display_name} ao turno "${shift.name}"`,
+          impact: `Eleva a capacidade do turno de ${shiftCapacity} para ${shiftCapacity + empCap} posto(s)/semana usando a equipe já cadastrada.`,
+          action: { type: 'link_employee_shift', employeeId: emp.id, shiftId: shift.id },
+        };
+      });
+
+      const shiftDeficit = shiftDemand - shiftCapacity;
+      const nonZeroDays = activeCoverage
+        .filter((r) => r.shift_id === shift.id && r.minimum > 0)
+        .map((r) => r.day)
+        .sort((a, b) => {
+          // Prioriza fim de semana (domingo=0, sábado=6) antes de dias úteis
+          const rank = (d: number) => (d === 0 ? 0 : d === 6 ? 1 : 10 - d);
+          return rank(a) - rank(b);
+        });
+      if (shiftDeficit > 0 && nonZeroDays.length > 0) {
+        const daysToTrim = nonZeroDays.slice(0, Math.min(shiftDeficit, nonZeroDays.length));
+        const dayLabels = daysToTrim.map((d) => WEEK_DAYS[d] || String(d)).join(', ');
+        alternatives.push({
+          id: `trim_min_${shift.id}`,
+          label: `Reduzir mínimo em ${daysToTrim.length} dia(s) (${dayLabels})`,
+          impact: `Diminui a demanda do turno de ${shiftDemand} para ${shiftDemand - daysToTrim.length} posto(s)/semana.`,
+          action: { type: 'reduce_shift_minimum', shiftId: shift.id, days: daysToTrim },
+        });
+      }
+
       const alternativeHint = sameSectorUnlinked.length > 0
         ? ` Há ${sameSectorUnlinked.length} colaborador(es) ativo(s) no setor "${shift.sector}" ainda não vinculado(s) a este turno (${sameSectorUnlinked.slice(0, 3).map((e) => e.display_name).join(', ')}) — verifique se podem alternar cobertura antes de contratar.`
         : ' Verifique a configuração completa do setor (dias/turnos realmente necessários), vincule colaboradores compatíveis da equipe atual na Etapa 4 ou ajuste a cobertura antes de concluir que faltam contratações.';
@@ -488,6 +543,7 @@ export function diagnoseScaleFeasibility(
         severity: 'error',
         layer: 'coverage',
         message: `Turno "${shift.name}" exige ${shiftDemand} posto(s)/semana, mas apenas ${linkedEmployees.length} colaborador(es)${linkedNames} estão vinculados (limite de ${shiftCapacity} posto(s)/semana).${alternativeHint}`,
+        alternatives: alternatives.length > 0 ? alternatives : undefined,
       });
     }
 
@@ -623,4 +679,54 @@ export function detectRuleConflicts(answers: SetupAnswers, rules: UnitRuleLimits
     );
   }
   return conflicts;
+}
+
+export function applyFeasibilityAlternative(
+  answers: SetupAnswers,
+  alternative: FeasibilityAlternative,
+): SetupAnswers {
+  const { action } = alternative;
+  if (action.type === 'link_employee_shift') {
+    const current = answers.employee_shifts[action.employeeId]
+      ? [...answers.employee_shifts[action.employeeId]!]
+      : resolveEmployeeShiftIds(answers, action.employeeId);
+    if (!current.includes(action.shiftId)) current.push(action.shiftId);
+    return {
+      ...answers,
+      employee_shifts: {
+        ...answers.employee_shifts,
+        [action.employeeId]: current,
+      },
+    };
+  }
+  if (action.type === 'enable_sector_24h') {
+    const days = [1, 2, 3, 4, 5, 6, 0];
+    return {
+      ...answers,
+      sector_schedules: {
+        ...answers.sector_schedules,
+        [action.sector]: days.map((day) => ({
+          day,
+          enabled: true,
+          intervals: [{ start: '00:00', end: '24:00' }],
+        })),
+      },
+    };
+  }
+  if (action.type === 'reduce_shift_minimum') {
+    const daySet = new Set(action.days);
+    return {
+      ...answers,
+      coverage: answers.coverage.map((row) => {
+        if (row.shift_id !== action.shiftId || !daySet.has(row.day)) return row;
+        const nextMin = Math.max(0, row.minimum - 1);
+        return {
+          ...row,
+          minimum: nextMin,
+          ideal: Math.max(nextMin, row.ideal),
+        };
+      }),
+    };
+  }
+  return answers;
 }

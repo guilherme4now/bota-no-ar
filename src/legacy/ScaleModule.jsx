@@ -347,7 +347,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         {tab === 'rules' && <RulesTab selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
         {tab === 'conflicts' && <ConflictsTab selectedUnit={selectedUnit} />}
         {tab === 'requests' && <RequestsTab selectedUnit={selectedUnit} companyId={companyId} setShowAddRequest={setShowAddRequest} />}
-        {tab === 'employees' && <EmployeesTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddEmployee={setShowAddEmployee} />}
+        {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
         {tab === 'versions' && <VersionsTab selectedUnit={selectedUnit} />}
         {tab === 'whatsapp' && <WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" />}
       </>}
