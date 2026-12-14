@@ -2,7 +2,7 @@ import { createServerFn } from '@tanstack/react-start';
 import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 
-export type AiProviderKey = 'gemini' | 'deepseek' | 'groq' | 'openai' | 'anthropic' | 'openrouter';
+export type AiProviderKey = 'gemini' | 'deepseek' | 'groq' | 'openai' | 'anthropic' | 'openrouter' | 'litellm';
 
 export interface AdminAiProviderView {
   provider_key: AiProviderKey;
@@ -54,6 +54,15 @@ const DEFAULT_PROVIDERS: Omit<AdminAiProviderView, 'configured' | 'masked_key' |
     is_enabled: false,
     is_default: false,
     markup_multiplier: 1.5,
+  },
+  {
+    provider_key: 'litellm',
+    display_name: 'LiteLLM Proxy (BerriAI · Gateway SaaS 100+ IAs)',
+    default_model: 'atentai-default',
+    base_url: 'https://litellm.suaempresa.com/v1',
+    is_enabled: false,
+    is_default: false,
+    markup_multiplier: 1.3,
   },
   {
     provider_key: 'openai',
@@ -152,24 +161,47 @@ const ALLOWED_AI_HOSTS = new Set([
   'openrouter.ai',
 ]);
 
-function isSafeAiBaseUrl(rawUrl: string): boolean {
+function isPrivateOrInternalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host === '0.0.0.0' || host === '::1') return true;
+  if (host.endsWith('.local') || host.endsWith('.internal') || !host.includes('.')) return true;
+  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return true;
+  return false;
+}
+
+function isSafeAiBaseUrl(rawUrl: string, providerKey: AiProviderKey): boolean {
   try {
     const parsed = new URL(rawUrl);
-    return parsed.protocol === 'https:' && ALLOWED_AI_HOSTS.has(parsed.hostname.toLowerCase());
+    if (parsed.protocol !== 'https:') return false;
+    if (providerKey === 'litellm') {
+      return !isPrivateOrInternalHost(parsed.hostname);
+    }
+    return ALLOWED_AI_HOSTS.has(parsed.hostname.toLowerCase());
   } catch {
     return false;
   }
 }
 
-const saveProviderSchema = z.object({
-  provider_key: z.enum(['gemini', 'deepseek', 'groq', 'openai', 'anthropic', 'openrouter']),
-  api_key: z.string().trim().max(300).optional(),
-  default_model: z.string().trim().min(2).max(120),
-  base_url: z.string().trim().url().max(240).refine(isSafeAiBaseUrl, 'URL do provedor de IA não autorizada (somente HTTPS oficial).'),
-  is_enabled: z.boolean(),
-  is_default: z.boolean(),
-  markup_multiplier: z.number().min(1).max(10).default(1.5),
-});
+const AI_PROVIDER_ENUM = z.enum(['gemini', 'deepseek', 'groq', 'openai', 'anthropic', 'openrouter', 'litellm']);
+
+const saveProviderSchema = z
+  .object({
+    provider_key: AI_PROVIDER_ENUM,
+    api_key: z.string().trim().max(300).optional(),
+    default_model: z.string().trim().min(2).max(120),
+    base_url: z.string().trim().url().max(240),
+    is_enabled: z.boolean(),
+    is_default: z.boolean(),
+    markup_multiplier: z.number().min(1).max(10).default(1.5),
+  })
+  .refine(
+    (data) => isSafeAiBaseUrl(data.base_url, data.provider_key),
+    {
+      path: ['base_url'],
+      message: 'URL do provedor de IA não autorizada (use HTTPS público oficial ou domínio HTTPS do seu LiteLLM Proxy).',
+    },
+  );
 
 export const saveAdminAiProvider = createServerFn({ method: 'POST' })
   .middleware([requireSupabaseAuth])
@@ -233,7 +265,7 @@ export const saveAdminAiProvider = createServerFn({ method: 'POST' })
   });
 
 const testProviderSchema = z.object({
-  provider_key: z.enum(['gemini', 'deepseek', 'groq', 'openai', 'anthropic', 'openrouter']),
+  provider_key: AI_PROVIDER_ENUM,
 });
 
 export const testAdminAiProvider = createServerFn({ method: 'POST' })

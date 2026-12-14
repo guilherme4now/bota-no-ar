@@ -13,6 +13,7 @@ const PROVIDER_HELP: Record<string, { badge: string; url: string }> = {
   gemini: { badge: 'Cota grátis (AI Studio)', url: 'https://aistudio.google.com/apikey' },
   groq: { badge: 'Cota grátis · Ultra-rápido', url: 'https://console.groq.com/keys' },
   openrouter: { badge: 'Modelos :free disponíveis', url: 'https://openrouter.ai/keys' },
+  litellm: { badge: 'Gateway SaaS · Principal ou Reserva', url: 'https://docs.litellm.ai/docs/simple_proxy' },
   deepseek: { badge: 'Ultra-barato (~$0,14/1M)', url: 'https://platform.deepseek.com/api_keys' },
   openai: { badge: 'OpenAI API', url: 'https://platform.openai.com/api-keys' },
   anthropic: { badge: 'Claude API', url: 'https://console.anthropic.com/' },

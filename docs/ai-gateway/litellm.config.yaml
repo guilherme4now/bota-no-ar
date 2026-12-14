@@ -1,0 +1,55 @@
+# LiteLLM Proxy (BerriAI) — Configuração pronta para deploy (Docker / Railway / Render / Fly.io)
+# Nunca coloque chaves reais neste arquivo: configure as variáveis de ambiente no seu provedor.
+#
+# Exemplo rápido em Docker:
+#   docker run -p 4000:4000 \
+#     -v $(pwd)/docs/ai-gateway/litellm.config.yaml:/app/config.yaml \
+#     -e LITELLM_MASTER_KEY="sk-sua-chave-mestra" \
+#     -e GEMINI_API_KEY="..." \
+#     -e GROQ_API_KEY="..." \
+#     -e OPENROUTER_API_KEY="..." \
+#     ghcr.io/berriai/litellm:main-stable --config /app/config.yaml --port 4000
+#
+# Depois de subir o container em HTTPS, cole a URL (ex.: https://seu-litellm.up.railway.app/v1)
+# e a LITELLM_MASTER_KEY no card "LiteLLM Proxy" no Hub Multi-IA do Admin.
+
+model_list:
+  - model_name: atentai-default
+    litellm_params:
+      model: gemini/gemini-2.5-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+    model_info:
+      mode: chat
+
+  - model_name: atentai-default
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: os.environ/GROQ_API_KEY
+    model_info:
+      mode: chat
+
+  - model_name: atentai-default
+    litellm_params:
+      model: openrouter/google/gemini-2.5-flash-lite
+      api_key: os.environ/OPENROUTER_API_KEY
+    model_info:
+      mode: chat
+
+  - model_name: atentai-fallback
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+    model_info:
+      mode: chat
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 2
+  timeout: 25
+  fallbacks:
+    - atentai-default:
+        - atentai-fallback
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  drop_params: true

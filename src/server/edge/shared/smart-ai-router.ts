@@ -15,7 +15,7 @@ export interface SmartAiResult {
 }
 
 // Cost-ordered preference for ultra-cheap routing & automatic failover
-const CHEAPEST_PRIORITY = ["gemini", "deepseek", "groq", "openrouter", "openai", "anthropic"];
+const CHEAPEST_PRIORITY = ["gemini", "deepseek", "groq", "openrouter", "litellm", "openai", "anthropic"];
 const ULTRA_CHEAP_KEYS = new Set(["gemini", "deepseek", "groq"]);
 
 function isSimpleRoutineQuery(userText: string): boolean {
