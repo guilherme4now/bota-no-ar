@@ -16,6 +16,8 @@ import {
   tryConfirmEmployeeShiftsViaWhatsApp,
 } from '../shared/scale-notifications';
 import { tryHandleNfseWhatsAppMessage } from '../shared/nfse-agent-actions';
+import { buildStrategicContextBrief } from '../../../lib/scale-strategy';
+import { setupAnswersSchema } from '../../../lib/scale-setup';
 
 const RECENT_WINDOW_SECONDS = 300;
 const UNAVAILABLE_MESSAGE = "O assistente não está disponível no momento. Tente novamente mais tarde.";
@@ -145,14 +147,33 @@ async function buildScaleContext(admin: AdminClient, companyId: string, employee
         return `${empName} (${cfg?.sector ?? 'Geral'}, ${cfg?.regime ?? '5x2_8h24'}, ${cfg?.weekly_hours ?? 42}h/sem)`;
       })
     : [];
+  let strategicBrief = '';
+  if (setupConfig?.answers) {
+    try {
+      const parsed = setupAnswersSchema.safeParse(setupConfig.answers);
+      if (parsed.success) {
+        strategicBrief = buildStrategicContextBrief(
+          parsed.data,
+          (employees ?? []).map((e: any) => ({
+            id: e.id,
+            display_name: e.display_name,
+            active: Boolean(e.active),
+          })),
+        );
+      }
+    } catch {
+      strategicBrief = '';
+    }
+  }
   return (
     `PAPEL VERIFICADO: GESTOR. Segmento=${answers.segment ?? 'não definido'}, Setores=${JSON.stringify(answers.sectors ?? [])}, ` +
     `OperacaoPorSetor=${JSON.stringify(sectorSchedules)}, JornadasCadastradas=${JSON.stringify(employeeRegimes)}, ` +
     `TurnosConfig=${JSON.stringify(answers.shifts ?? [])}, Equipe=${JSON.stringify((employees ?? []).map((e: any) => ({ display_name: e.display_name, active: e.active })))}, ` +
     `Ferias=${JSON.stringify(vacations ?? [])}, ProximosTurnos=${JSON.stringify(shifts ?? [])}. ` +
-    `DIRETRIZES OPERACIONAIS: referência geral vigente a partir de 16/12/2026 é 5x2 de 42h/sem (8h24/dia, EC 141/2026), respeitando exceções por setor/CCT; ` +
-    `nunca presuma que todos os setores funcionam 24h (somente setores marcados como 24h exigem madrugada); ` +
-    `não confunda postos semanais com quantidade de colaboradores; investigue a equipe cadastrada e apresente alternativas antes de sugerir contratação; nunca altere escalas aprovadas automaticamente.`
+    (strategicBrief ? `${strategicBrief} ` : '') +
+    `DIRETRIZES OPERACIONAIS: prioridade absoluta é aproveitar ao máximo a equipe cadastrada, reorganizar horários/turnos/folgas de forma inteligente e minimizar novas contratações respeitando a CLT (referência vigente 16/12/2026: 5x2 42h/sem · 8h24/dia, EC 141/2026); ` +
+    `explique sempre por que a distribuição recomendada é a mais adequada; se o gestor optar por não contratar, encontre a melhor configuração possível exclusivamente com a equipe cadastrada; organize escalas por colaborador (entrada, saída, intervalo, dias trabalhados e folgas) com diagnóstico de capacidade; ` +
+    `nunca presuma 24h em setores não marcados como 24h; nunca altere escalas aprovadas automaticamente.`
   );
 }
 

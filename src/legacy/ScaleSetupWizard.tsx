@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, LayoutGrid, MessageCircle, X } from 'lucide-react';
+import { addDays, format, startOfWeek } from 'date-fns';
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, LayoutGrid, MessageCircle, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
@@ -26,6 +27,7 @@ import {
 import { getSegmentPreset } from '@/lib/scale-segments';
 import { readLatestScaleOnboardingSeed } from '@/lib/onboarding/onboarding-modules';
 import { applyFeasibilityAlternative, diagnoseScaleFeasibility } from '@/lib/scale-feasibility';
+import { optimizeScaleStrategically } from '@/lib/scale-strategy';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { apiFetch } from './lib/api';
 import ScaleSetupFields, { defaultRegimeFor, type SetupEmployee } from './ScaleSetupFields';
@@ -755,6 +757,50 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                     )}
                     {!ok && (
                       <div className="flex flex-wrap gap-2 pt-1">
+                        {answers.employee_ids.length > 0 && answers.shifts.length > 0 && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="default"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              try {
+                                const nextMonday = format(
+                                  startOfWeek(addDays(new Date(), 7), { weekStartsOn: 1 }),
+                                  'yyyy-MM-dd',
+                                );
+                                const report = optimizeScaleStrategically(nextMonday, {
+                                  answers,
+                                  employees: employees.map((e) => ({
+                                    id: e.id,
+                                    display_name: e.display_name,
+                                    active: e.active !== false,
+                                  })),
+                                  existing: [],
+                                  availability: [],
+                                  absences: [],
+                                  vacations: [],
+                                  timezone: 'America/Sao_Paulo',
+                                  setup_version: version,
+                                  rules: {
+                                    daily: answers.daily_minutes,
+                                    weekly: answers.weekly_minutes,
+                                    rest: Math.round((answers.union_cct?.min_interjourney_hours ?? 11) * 60),
+                                    pause: answers.union_cct?.min_intrajourney_minutes ?? 60,
+                                    weeklyRest: 1440,
+                                    restDay: 'flexible',
+                                  },
+                                });
+                                setAnswers(report.bestZeroHireScenario.recommendedContext.answers);
+                              } catch {
+                                // ignore if setup is still incomplete
+                              }
+                            }}
+                          >
+                            <Sparkles className="h-3.5 w-3.5 mr-1" />
+                            Reorganizar horários sem contratar
+                          </Button>
+                        )}
                         <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => void goToStep(2)}>
                           Ajustar Turnos e Cobertura (Etapa 3)
                         </Button>

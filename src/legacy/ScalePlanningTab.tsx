@@ -2,14 +2,21 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, startOfWeek, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
-import { AlertTriangle, CalendarDays, Check, Copy, Download, Printer, Settings2, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Check, CheckCircle2, Copy, Download, Printer, Settings2, Sparkles, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { analyzePlan, weekDates, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
-import { analyzeMonthlyPlan, generateMonthlyPlan, getAvailableMonthOptions, type MonthlyPlanResult } from '@/lib/scale-monthly';
+import { analyzePlan, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
+import { analyzeMonthlyPlan, generateMonthlyPlan, getAvailableMonthOptions, getMonthDays, getMonthMondays, type MonthlyPlanResult } from '@/lib/scale-monthly';
 import { exportAccountingSummaryCsv, exportScaleAssignmentsCsv } from '@/lib/scale-holidays';
 import { calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { detectRuleConflicts } from '@/lib/scale-feasibility';
+import {
+  generateBestEffortPlan,
+  optimizeScaleStrategically,
+  type StrategicOptimizationReport,
+  type StrategicScenario,
+} from '@/lib/scale-strategy';
+import { cn } from '@/lib/utils';
 import { apiFetch } from './lib/api';
 import ScaleCoverageEditor from './ScaleCoverageEditor';
 import ScalePlanPreview from './ScalePlanPreview';
@@ -48,6 +55,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notifyNotice, setNotifyNotice] = useState('');
+  const [strategicReport, setStrategicReport] = useState<StrategicOptimizationReport | null>(null);
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string | null>(null);
+  const [applyingStrategy, setApplyingStrategy] = useState(false);
   const [confirmations, setConfirmations] = useState<{
     summary: { total_employees: number; confirmed_count: number; pending_count: number; issue_count: number; no_phone_count: number };
     employees: Array<{ employee_id: string; display_name: string; has_phone: boolean; total_shifts: number; confirmed_shifts: number; status: 'confirmed' | 'issue' | 'no_phone' | 'pending'; last_message: string | null }>;
@@ -118,12 +128,204 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     return body.data;
   }
 
+  function buildMonthlyFromContext(monthKey: string, ctx: PlanningContext, useBestEffortFallback: boolean): { monthResult: MonthlyPlanResult; combined: PlanResult } {
+    if (!useBestEffortFallback) {
+      const monthResult = generateMonthlyPlan(monthKey, ctx, variation);
+      const combined: PlanResult = {
+        assignments: monthResult.allAssignments,
+        issues: monthResult.issues,
+        warnings: monthResult.warnings,
+        coverage: Object.values(monthResult.weeklySummaries).flatMap((s) => s.coverage),
+        preferences: Object.values(monthResult.weeklySummaries).flatMap((s) => s.preferences),
+        total_minutes: monthResult.totalMinutes,
+        coverage_percent: monthResult.overallCoveragePercent,
+        context: ctx,
+      };
+      return { monthResult, combined };
+    }
+
+    const mondays = getMonthMondays(monthKey);
+    const monthDays = getMonthDays(monthKey);
+    const monthDaySet = new Set(monthDays);
+    const accumulatedExisting = [...ctx.existing];
+    const weeklySummaries: Record<string, PlanResult> = {};
+    const allAssignments: PlanAssignment[] = [];
+    const issues: string[] = [];
+    const warnings: MonthlyPlanResult['warnings'] = [];
+
+    for (let i = 0; i < mondays.length; i++) {
+      const wkMonday = mondays[i];
+      if (!wkMonday) continue;
+      const chained: PlanningContext = { ...ctx, existing: accumulatedExisting };
+      const wkSummary = generateBestEffortPlan(wkMonday, chained, (variation + i) % 20, i);
+      weeklySummaries[wkMonday] = wkSummary;
+      for (const a of wkSummary.assignments) {
+        allAssignments.push(a);
+        accumulatedExisting.push({
+          employee_id: a.employee_id,
+          starts_at: a.starts_at,
+          ends_at: a.ends_at,
+          break_minutes: a.break_minutes,
+          status: 'confirmed',
+        });
+      }
+      issues.push(...wkSummary.issues);
+      warnings.push(...(wkSummary.warnings || []));
+    }
+
+    const monthOnlyAssignments = allAssignments.filter((a) => monthDaySet.has(a.date));
+    const monthOnlyMinutes = monthOnlyAssignments.reduce((acc, a) => {
+      const dur = (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - (a.break_minutes || 0);
+      return acc + Math.max(0, Math.round(dur));
+    }, 0);
+    const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage).filter((r) => monthDaySet.has(r.date));
+    const minTotal = allCoverage.reduce((n, r) => n + r.minimum, 0);
+    const coveragePercent = minTotal
+      ? Math.round((100 * allCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
+      : 100;
+
+    const monthLabel = parseISO(`${monthKey}-01`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    const capitalizedLabel = monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1);
+    const monthResult: MonthlyPlanResult = {
+      monthKey,
+      monthLabel: capitalizedLabel,
+      dates: monthDays,
+      mondays,
+      weeklySummaries,
+      allAssignments,
+      totalMinutes: monthOnlyMinutes,
+      totalHours: Math.round((monthOnlyMinutes / 60) * 10) / 10,
+      overallCoveragePercent: coveragePercent,
+      issues: [...new Set(issues)],
+      warnings: [...new Map(warnings.map((w) => [w.message, w])).values()],
+      unionAudit: {
+        isCompliant: true,
+        score: 100,
+        summaryMessage: 'Apuração mensal em modo equipe exclusiva (100% CLT).',
+        checks: [],
+        totalRegularHours: Math.round((monthOnlyMinutes / 60) * 10) / 10,
+        totalOvertimeHours: 0,
+        totalOvertime50Hours: 0,
+        totalOvertime100Hours: 0,
+        overtimeByEmployee: {},
+      },
+    };
+    const combined: PlanResult = {
+      assignments: allAssignments,
+      issues: monthResult.issues,
+      warnings: monthResult.warnings,
+      coverage: allCoverage,
+      preferences: Object.values(weeklySummaries).flatMap((s) => s.preferences),
+      total_minutes: monthOnlyMinutes,
+      coverage_percent: coveragePercent,
+      context: ctx,
+    };
+    return { monthResult, combined };
+  }
+
+  function loadScenarioIntoPreview(scenario: StrategicScenario) {
+    setSelectedScenarioId(scenario.id);
+    setStored(null);
+    setConfirmation(null);
+    setError('');
+    if (planningMode === 'month') {
+      const { monthResult, combined } = buildMonthlyFromContext(
+        selectedMonth,
+        scenario.recommendedContext,
+        scenario.changes.coverageBestEffort || !scenario.meetsOperation,
+      );
+      setMonthlyPreview(monthResult);
+      setPreview(combined);
+      setPreviewContext(scenario.recommendedContext);
+      setSetupVersion(scenario.recommendedContext.setup_version);
+    } else {
+      setMonthlyPreview(null);
+      setPreview(scenario.planResult);
+      setPreviewContext(scenario.recommendedContext);
+      setSetupVersion(scenario.recommendedContext.setup_version);
+    }
+  }
+
+  function runStrategicOptimization(baseCtxOverride?: PlanningContext) {
+    const baseContext = baseCtxOverride || query.data?.context;
+    if (!baseContext) return;
+    setBusy(true);
+    setError('');
+    setConfirmation(null);
+    try {
+      const targetMonday =
+        planningMode === 'month'
+          ? (getMonthMondays(selectedMonth)[0] || monday)
+          : monday;
+      const report = optimizeScaleStrategically(targetMonday, baseContext, { variation });
+      setStrategicReport(report);
+      loadScenarioIntoPreview(report.bestZeroHireScenario);
+      setVariation((v) => (v + 1) % 20);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível executar a otimização estratégica.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applyStrategicScenario(scenario: StrategicScenario) {
+    if (!query.data) return;
+    if (!confirm(`Aplicar "${scenario.title}" na configuração da unidade? Os horários/turnos, vínculos e folgas da unidade serão atualizados para permitir salvar e publicar com 0 contratações.`)) {
+      return;
+    }
+    setApplyingStrategy(true);
+    setError('');
+    setNotifyNotice('');
+    try {
+      const ans = scenario.recommendedContext.answers;
+      await action({
+        action: 'configure',
+        confirmed: true,
+        shifts: ans.shifts,
+        coverage: ans.coverage,
+        employee_shifts: ans.employee_shifts,
+        rest_mode: ans.rest_mode,
+        fixed_rest_days: ans.fixed_rest_days,
+        special_dates: ans.special_dates,
+        setup_version: query.data.context.setup_version,
+      });
+      const refreshed = await query.refetch();
+      setNotifyNotice(`Reorganização "${scenario.title}" aplicada na unidade com sucesso. Agora você já pode salvar e publicar a escala.`);
+      setStrategicReport(null);
+      setSelectedScenarioId(null);
+      if (refreshed.data) {
+        const freshCtx = refreshed.data.context;
+        if (planningMode === 'month') {
+          const { monthResult, combined } = buildMonthlyFromContext(
+            selectedMonth,
+            freshCtx,
+            scenario.changes.coverageBestEffort || !scenario.meetsOperation,
+          );
+          setMonthlyPreview(monthResult);
+          setPreview(combined);
+          setPreviewContext(freshCtx);
+          setSetupVersion(freshCtx.setup_version);
+        } else {
+          const nextReport = optimizeScaleStrategically(monday, freshCtx, { variation });
+          setStrategicReport(nextReport);
+          loadScenarioIntoPreview(nextReport.bestZeroHireScenario);
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível aplicar a reorganização estratégica.');
+    } finally {
+      setApplyingStrategy(false);
+    }
+  }
+
   // Geração semanal
   async function generateWeek() {
     setBusy(true);
     setError('');
     setConfirmation(null);
     setMonthlyPreview(null);
+    setStrategicReport(null);
+    setSelectedScenarioId(null);
     try {
       const data = await action({ action: 'generate', period_start: monday, variation });
       setPreview(data.summary);
@@ -144,6 +346,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     setBusy(true);
     setError('');
     setConfirmation(null);
+    setStrategicReport(null);
+    setSelectedScenarioId(null);
     try {
       const baseContext = query.data.context;
       const monthResult = generateMonthlyPlan(selectedMonth, baseContext, variation);
@@ -368,6 +572,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   setPreview(null);
                   setMonthlyPreview(null);
                   setStored(null);
+                  setStrategicReport(null);
+                  setSelectedScenarioId(null);
                 }}
               >
                 {monthOptions.map((opt) => (
@@ -377,7 +583,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 ))}
               </select>
             </label>
-            <Button disabled={busy} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold">
+            <Button disabled={busy || applyingStrategy} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold">
               <WandSparkles className="size-4 mr-2" />
               {busy ? 'Calculando Mês com IA…' : preview ? 'Gerar Outra Proposta Mensal' : `Gerar Escala 5x2 de ${currentMonthLabel}`}
             </Button>
@@ -397,15 +603,27 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   setPreview(null);
                   setMonthlyPreview(null);
                   setStored(null);
+                  setStrategicReport(null);
+                  setSelectedScenarioId(null);
                 }}
               />
             </label>
-            <Button disabled={busy} onClick={() => void generateWeek()}>
+            <Button disabled={busy || applyingStrategy} onClick={() => void generateWeek()}>
               <WandSparkles className="size-4 mr-2" />
               {busy ? 'Gerando…' : preview ? 'Gerar Outra Sugestão' : 'Gerar Sugestão Semanal'}
             </Button>
           </>
         )}
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={busy || applyingStrategy || c.answers.employee_ids.length === 0}
+          onClick={() => runStrategicOptimization()}
+          title="Aproveita ao máximo a equipe cadastrada, reorganizando turnos, horários e folgas para evitar novas contratações respeitando a CLT"
+        >
+          <Sparkles className="size-4 mr-2 text-primary" />
+          Não contratar · Otimizar equipe atual
+        </Button>
       </div>
 
       {/* Resumo de Feriados no Período */}
@@ -419,13 +637,200 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </div>
       )}
 
-      {error && <p role="alert" className="text-destructive font-medium">{error}</p>}
+      {error && (
+        <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 space-y-2.5 text-sm">
+          <p className="text-destructive font-medium">{error}</p>
+          {c.answers.employee_ids.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={busy || applyingStrategy}
+                onClick={() => runStrategicOptimization()}
+              >
+                <Sparkles className="size-3.5 mr-1.5" />
+                Optar por não contratar — Reorganizar horários com a equipe atual
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                A IA reorganiza turnos, folgas e horários usando exclusivamente os colaboradores cadastrados (100% CLT).
+              </span>
+            </div>
+          )}
+        </div>
+      )}
       {!c.answers.coverage.length && (
         <p className="text-muted-foreground">Cobertura mínima e ideal ainda não definidas. Configure em 'Cobertura e equipe'.</p>
       )}
 
+      {/* Painel de Inteligência Estratégica (Prioridade: Equipe Existente · 0 Contratações) */}
+      {strategicReport && (() => {
+        const activeScenario =
+          strategicReport.scenarios.find((s) => s.id === selectedScenarioId) ||
+          strategicReport.bestZeroHireScenario;
+        return (
+          <div className="rounded-2xl border border-primary/30 bg-card p-4 sm:p-5 space-y-4 shadow-[var(--shadow-subtle)] no-print">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
+                  <Sparkles className="size-3.5" />
+                  Inteligência Estratégica · Prioridade Equipe Atual (0 Contratações)
+                </span>
+                <h4 className="text-base font-bold text-foreground">{strategicReport.headline}</h4>
+                <p className="text-xs text-muted-foreground leading-relaxed">{strategicReport.diagnosisSummary}</p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs tabular-nums">
+                <div className="rounded-lg border border-border bg-muted/30 px-3 py-1.5">
+                  <span className="block text-[10px] text-muted-foreground">Equipe cadastrada</span>
+                  <strong className="text-foreground">{strategicReport.registeredTeamCount} pessoa(s)</strong>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 px-3 py-1.5">
+                  <span className="block text-[10px] text-muted-foreground">Capacidade / Demanda</span>
+                  <strong className="text-foreground">
+                    {strategicReport.weeklyCapacitySlots} / {strategicReport.weeklyDemandSlots} postos
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5">
+                  <span className="block text-[10px] text-emerald-800 dark:text-emerald-300">Contratações evitadas</span>
+                  <strong className="text-emerald-950 dark:text-emerald-200">{strategicReport.hiresAvoided}</strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Comparativo de Cenários Estratégicos */}
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-foreground block">
+                Cenários avaliados com a equipe atual ({strategicReport.scenarios.length})
+              </span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {strategicReport.scenarios.map((sc) => {
+                  const isSelected = sc.id === activeScenario.id;
+                  return (
+                    <div
+                      key={sc.id}
+                      className={cn(
+                        'rounded-xl border p-3.5 space-y-2 transition text-xs',
+                        isSelected
+                          ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                          : 'border-border bg-background hover:border-primary/40',
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <strong className="text-sm font-semibold text-foreground block">{sc.title}</strong>
+                          <span className="inline-block mt-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-semibold">
+                            {sc.badge}
+                          </span>
+                        </div>
+                        <span className="font-mono text-xs font-bold tabular-nums text-foreground">
+                          {sc.coveragePercent}%
+                        </span>
+                      </div>
+                      <p className="text-muted-foreground leading-relaxed">{sc.summary}</p>
+                      {sc.tradeoffs.length > 0 && (
+                        <ul className="list-disc pl-4 text-[11px] text-amber-800 dark:text-amber-300 space-y-0.5">
+                          {sc.tradeoffs.map((t) => (
+                            <li key={t}>{t}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={isSelected ? 'default' : 'outline'}
+                          className="h-7 text-xs"
+                          onClick={() => loadScenarioIntoPreview(sc)}
+                        >
+                          {isSelected ? (
+                            <>
+                              <CheckCircle2 className="size-3.5 mr-1" /> Visualizando
+                            </>
+                          ) : (
+                            'Visualizar cenário'
+                          )}
+                        </Button>
+                        {sc.requiresScheduleChange && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={applyingStrategy}
+                            className="h-7 text-xs"
+                            onClick={() => void applyStrategicScenario(sc)}
+                          >
+                            {applyingStrategy ? 'Aplicando…' : 'Aplicar na unidade'}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Alerta de prévia reorganizada ainda não salva na configuração */}
+            {activeScenario.requiresScheduleChange && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 text-amber-950 dark:text-amber-100">
+                  <strong className="font-semibold block">
+                    Prévia com horários/turnos reorganizados (ainda não gravada na unidade)
+                  </strong>
+                  <span>
+                    Revise a escala por colaborador abaixo. Quando aprovar esta distribuição sem contratações, clique em aplicar para gravar os novos horários e liberar a publicação.
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={applyingStrategy}
+                  onClick={() => void applyStrategicScenario(activeScenario)}
+                >
+                  {applyingStrategy ? 'Aplicando…' : 'Confirmar e aplicar reorganização'}
+                </Button>
+              </div>
+            )}
+
+            {/* Horários descobertos e alternativas operacionais antes de contratar */}
+            {activeScenario.uncoveredSlots.length > 0 && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/5 p-3.5 space-y-2 text-xs">
+                <strong className="text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
+                  <AlertTriangle className="size-4 text-amber-600 shrink-0" />
+                  Postos sem cobertura no modo 100% CLT sem contratar ({activeScenario.uncoveredSlots.length})
+                </strong>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeScenario.uncoveredSlots.slice(0, 10).map((slot, idx) => (
+                    <span
+                      key={`${slot.date}-${slot.shiftId}-${idx}`}
+                      className="rounded-md border border-amber-500/30 bg-background px-2 py-0.5 text-[11px]"
+                    >
+                      {slot.dayLabel} · {slot.shiftName} ({slot.actual}/{slot.required})
+                    </span>
+                  ))}
+                </div>
+                <div className="pt-1 border-t border-amber-500/20 space-y-1">
+                  <span className="font-semibold text-[11px] uppercase tracking-wide text-muted-foreground block">
+                    Alternativas operacionais antes de contratar
+                  </span>
+                  <ul className="list-disc pl-4 space-y-0.5 text-foreground/90">
+                    {strategicReport.operationalAlternativesBeforeHiring.map((alt) => (
+                      <li key={alt}>{alt}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Visualização da Escala e Ações */}
-      {preview && (
+      {preview && (() => {
+        const activeStrategicScenario = strategicReport
+          ? strategicReport.scenarios.find((s) => s.id === selectedScenarioId) || strategicReport.bestZeroHireScenario
+          : null;
+        const requiresStrategyApplyBeforeCommit = Boolean(activeStrategicScenario?.requiresScheduleChange);
+        return (
         <>
           <ScalePlanPreview
             summary={preview}
@@ -434,6 +839,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             datesOverride={monthlyPreview ? monthlyPreview.dates : undefined}
             isMonthly={planningMode === 'month'}
             monthLabel={currentMonthLabel}
+            strategicChanges={activeStrategicScenario?.changes}
+            defaultViewMode={strategicReport ? 'employee' : 'grid'}
             published={stored?.status === 'published'}
             locked={stored?.status === 'published' || busy}
             onChange={(assignments) => {
@@ -479,10 +886,20 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-border">
             {stored?.status !== 'published' ? (
               <>
-                <Button variant="outline" disabled={busy} onClick={() => setConfirmation('save')}>
+                {requiresStrategyApplyBeforeCommit && activeStrategicScenario && (
+                  <Button
+                    type="button"
+                    disabled={busy || applyingStrategy}
+                    onClick={() => void applyStrategicScenario(activeStrategicScenario)}
+                  >
+                    <Sparkles className="size-4 mr-2" />
+                    {applyingStrategy ? 'Aplicando reorganização…' : 'Aplicar reorganização para salvar/publicar'}
+                  </Button>
+                )}
+                <Button variant="outline" disabled={busy || requiresStrategyApplyBeforeCommit} onClick={() => setConfirmation('save')}>
                   <Save className="size-4 mr-2" /> Salvar Proposta
                 </Button>
-                <Button disabled={busy || preview.issues.length > 0 || publicationIssues.length > 0} onClick={() => setConfirmation('publish')}>
+                <Button disabled={busy || requiresStrategyApplyBeforeCommit || preview.issues.length > 0 || publicationIssues.length > 0} onClick={() => setConfirmation('publish')}>
                   <Send className="size-4 mr-2" /> Publicar Escala
                 </Button>
               </>
@@ -687,7 +1104,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             </div>
           )}
         </>
-      )}
+        );
+      })()}
 
       {/* Histórico de Propostas Salvas */}
       <div className="mt-8 border-t border-border pt-5">

@@ -11,6 +11,8 @@ import { processBolsoAgentActions } from '../shared/bolso-agent-actions';
 import { LEGAL_BASE_UPDATED_AT } from '../../../lib/scale/scale-transition-rules';
 import { routeSmartAiInference } from '../shared/smart-ai-router';
 import { buildSmartSwapAdviceForAgent } from '../shared/scale-notifications';
+import { buildStrategicContextBrief } from '../../../lib/scale-strategy';
+import { setupAnswersSchema } from '../../../lib/scale-setup';
 import { corsHeadersFor } from '../_cors';
 
 const corsHeaders = {
@@ -63,7 +65,7 @@ async function buildScaleContext(client: any, userId: string, requestedUnitId?: 
   // Fetch employees for this company/unit
   let empQuery = client
     .from("scale_employees")
-    .select("display_name, active, unit_id")
+    .select("id, display_name, active, unit_id")
     .eq("company_id", companyId)
     .limit(50);
   if (activeUnitId) empQuery = empQuery.eq("unit_id", activeUnitId);
@@ -155,6 +157,25 @@ async function buildScaleContext(client: any, userId: string, requestedUnitId?: 
     ? `Configuração (${setupConfig.status}): segmento=${answers.segment ?? "não definido"}, abertura=${answers.opening_time ?? "-"}, fechamento=${answers.closing_time ?? "-"}, pico=${answers.peak_hours_start ?? "-"}-${answers.peak_hours_end ?? "-"}, setores=${Array.isArray(answers.sectors) ? answers.sectors.join(", ") : "-"}, operação por setor=${sectorSchedules || "conforme horários configurados"}, turnos=${setupShifts || "nenhum"}${employeeRegimesSummary ? `, jornadas cadastradas=${employeeRegimesSummary}` : ""}.`
     : "Configuração guiada: ainda não iniciada.";
 
+  let strategicBrief = "";
+  if (isManager && setupConfig?.answers) {
+    try {
+      const parsed = setupAnswersSchema.safeParse(setupConfig.answers);
+      if (parsed.success) {
+        strategicBrief = buildStrategicContextBrief(
+          parsed.data,
+          (employees ?? []).map((e: any) => ({
+            id: e.id,
+            display_name: e.display_name,
+            active: Boolean(e.active),
+          })),
+        );
+      }
+    } catch {
+      strategicBrief = "";
+    }
+  }
+
   const vacationList = (vacations ?? []).map((v: any) =>
     `- ${v.scale_employees?.display_name ?? "Colaborador"}: ${v.start_date} até ${v.end_date} (${v.status})`
   ).join("\n") || "- nenhuma férias registrada";
@@ -169,11 +190,12 @@ async function buildScaleContext(client: any, userId: string, requestedUnitId?: 
     text: `DADOS REAIS DA ESCALA DO USUÁRIO (PAPEL: ${isManager ? "GESTOR" : "FUNCIONÁRIO"}):\n` +
       `Organização: ${companyName} · Unidades: ${unitsText}${activeUnitLabel ? ` · Unidade ativa: ${activeUnitLabel}` : ""}\n` +
       `${setupText}\n` +
+      (strategicBrief ? `${strategicBrief}\n` : "") +
       `Funcionários:\n${employeeList}\n` +
       `Férias:\n${vacationList}\n` +
       `Turnos dos próximos 7 dias:\n${shiftList}\n` +
       `${rulesText}\n` +
-      `DIRETRIZES OPERACIONAIS OBRIGATÓRIAS: compreenda a operação de cada setor antes de apontar falta de funcionários; não presuma que todos os setores funcionam 24h (apenas setores explicitamente configurados como 24h exigem cobertura na madrugada); não confunda postos/coberturas semanais com quantidade de colaboradores; verifique cobertura com a equipe cadastrada e apresente alternativas antes de sugerir contratações; nunca altere automaticamente escalas já aprovadas ou histórico.\n\n`,
+      `DIRETRIZES OPERACIONAIS OBRIGATÓRIAS: prioridade absoluta é aproveitar ao máximo a equipe cadastrada, reorganizar horários/turnos/folgas de forma inteligente e minimizar novas contratações respeitando a CLT; explique sempre por que a distribuição recomendada é a mais adequada; se o gestor optar por não contratar, encontre a melhor configuração possível exclusivamente com os colaboradores cadastrados; organize propostas de escala por colaborador (entrada, saída, intervalo, dias trabalhados e folgas) com diagnóstico claro de capacidade; nunca presuma 24h em setores que não estão configurados como 24h; nunca altere automaticamente escalas já aprovadas ou histórico.\n\n`,
   };
 }
 
