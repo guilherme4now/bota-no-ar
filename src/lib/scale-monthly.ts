@@ -6,6 +6,7 @@ import { sundayRuleFindings } from './scale-unit-rules';
 
 import { addDays, format, parseISO, startOfMonth, endOfMonth, startOfWeek, isSameMonth } from 'date-fns';
 import { generatePlan } from './scale-generator';
+import { generateBestEffortPlan } from './scale-strategy';
 import { analyzePlan, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
 import { auditUnionCompliance, type EmployeeContractRegime, type UnionAuditReport } from './scale-union-compliance';
 
@@ -30,6 +31,8 @@ export interface MonthlyPlanResult {
   /** Alertas legais e avisos operacionais das regras da unidade (não impedem publicar). */
   warnings: { severity: 'legal' | 'operational' | 'block'; source: string; message: string }[];
   unionAudit: UnionAuditReport;
+  /** True quando ao menos uma semana usou distribuição melhor-esforço (100% CLT, sem contratações) porque a cobertura mínima estrita não fechava. */
+  usedBestEffortFallback?: boolean;
 }
 
 /**
@@ -159,6 +162,7 @@ export function generateMonthlyPlan(
   const accumulatedExisting = [...baseContext.existing];
 
   let totalMinutes = 0;
+  let usedBestEffortFallback = false;
   const issues: string[] = [];
   const warnings: MonthlyPlanResult['warnings'] = [];
 
@@ -181,6 +185,17 @@ export function generateMonthlyPlan(
         break;
       } catch (e) {
         lastError = e;
+      }
+    }
+
+    // Se a cobertura mínima estrita não fecha com a equipe atual, gera automaticamente
+    // a melhor escala visual possível 100% CLT (sem contratações) em vez de deixar a semana toda em "Folga".
+    if (!summary) {
+      try {
+        summary = generateBestEffortPlan(monday, chainedContext, (variation + i) % 20, i);
+        usedBestEffortFallback = true;
+      } catch (fallbackErr) {
+        lastError = lastError ?? fallbackErr;
       }
     }
 
@@ -279,7 +294,9 @@ export function generateMonthlyPlan(
   const minTotal = allCoverage.reduce((n, r) => n + r.minimum, 0);
   const overallCoveragePercent = minTotal
     ? Math.round((100 * allCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
-    : 100;
+    : allAssignments.length > 0
+      ? 100
+      : 0;
 
   const monthDate = parseISO(`${monthKey}-01`);
   const monthLabel = monthDate.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
@@ -298,5 +315,6 @@ export function generateMonthlyPlan(
     issues: [...new Set(issues)],
     warnings: [...new Map(warnings.map((w) => [w.message, w])).values()],
     unionAudit,
+    usedBestEffortFallback,
   };
 }

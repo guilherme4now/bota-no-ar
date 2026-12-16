@@ -926,10 +926,15 @@ export default function ScalePlanPreview({
                     >
                       <option value="">{vacation ? 'Férias' : 'Folga'}</option>
                       {c.answers.shifts
-                        .filter((s) => !c.answers.employee_shifts[e.id]?.length || c.answers.employee_shifts[e.id]?.includes(s.id))
+                        .filter(
+                          (s) =>
+                            s.id === a?.shift_id ||
+                            !c.answers.employee_shifts[e.id]?.length ||
+                            c.answers.employee_shifts[e.id]?.includes(s.id),
+                        )
                         .map((s) => (
                           <option key={s.id} value={s.id}>
-                            {s.name} ({s.start}–{s.end})
+                            {s.start}–{s.end} · {s.name}
                           </option>
                         ))}
                     </select>
@@ -957,7 +962,7 @@ export default function ScalePlanPreview({
                   <th
                     key={d}
                     className={cn(
-                      'min-w-28 text-center px-2 py-2 font-medium',
+                      'min-w-36 text-center px-2 py-2 font-medium',
                       isSunday && 'bg-red-500/10 text-red-600 dark:text-red-400',
                       isSaturday && 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
                     )}
@@ -1008,19 +1013,19 @@ export default function ScalePlanPreview({
                     const assignedShift = shiftVis?.shift;
 
                     return (
-                      <td key={date} className="p-1 text-center">
+                      <td key={date} className="p-1 text-center align-top">
                         <span className="hidden print:block text-[9px] leading-tight font-medium">
                           {vacation
                             ? 'Férias'
                             : assignedShift
-                            ? `${assignedShift.name} (${assignedShift.start}–${assignedShift.end})`
+                            ? `${assignedShift.start}–${assignedShift.end} · ${assignedShift.name}`
                             : 'Folga'}
                         </span>
                         <select
                           disabled={locked || Boolean(vacation)}
                           aria-label={`${e.display_name} em ${date}`}
                           className={cn(
-                            'text-xs w-full rounded border px-1.5 py-1 transition-colors',
+                            'text-xs w-full rounded border px-1.5 py-1 transition-colors tabular-nums',
                             isOff && 'bg-muted/50 text-muted-foreground border-transparent',
                             a && (shiftVis?.cell || 'bg-primary/10 border-primary/30 text-primary font-medium'),
                             vacation && 'bg-amber-500/10 border-amber-500/30 text-amber-600'
@@ -1036,16 +1041,27 @@ export default function ScalePlanPreview({
                         >
                           <option value="">{vacation ? 'Férias' : 'Folga'}</option>
                           {c.answers.shifts
-                            .filter((s) => !c.answers.employee_shifts[e.id]?.length || c.answers.employee_shifts[e.id]?.includes(s.id))
+                            .filter(
+                              (s) =>
+                                s.id === a?.shift_id ||
+                                !c.answers.employee_shifts[e.id]?.length ||
+                                c.answers.employee_shifts[e.id]?.includes(s.id),
+                            )
                             .map((s) => {
                               const vis = shiftVisualMap.get(s.id);
                               return (
                                 <option key={s.id} value={s.id}>
-                                  {s.name} ({s.start}–{s.end}){vis?.isNight ? ' · Noturno' : ''}
+                                  {s.start}–{s.end} · {s.name}{vis?.isNight ? ' · Noturno' : ''}
                                 </option>
                               );
                             })}
                         </select>
+                        {assignedShift && (
+                          <span className="no-print block text-[10px] text-muted-foreground truncate mt-0.5 px-0.5">
+                            {assignedShift.name}
+                            {assignedShift.pause > 0 ? ` · ${assignedShift.pause}m` : ''}
+                          </span>
+                        )}
                       </td>
                     );
                   })}
@@ -1062,6 +1078,9 @@ export default function ScalePlanPreview({
                 const dayIdx = (new Date(`${date}T12:00:00`).getDay() + 6) % 7;
                 const isOpen = c.answers.operating_days.includes(dayIdx);
                 const covRows = isOpen ? coverageForDate(c.answers, date) : [];
+                const dayTotalPeople = new Set(
+                  summary.assignments.filter((a) => a.date === date).map((a) => a.employee_id),
+                ).size;
                 return (
                   <td key={date} className="px-1.5 py-1.5 align-top">
                     {!isOpen || covRows.length === 0 ? (
@@ -1078,18 +1097,28 @@ export default function ScalePlanPreview({
                           return (
                             <div
                               key={row.shift_id}
-                              title={`${sh?.name || 'Turno'}: ${actual} escalado(s) / mínimo ${row.minimum}`}
+                              title={`${sh?.name || 'Turno'} (${sh ? `${sh.start}–${sh.end}` : ''}): ${actual} escalado(s) / mínimo ${row.minimum}`}
                               className={cn(
-                                'rounded px-1.5 py-0.5 text-[10px] font-mono text-center truncate',
+                                'rounded px-1.5 py-0.5 text-[10px] font-mono text-center leading-tight',
                                 met
                                   ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
                                   : 'bg-destructive/15 text-destructive font-bold',
                               )}
                             >
-                              {shortName} {actual}/{row.minimum}
+                              <span className="block truncate">
+                                {shortName} {actual}/{row.minimum}
+                              </span>
+                              {sh && (
+                                <span className="block text-[9px] opacity-80 tabular-nums">
+                                  {sh.start}–{sh.end}
+                                </span>
+                              )}
                             </div>
                           );
                         })}
+                        <span className="block text-center text-[9px] text-muted-foreground font-medium pt-0.5 tabular-nums">
+                          {dayTotalPeople} pessoa{dayTotalPeople === 1 ? '' : 's'} no dia
+                        </span>
                       </div>
                     )}
                   </td>

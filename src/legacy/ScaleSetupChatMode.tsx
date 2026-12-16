@@ -324,16 +324,27 @@ export default function ScaleSetupChatMode({
     return nextConfigs;
   }
 
-  function buildLinkedShifts(ids: string[], configs: SetupAnswers['employees_config']): SetupAnswers['employee_shifts'] {
-    const nextShifts = { ...answers.employee_shifts };
+  function buildLinkedShifts(
+    ids: string[],
+    configs: SetupAnswers['employees_config'],
+    shifts: SetupAnswers['shifts'] = answers.shifts,
+    sectors: SetupAnswers['sectors'] = answers.sectors,
+    existingLinks: SetupAnswers['employee_shifts'] = answers.employee_shifts,
+  ): SetupAnswers['employee_shifts'] {
+    const nextShifts = { ...existingLinks };
     for (const id of ids) {
       if (!nextShifts[id] || nextShifts[id].length === 0) {
-        const primary = defaultPrimaryShiftId(
-          { shifts: answers.shifts, sectors: answers.sectors, employees_config: configs },
-          id,
-        );
-        if (primary) {
-          nextShifts[id] = [primary];
+        const empSector = (configs[id]?.sector || sectors[0] || '').toLocaleLowerCase('pt-BR');
+        const sectorShiftIds = shifts
+          .filter((s) => s.sector.toLocaleLowerCase('pt-BR') === empSector)
+          .map((s) => s.id);
+        if (sectorShiftIds.length > 0) {
+          nextShifts[id] = sectorShiftIds;
+        } else {
+          const primary = defaultPrimaryShiftId({ shifts, sectors, employees_config: configs }, id);
+          if (primary) {
+            nextShifts[id] = [primary];
+          }
         }
       }
     }
@@ -496,13 +507,7 @@ export default function ScaleSetupChatMode({
             nextSex[empId] = meta.sex;
           }
         });
-        const nextShifts = { ...next.employee_shifts };
-        for (const empId of mergedIds) {
-          if (!nextShifts[empId] || nextShifts[empId].length === 0) {
-            const primary = defaultPrimaryShiftId({ shifts: next.shifts, sectors: next.sectors, employees_config: nextConfigs }, empId);
-            if (primary) nextShifts[empId] = [primary];
-          }
-        }
+        const nextShifts = buildLinkedShifts(mergedIds, nextConfigs, next.shifts, next.sectors, next.employee_shifts);
         next = {
           ...next,
           employee_ids: mergedIds,

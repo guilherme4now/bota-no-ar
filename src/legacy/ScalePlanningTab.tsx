@@ -334,6 +334,22 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       setStored(null);
       setVariation((variation + 1) % 20);
     } catch (e) {
+      const baseContext = query.data?.context;
+      const hasTeamAndShifts =
+        Boolean(baseContext) &&
+        (baseContext?.answers.employee_ids.length ?? 0) > 0 &&
+        (baseContext?.answers.shifts.length ?? 0) > 0;
+      if (baseContext && hasTeamAndShifts) {
+        try {
+          const report = optimizeScaleStrategically(monday, baseContext, { variation });
+          setStrategicReport(report);
+          loadScenarioIntoPreview(report.bestZeroHireScenario);
+          setVariation((v) => (v + 1) % 20);
+          return;
+        } catch {
+          // Falls through to display the original error below
+        }
+      }
       setError(e instanceof Error ? e.message : 'Não foi possível gerar.');
     } finally {
       setBusy(false);
@@ -351,6 +367,20 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     try {
       const baseContext = query.data.context;
       const monthResult = generateMonthlyPlan(selectedMonth, baseContext, variation);
+
+      if (monthResult.usedBestEffortFallback && baseContext.answers.employee_ids.length > 0 && baseContext.answers.shifts.length > 0) {
+        try {
+          const firstMonday = getMonthMondays(selectedMonth)[0] || monday;
+          const report = optimizeScaleStrategically(firstMonday, baseContext, { variation });
+          setStrategicReport(report);
+          loadScenarioIntoPreview(report.bestZeroHireScenario);
+          setVariation((v) => (v + 1) % 20);
+          return;
+        } catch {
+          // Mantém a prévia mensal de melhor esforço já calculada abaixo
+        }
+      }
+
       setMonthlyPreview(monthResult);
 
       // Converte o resultado mensal em um PlanResult consolidado
@@ -840,7 +870,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             isMonthly={planningMode === 'month'}
             monthLabel={currentMonthLabel}
             strategicChanges={activeStrategicScenario?.changes}
-            defaultViewMode={strategicReport ? 'employee' : 'grid'}
+            defaultViewMode="grid"
             published={stored?.status === 'published'}
             locked={stored?.status === 'published' || busy}
             onChange={(assignments) => {

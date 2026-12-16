@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { setupAnswersSchema } from '../lib/scale-setup';
-import { netMinutes, type PlanningContext } from '../lib/scale-planning';
+import { analyzePlan, makeAssignment, netMinutes, type PlanningContext } from '../lib/scale-planning';
+import { generateMonthlyPlan } from '../lib/scale-monthly';
 import {
   buildEmployeeScheduleSheets,
   buildStrategicContextBrief,
@@ -383,5 +384,104 @@ describe('Strategic Zero-Hire Scale Optimization Engine', () => {
     // Switching to Grade por Dia works cleanly
     fireEvent.click(screen.getByRole('button', { name: /Grade por Dia/i }));
     expect(screen.getByText(/Colaborador \/ Resumo/i)).toBeInTheDocument();
+  });
+
+  it('generateMonthlyPlan falls back to best-effort CLT assignments instead of returning all Folga when minimum coverage exceeds team capacity', () => {
+    // 2 employees (capacity 10 slots/week) vs minimum 2 people/day for 7 days (14 slots/week)
+    const ctx: PlanningContext = {
+      answers: setupAnswersSchema.parse({
+        model: '5x2',
+        daily_minutes: 504,
+        weekly_minutes: 2520,
+        operating_days: [0, 1, 2, 3, 4, 5, 6],
+        sectors: ['Atendimento'],
+        shifts: [{ id: SHIFT_A, name: 'Comercial', sector: 'Atendimento', start: '08:00', end: '17:24', pause: 60 }],
+        employee_ids: [EMP_1, EMP_2],
+        employee_shifts: { [EMP_1]: [SHIFT_A], [EMP_2]: [SHIFT_A] },
+        employees_config: {
+          [EMP_1]: { sector: 'Atendimento', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42 },
+          [EMP_2]: { sector: 'Atendimento', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42 },
+        },
+        coverage: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, shift_id: SHIFT_A, minimum: 2, ideal: 2 })),
+      }),
+      employees: [
+        { id: EMP_1, display_name: 'Ana Silva', active: true },
+        { id: EMP_2, display_name: 'Bruno Lima', active: true },
+      ],
+      existing: [],
+      availability: [],
+      absences: [],
+      vacations: [],
+      timezone: 'America/Sao_Paulo',
+      setup_version: 1,
+      rules: baseRules(),
+    };
+
+    const month = generateMonthlyPlan('2026-12', ctx, 0);
+    expect(month.usedBestEffortFallback).toBe(true);
+    // Must populate real shifts across the month instead of leaving everyone as "Folga"
+    expect(month.allAssignments.length).toBeGreaterThanOrEqual(30);
+    expect(month.totalMinutes).toBeGreaterThan(0);
+    // Coverage must reflect actual shortfall (< 100%, not falsely 100%)
+    expect(month.overallCoveragePercent).toBeGreaterThan(0);
+    expect(month.overallCoveragePercent).toBeLessThan(100);
+  });
+
+  it('ScalePlanPreview grid shows shift hours prominently and preserves assigned shifts outside employee_shifts', () => {
+    const shiftA = { id: SHIFT_A, name: 'Manhã', sector: 'Loja', start: '08:00', end: '17:24', pause: 60 };
+    const shiftB = { id: SHIFT_B, name: 'Tarde', sector: 'Loja', start: '12:00', end: '21:24', pause: 60 };
+    const ctx: PlanningContext = {
+      answers: setupAnswersSchema.parse({
+        model: '5x2',
+        daily_minutes: 504,
+        weekly_minutes: 2520,
+        operating_days: [0, 1, 2, 3, 4],
+        sectors: ['Loja'],
+        shifts: [shiftA, shiftB],
+        employee_ids: [EMP_1],
+        // Only SHIFT_A is in employee_shifts, but Monday assignment uses SHIFT_B
+        employee_shifts: { [EMP_1]: [SHIFT_A] },
+        employees_config: {
+          [EMP_1]: { sector: 'Loja', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42 },
+        },
+        coverage: [0, 1, 2, 3, 4].map((day) => ({ day, shift_id: SHIFT_A, minimum: 1, ideal: 1 })),
+      }),
+      employees: [{ id: EMP_1, display_name: 'Carla Mendes', active: true }],
+      existing: [],
+      availability: [],
+      absences: [],
+      vacations: [],
+      timezone: 'America/Sao_Paulo',
+      setup_version: 1,
+      rules: baseRules(),
+    };
+
+    const assignments = [makeAssignment(EMP_1, shiftB, MONDAY, ctx.timezone)];
+    const summary = analyzePlan(assignments, MONDAY, ctx);
+
+    render(
+      <ScalePlanPreview
+        summary={summary}
+        context={ctx}
+        monday={MONDAY}
+        locked={false}
+        published={false}
+        defaultViewMode="grid"
+        onChange={() => {}}
+      />,
+    );
+
+    // Both mobile and desktop selects must keep SHIFT_B selected (not silently fall back to Folga) and show its hours
+    const mondaySelects = screen.getAllByLabelText(`Carla Mendes em ${MONDAY}`) as HTMLSelectElement[];
+    expect(mondaySelects.length).toBeGreaterThanOrEqual(1);
+    for (const sel of mondaySelects) {
+      expect(sel.value).toBe(SHIFT_B);
+      expect(sel.selectedOptions[0]?.textContent).toContain('12:00–21:24');
+    }
+
+    // Coverage footer shows shift hours and headcount per day
+    const tfoot = screen.getByLabelText('Cobertura por dia e turno');
+    expect(tfoot).toHaveTextContent('08:00–17:24');
+    expect(tfoot).toHaveTextContent('1 pessoa no dia');
   });
 });
