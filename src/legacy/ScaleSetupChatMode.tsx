@@ -308,13 +308,17 @@ export default function ScaleSetupChatMode({
   function buildEmployeeConfigs(ids: string[]): SetupAnswers['employees_config'] {
     const nextConfigs = { ...answers.employees_config };
     const regime = defaultRegimeFor(answers);
-    const defaultSector = answers.sectors[0] || 'Geral';
+    const shiftSectors = Array.from(new Set(answers.shifts.map((s) => s.sector).filter(Boolean)));
+    const targetSectors = shiftSectors.length > 0 ? shiftSectors : (answers.sectors.length > 0 ? answers.sectors : ['Geral']);
     const dailyHours = Math.round((answers.daily_minutes / 60) * 100) / 100;
     const weeklyHours = Math.round((answers.weekly_minutes / 60) * 100) / 100;
+    let assignIdx = 0;
     for (const id of ids) {
       if (!nextConfigs[id]) {
+        const sector = targetSectors[assignIdx % targetSectors.length] || 'Geral';
+        assignIdx += 1;
         nextConfigs[id] = {
-          sector: defaultSector,
+          sector,
           regime,
           daily_hours: dailyHours,
           weekly_hours: weeklyHours,
@@ -332,6 +336,7 @@ export default function ScaleSetupChatMode({
     existingLinks: SetupAnswers['employee_shifts'] = answers.employee_shifts,
   ): SetupAnswers['employee_shifts'] {
     const nextShifts = { ...existingLinks };
+    const newlyLinkedIds: string[] = [];
     for (const id of ids) {
       if (!nextShifts[id] || nextShifts[id].length === 0) {
         const empSector = (configs[id]?.sector || sectors[0] || '').toLocaleLowerCase('pt-BR');
@@ -345,6 +350,18 @@ export default function ScaleSetupChatMode({
           if (primary) {
             nextShifts[id] = [primary];
           }
+        }
+        newlyLinkedIds.push(id);
+      }
+    }
+    // Garante que nenhum turno configurado fique com 0 colaboradores vinculados (ex.: 2 pessoas para 3 setores)
+    if (newlyLinkedIds.length > 0 && shifts.length > 0) {
+      const coveredShiftIds = new Set(ids.flatMap((id) => nextShifts[id] || []));
+      const orphanShiftIds = shifts.map((s) => s.id).filter((sid) => !coveredShiftIds.has(sid));
+      if (orphanShiftIds.length > 0) {
+        for (const id of newlyLinkedIds) {
+          const current = nextShifts[id] || [];
+          nextShifts[id] = Array.from(new Set([...current, ...orphanShiftIds]));
         }
       }
     }

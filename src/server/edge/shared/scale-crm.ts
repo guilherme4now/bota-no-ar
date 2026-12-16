@@ -53,7 +53,7 @@ async function syncEmployeeConfigToSetup(
   companyId: string,
   unitId: string,
   employeeId: string,
-  params: { sector?: string; regime?: string; sex?: string; stage: string },
+  params: { sector?: string; regime?: string; sex?: string; stage: string; includeInScale?: boolean },
 ) {
   try {
     const { data: setup } = await client
@@ -91,6 +91,34 @@ async function syncEmployeeConfigToSetup(
     // Ensure inactive employees are excluded from future setup selection without touching published shifts
     if (params.stage === 'inactive' && Array.isArray(answers['employee_ids'])) {
       answers['employee_ids'] = answers['employee_ids'].filter((id) => id !== employeeId);
+    } else if (params.stage === 'active' && params.includeInScale) {
+      const currentIds = Array.isArray(answers['employee_ids'])
+        ? answers['employee_ids'].filter((id): id is string => typeof id === 'string')
+        : [];
+      if (!currentIds.includes(employeeId)) {
+        answers['employee_ids'] = [...currentIds, employeeId];
+      }
+      const rawEmpShifts = answers['employee_shifts'];
+      const empShifts =
+        rawEmpShifts && typeof rawEmpShifts === 'object' && !Array.isArray(rawEmpShifts)
+          ? { ...(rawEmpShifts as Record<string, string[]>) }
+          : {};
+      if (!Array.isArray(empShifts[employeeId]) || empShifts[employeeId].length === 0) {
+        const rawShifts = Array.isArray(answers['shifts'])
+          ? (answers['shifts'] as Array<{ id?: unknown; sector?: unknown }>)
+          : [];
+        const sectorNorm = sector.toLocaleLowerCase('pt-BR');
+        const matchingShiftIds = rawShifts
+          .filter((sh) => typeof sh.id === 'string' && typeof sh.sector === 'string' && sh.sector.toLocaleLowerCase('pt-BR') === sectorNorm)
+          .map((sh) => sh.id as string);
+        const fallbackShiftId = rawShifts.find((sh) => typeof sh.id === 'string')?.id as string | undefined;
+        if (matchingShiftIds.length > 0) {
+          empShifts[employeeId] = matchingShiftIds;
+        } else if (fallbackShiftId) {
+          empShifts[employeeId] = [fallbackShiftId];
+        }
+        answers['employee_shifts'] = empShifts;
+      }
     }
 
     await client
@@ -316,6 +344,7 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
         regime,
         sex,
         stage: body['stage'],
+        includeInScale: body['include_in_scale'] === true,
       });
     }
 

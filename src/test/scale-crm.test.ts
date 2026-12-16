@@ -213,6 +213,52 @@ describe('Employee CRM rules', () => {
     expect(synced?.weekly_hours).toBe(40);
   });
 
+  it('auto-includes active imported employee in employee_ids and links matching sector shifts when include_in_scale is true', async () => {
+    const SHIFT_1 = 'aaaa1111-1111-4111-8111-111111111111';
+    const SHIFT_2 = 'bbbb2222-2222-4222-8222-222222222222';
+    let updatedSetup: Record<string, unknown> | null = null;
+    const client = createMockSupabase({
+      setupAnswers: {
+        employee_ids: [],
+        employee_shifts: {},
+        employees_config: {},
+        shifts: [
+          { id: SHIFT_1, name: 'Manhã', sector: 'Portaria', start: '07:00', end: '16:24', pause: 60 },
+          { id: SHIFT_2, name: 'Tarde', sector: 'Portaria', start: '13:00', end: '22:24', pause: 60 },
+        ],
+      },
+      onSetupUpdate: (p) => { updatedSetup = p; },
+    });
+
+    const response = await handleScaleCrm(
+      new Request('https://app.test/scale/crm', {
+        method: 'POST',
+        body: JSON.stringify({
+          company_id: COMPANY_ID,
+          unit_id: UNIT_ID,
+          employee_id: EMP_ID,
+          display_name: 'Carlos Importado',
+          job_title: 'Porteiro',
+          phone: '11988887777',
+          stage: 'active',
+          sector: 'Portaria',
+          regime: '5x2_8h24',
+          include_in_scale: true,
+          confirmed: true,
+          notes: '[Setor: Portaria] [Escala: 5x2_8h24]',
+        }),
+      }),
+      client,
+      'manager-user',
+    );
+    expect(response.status).toBe(200);
+    const answers = (updatedSetup as {
+      answers: { employee_ids: string[]; employee_shifts: Record<string, string[]> };
+    } | null)?.answers;
+    expect(answers?.employee_ids).toContain(EMP_ID);
+    expect(answers?.employee_shifts[EMP_ID]).toEqual([SHIFT_1, SHIFT_2]);
+  });
+
   it('hides legacy 5x2 44h (8h48) option for new employees and renders optional Próximo acompanhamento field', () => {
     const onSave = vi.fn(async () => {});
     render(createElement(ScaleCrmEditor, { contact: null, saving: false, onClose: () => {}, onSave }));

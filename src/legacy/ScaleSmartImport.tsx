@@ -54,6 +54,7 @@ export function ScaleSmartImport({
   const [rawText, setRawText] = useState('');
   const [readingPdf, setReadingPdf] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [includeInScale, setIncludeInScale] = useState(true);
   const [feedback, setFeedback] = useState('');
 
   function parseText(content: string) {
@@ -185,6 +186,10 @@ export function ScaleSmartImport({
             phone: emp.phone || null,
             active: true,
             stage: 'active',
+            sector: emp.sector,
+            regime: emp.shift,
+            include_in_scale: includeInScale,
+            confirmed: true,
             notes: `[Setor: ${emp.sector}] [Escala: ${emp.shift}]`,
           }),
         });
@@ -199,7 +204,7 @@ export function ScaleSmartImport({
     if (created > 0) {
       onImported();
       setFeedback(
-        `${created} colaborador(es) cadastrado(s) sem sobrescrever registros existentes.${failed > 0 ? ` (${failed} falhou)` : ''}`,
+        `${created} colaborador(es) cadastrado(s)${includeInScale ? ' e incluído(s) automaticamente na Escala 5x2 da unidade' : ''}.${failed > 0 ? ` (${failed} falhou)` : ''}`,
       );
       setRows([]);
       setRawText('');
@@ -310,6 +315,15 @@ export function ScaleSmartImport({
               {feedback}
             </div>
           )}
+
+          <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeInScale}
+              onChange={(e) => setIncludeInScale(e.target.checked)}
+            />
+            <span>Incluir automaticamente na Escala 5x2 da unidade (vincula aos turnos do setor)</span>
+          </label>
 
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
