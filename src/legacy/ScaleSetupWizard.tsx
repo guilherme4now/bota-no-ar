@@ -274,12 +274,13 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
     setError('');
   };
 
-  async function createEmployeesBatch(names: string[]): Promise<string[]> {
-    const createdIds: string[] = [];
+  async function createEmployeesBatch(names: string[]): Promise<Array<string | null>> {
+    const createdIds: Array<string | null> = [];
     const defaultSector = answers.sectors[0] || 'Geral';
     const defaultJob = answers.jobs[0] || 'Colaborador';
     const regimeKey = answers.weekly_minutes <= 2400 ? '5x2_8h' : answers.weekly_minutes <= 2520 ? '5x2_8h24' : '5x2_8h48';
     for (const displayName of names) {
+      try {
       const res = await apiFetch('/scale/crm', {
         method: 'POST',
         body: JSON.stringify({
@@ -297,8 +298,9 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
       if (res.ok) {
         const body = await res.json().catch(() => ({}));
         const createdId = typeof body?.data === 'string' ? body.data : body?.data?.id;
-        if (createdId) createdIds.push(createdId);
-      }
+        createdIds.push(typeof createdId === 'string' && createdId ? createdId : null);
+      } else createdIds.push(null);
+      } catch { createdIds.push(null); }
     }
     await qc.invalidateQueries({ queryKey: ['scale-setup-team', companyId, unitId] });
     return createdIds;

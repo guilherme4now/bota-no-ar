@@ -83,7 +83,7 @@ export const SCALE_5X2_DEFAULTS = {
   effectiveStartDate: "2026-12-16",
   effectiveStatus: "pendente_confirmacao" as EffectiveStatus,
   effectiveNote:
-    "Data de 16/12/2026 mencionada como possível início da jornada de 42h, porém ainda não confirmada de forma inequívoca. Escalas e folhas já fechadas não podem ser alteradas retroativamente.",
+    "A referência geral de até 42h iniciou em 16/12/2026 (EC 141/2026). Confirme o enquadramento específico e a vigência da configuração da empresa. Escalas e folhas já fechadas não podem ser alteradas retroativamente.",
 } as const;
 
 export const scale5x2ConfigSchema = z.object({

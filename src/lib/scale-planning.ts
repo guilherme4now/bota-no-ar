@@ -1,3 +1,4 @@
+import { getTransitionRuleForDate } from './scale/scale-transition-rules';
 import {unitRuleFindings} from './scale-unit-rules';
 import { z } from 'zod';
 import { addDays, format, parseISO } from 'date-fns';
@@ -67,6 +68,11 @@ export function employeeEffectiveLimits(employeeId:string,dates:string[],c:Plann
  else if(cfg?.regime==='scale_4x3_36h'||(!cfg&&a.model==='4x3')){requiredWorkdays=Math.min(base,4);}
  else if(cfg?.regime==='custom'||a.model==='flexible'){flexibleWorkdays=true;requiredWorkdays=Math.min(available,6);maxStreak=6;}
  else if(cfg){const days=REGIME_WORKDAYS[cfg.regime];if(days!==undefined)requiredWorkdays=Math.min(base,days);}
+ // Apply the date-dependent general cap only to ordinary 5x2 regimes, never rewrite historic configuration.
+ // Weeks spanning a change use the stricter reference as a conservative planning constraint.
+ if(!alternating && (cfg?.regime.startsWith('5x2_') || (!cfg && a.model==='5x2')) && dates.length){
+  maxWeeklyMinutes=Math.min(maxWeeklyMinutes,...dates.map(date=>getTransitionRuleForDate(date).reference_weekly_hours*60));
+ }
  return {requiredWorkdays:Math.max(0,requiredWorkdays),maxWeeklyMinutes,maxDailyMinutes,maxStreak,minRestMinutes,alternating,flexibleWorkdays};
 }
 export function netMinutes(a:Pick<PlanAssignment,'starts_at'|'ends_at'|'break_minutes'>):number{return (Date.parse(a.ends_at)-Date.parse(a.starts_at))/60000-a.break_minutes;}

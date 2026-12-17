@@ -22,7 +22,7 @@ interface ScaleSetupChatModeProps {
   saving: boolean;
   onChange: (next: SetupAnswers) => void;
   onSaveNow: (next: SetupAnswers, step: number, confirmed?: boolean) => Promise<boolean>;
-  onCreateEmployees: (names: string[]) => Promise<string[]>;
+  onCreateEmployees: (names: string[]) => Promise<Array<string | null>>;
   onOpenCrmModal: () => void;
   onSwitchToVisual: () => void;
   onComplete: () => void;
@@ -336,7 +336,6 @@ export default function ScaleSetupChatMode({
     existingLinks: SetupAnswers['employee_shifts'] = answers.employee_shifts,
   ): SetupAnswers['employee_shifts'] {
     const nextShifts = { ...existingLinks };
-    const newlyLinkedIds: string[] = [];
     for (const id of ids) {
       if (!nextShifts[id] || nextShifts[id].length === 0) {
         const empSector = (configs[id]?.sector || sectors[0] || '').toLocaleLowerCase('pt-BR');
@@ -351,20 +350,9 @@ export default function ScaleSetupChatMode({
             nextShifts[id] = [primary];
           }
         }
-        newlyLinkedIds.push(id);
       }
     }
-    // Garante que nenhum turno configurado fique com 0 colaboradores vinculados (ex.: 2 pessoas para 3 setores)
-    if (newlyLinkedIds.length > 0 && shifts.length > 0) {
-      const coveredShiftIds = new Set(ids.flatMap((id) => nextShifts[id] || []));
-      const orphanShiftIds = shifts.map((s) => s.id).filter((sid) => !coveredShiftIds.has(sid));
-      if (orphanShiftIds.length > 0) {
-        for (const id of newlyLinkedIds) {
-          const current = nextShifts[id] || [];
-          nextShifts[id] = Array.from(new Set([...current, ...orphanShiftIds]));
-        }
-      }
-    }
+    // Não habilite automaticamente funcionários em setores diferentes apenas para preencher turnos descobertos.
     return nextShifts;
   }
 
@@ -396,6 +384,7 @@ export default function ScaleSetupChatMode({
         ext.lunchBreak ||
         ext.weeklyHours ||
         ext.dailyMinutes ||
+        ext.restMode ||
         ext.planningMode ||
         (ext.sectors && ext.sectors.length > 0) ||
         (ext.closedSectorDays && ext.closedSectorDays.length > 0) ||
@@ -447,7 +436,8 @@ export default function ScaleSetupChatMode({
         lunch_break_enabled: lunchEnabled,
         lunch_break_start: lunchStart,
         lunch_break_end: lunchEnd,
-        holidays: days.includes(6),
+        // Domingo e feriado são decisões independentes; preserve a opção explícita.
+        holidays: next.holidays,
       };
     }
 
@@ -488,6 +478,8 @@ export default function ScaleSetupChatMode({
       };
     }
 
+    if(ext.restMode) next = {...next, rest_mode: ext.restMode};
+
     if (ext.planningMode) {
       const defaultMonth = getAvailableMonthOptions(1)[0]?.value || '';
       next = {
@@ -499,18 +491,22 @@ export default function ScaleSetupChatMode({
 
     next = { ...next, coverage: syncCoverageWithDays(next, next.operating_days, next.operating_schedule) };
 
+    let failedNames: string[] = [];
     if (ext.employees && ext.employees.length > 0) {
-      const names = ext.employees.map((x) => x.name.trim()).filter((n) => n.length >= 2);
+      const metadata = ext.employees.filter((x) => x.name.trim().length >= 2);
+      const names = metadata.map((x) => x.name.trim());
       if (names.length > 0) {
         const createdIds = await onCreateEmployees(names);
-        const mergedIds = Array.from(new Set([...next.employee_ids, ...createdIds]));
+        failedNames = names.filter((_name, idx) => !createdIds[idx]);
+        const mergedIds = Array.from(new Set([...next.employee_ids, ...createdIds.filter((id): id is string => Boolean(id))]));
         const nextConfigs = { ...next.employees_config };
         const nextSex = { ...(next.unit_rules?.sex || {}) };
         const regime = defaultRegimeFor(next);
         const dailyHours = Math.round((next.daily_minutes / 60) * 100) / 100;
         const weeklyHours = Math.round((next.weekly_minutes / 60) * 100) / 100;
         createdIds.forEach((empId, idx) => {
-          const meta = ext.employees?.[idx];
+          if (!empId) return;
+          const meta = metadata[idx];
           const isFemale = meta?.sex === 'F';
           const sec = meta?.sector && next.sectors.includes(meta.sector) ? meta.sector : next.sectors[0] || 'Geral';
           nextConfigs[empId] = {
@@ -537,7 +533,7 @@ export default function ScaleSetupChatMode({
 
     onChange(next);
     const nextStage: Stage =
-      next.employee_ids.length > 0 && next.shifts.length > 0
+      failedNames.length > 0 ? 'team' : next.employee_ids.length > 0 && next.shifts.length > 0
         ? 'done'
         : ext.planningMode
           ? 'team'
@@ -561,7 +557,7 @@ export default function ScaleSetupChatMode({
               ? '\n3️⃣ Qual jornada 5x2 vamos adotar? (Pela nova regra de 16/12/2026: 42h/sem · 8h24/dia)'
               : '\n2️⃣ Quer manter os horários sugeridos ou ajustar dias e horários?';
     const faqPrefix = ext.faqAnswer ? `${ext.faqAnswer}\n\n` : '';
-    pushMessages(raw, `${faqPrefix}Entendi e já salvei tudo no sistema:${bullets}${nextHint}`);
+    pushMessages(raw, `${faqPrefix}Configuração salva:${bullets}${failedNames.length ? `\nNão consegui cadastrar: ${failedNames.join(', ')}. Envie apenas esses nomes novamente.\n` : nextHint}`);
     setStage(nextStage);
     return true;
   }
@@ -577,6 +573,7 @@ export default function ScaleSetupChatMode({
     try {
       await new Promise((resolve) => window.setTimeout(resolve, 260));
       const extracted = interpretTinaMessage(raw, stage, answers.sectors);
+      if (extracted.clarification) { pushMessages(raw, extracted.clarification); return; }
       const handled = await applyTinaExtraction(raw, extracted);
       if (handled) return;
       if (extracted.faqAnswer) {
@@ -637,7 +634,9 @@ export default function ScaleSetupChatMode({
       setCreatingTeam(true);
       try {
         const createdIds = await onCreateEmployees(names);
-        const merged = Array.from(new Set([...answers.employee_ids, ...createdIds]));
+        const successfulNames = names.filter((_name, idx) => Boolean(createdIds[idx]));
+        const failedNames = names.filter((_name, idx) => !createdIds[idx]);
+        const merged = Array.from(new Set([...answers.employee_ids, ...createdIds.filter((id): id is string => Boolean(id))]));
         const nextConfigs = buildEmployeeConfigs(merged);
         const updated: SetupAnswers = {
           ...answers,
@@ -649,9 +648,9 @@ export default function ScaleSetupChatMode({
         if (!(await onSaveNow(updated, 3))) return;
         pushMessages(
           raw,
-          `Cadastrei e vinculei **${createdIds.length} colaborador(es)** automaticamente (${names.join(', ')})! Tudo salvo no banco.\n\nAgora é só clicar em **Confirmar e gerar escala 5x2** abaixo ou abrir **Ver no modo cards** para ajustes finos.`,
+          `Cadastrei e vinculei **${successfulNames.length} colaborador(es)**${successfulNames.length ? ` (${successfulNames.join(', ')})` : ''}. ${failedNames.length ? `Não consegui cadastrar: ${failedNames.join(', ')}. Envie apenas esses nomes novamente.` : 'Revise a equipe e clique em Confirmar e gerar escala 5x2 ou ajuste nos cards.'}`,
         );
-        setStage('done');
+        setStage(failedNames.length ? 'team' : 'done');
       } catch {
         pushMessages(raw, 'Não consegui cadastrar automaticamente agora — você pode usar o botão "+ Cadastrar com detalhes" abaixo.');
       } finally {

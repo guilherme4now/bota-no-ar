@@ -45,3 +45,17 @@ describe('Tina zero-token NLU engine (Escala 5x2 · EC 141/2026)', () => {
     expect(matchTinaFaq('Qual o intervalo mínimo de almoço?')).toContain('11h');
   });
 });
+
+describe('Primeiro acesso de um bar com dois turnos',()=>{
+ it('não reduz dois horários a um só nem altera o cadastro sem esclarecer',()=>{
+   const result=interpretTinaMessage('Tenho um bar, primeiro turno das 12h às 20h e segundo das 20h às 02h','segment');
+   expect(result.clarification).toContain('dois ou mais horários');
+   expect(result.openingTime).toBeUndefined();
+ });
+ it('não redefine o segmento quando o gestor fala do bar já configurado',()=>{
+   const result=interpretTinaMessage('Meu bar funciona todos os dias das 12h às 02h','schedule');
+   expect(result.segmentId).toBeNull();
+   expect(result.openingTime).toBe('12:00');
+   expect(result.closingTime).toBe('02:00');
+ });
+});

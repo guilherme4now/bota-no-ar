@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { addDays, format, parseISO } from 'date-fns';
-import { formatInTimeZone } from 'date-fns-tz';
+import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { isArchivedCrmRecord, normalizeEmployeePhone } from '../../../legacy/lib/scaleCrm';
 import { setupAnswersSchema } from '../../../lib/scale-setup';
 import type { PlanAssignment, PlanningContext } from '../../../lib/scale-planning';
@@ -13,7 +13,7 @@ import { encodeName, evolutionFetch, getEvolutionConfig } from '../evolution-api
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const CONFIRMATION_RE = /^(?:confirmo|confirmado|confirmada|ok|okay|recebi|recebido|aprovo|aprovado|de\s+acordo|estou\s+de\s+acordo|ciente|combinado|fechado|certo|beleza|tudo\s+certo|sim)[!.?\s]*$/i;
+const CONFIRMATION_RE = /^(?:confirmo|confirmado|confirmada|recebi|recebido|ciente)[!.?\s]*$/i;
 
 export function isEmployeeScaleConfirmationMessage(text: string): boolean {
   const trimmed = text.trim();
@@ -23,6 +23,28 @@ export function isEmployeeScaleConfirmationMessage(text: string): boolean {
 
 export function isDayOffSwapIntent(text: string): boolean {
   return /(?:troc\w*\s+(?:(?:de|a|o|minha|meu|suas?|seus?)\s+)*folga|substitu\w*\s+(?:(?:a|o|minha|meu|suas?|seus?)\s+)*folga|substitu\w*|cobrir|cobertura|faltar|falta|atestado|troc\w*\s+(?:(?:de|a|o|minha|meu)\s+)*(?:turno|dia)|quem\s+pode\s+cobrir|quem\s+cobre)/i.test(text);
+}
+
+
+/** Resolve one explicit day only. Relative dates use the unit's calendar, never the server's UTC date. */
+export function requestedSwapDate(text: string, localToday: string): string | null {
+  const q = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const matches = [...q.matchAll(/\b(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{4})?)\b/g)];
+  const dates = new Set<string>();
+  for (const m of matches) {
+    const raw=m[1]!;
+    const parts=raw.split('/');
+    let iso=raw;
+    if(parts.length>=2) iso=(parts[2]||localToday.slice(0,4))+'-'+parts[1]!.padStart(2,'0')+'-'+parts[0]!.padStart(2,'0');
+    const parsed=parseISO(iso);
+    if(Number.isNaN(parsed.getTime())||format(parsed,'yyyy-MM-dd')!==iso) return null;
+    dates.add(iso);
+  }
+  if(/\bhoje\b/.test(q)) dates.add(localToday);
+  if(/\bamanha\b/.test(q)) dates.add(format(addDays(parseISO(localToday),1),'yyyy-MM-dd'));
+  const weekdayPatterns=[/\bdomingo\b/,/\bsegunda(?:-feira)?\b/,/\bterca(?:-feira)?\b/,/\bquarta(?:-feira)?\b/,/\bquinta(?:-feira)?\b/,/\bsexta(?:-feira)?\b/,/\bsabado\b/];
+  weekdayPatterns.forEach((re,day)=>{if(re.test(q)){const base=parseISO(localToday);const delta=(day-base.getDay()+7)%7;dates.add(format(addDays(base,delta),'yyyy-MM-dd'));}});
+  return dates.size===1 ? [...dates][0]! : null;
 }
 
 export function formatEmployeeScaleWhatsAppMessage(params: {
@@ -276,18 +298,22 @@ export async function buildSmartSwapAdviceForAgent(
       .eq('company_id', companyId)
       .is('deleted_at', null);
     if (unitId) setupQuery = setupQuery.eq('unit_id', unitId);
-    const { data: setup } = await setupQuery.limit(1).maybeSingle();
-    if (!setup?.answers || !setup.unit_id) return '';
+    const { data: setup,error: setupError } = await setupQuery.limit(2).maybeSingle();
+    if(setupError || !setup?.answers || !setup.unit_id) return '\nNão há unidade única identificada. Peça para o gestor escolher a unidade e revisar a configuração no painel antes de calcular uma troca.';
 
     const resolvedUnitId = setup.unit_id as string;
     const answers = setupAnswersSchema.parse(setup.answers);
     if (!answers.shifts.length) return '';
 
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const endIso = format(addDays(parseISO(todayIso), 10), 'yyyy-MM-dd');
+    const {data: unitData,error: unitError}=await adminClient.from('company_units').select('timezone').eq('id',resolvedUnitId).eq('company_id',companyId).maybeSingle();
+    if(unitError||!unitData?.timezone) return '\nNão foi possível confirmar o fuso da unidade. Solicite revisão no painel.';
+    const todayIso = formatInTimeZone(new Date(), unitData.timezone, 'yyyy-MM-dd');
+    const requestedDate = requestedSwapDate(userText, todayIso);
+    if (!requestedDate) return '\nAntes de calcular a troca, peça a data exata do turno a substituir (DD/MM/AAAA). Não invente uma data.';
+    const fromIso = format(addDays(parseISO(requestedDate), -13), 'yyyy-MM-dd');
+    const endIso = format(addDays(parseISO(requestedDate), 13), 'yyyy-MM-dd');
 
-    const [unitRes, empRes, shiftRes, vacRes] = await Promise.all([
-      adminClient.from('company_units').select('timezone').eq('id', resolvedUnitId).maybeSingle(),
+    const [empRes, shiftRes, vacRes] = await Promise.all([
       adminClient
         .from('scale_employees')
         .select('id,display_name,active,scale_crm_records(notes,deleted_at)')
@@ -298,11 +324,11 @@ export async function buildSmartSwapAdviceForAgent(
         .select('employee_id,starts_at,ends_at,break_minutes,status')
         .eq('company_id', companyId)
         .eq('unit_id', resolvedUnitId)
-        .neq('status', 'cancelled')
-        .gte('starts_at', `${todayIso}T00:00:00Z`)
+        .eq('status', 'published')
+        .gte('starts_at', `${fromIso}T00:00:00Z`)
         .lte('starts_at', `${endIso}T23:59:59Z`)
         .order('starts_at')
-        .limit(120),
+        .limit(1000),
       adminClient
         .from('scale_vacations')
         .select('*')
@@ -311,20 +337,23 @@ export async function buildSmartSwapAdviceForAgent(
         .eq('status', 'approved'),
     ]);
 
-    const timezone = unitRes.data?.timezone || 'America/Sao_Paulo';
+    if (empRes.error || shiftRes.error || vacRes.error || (shiftRes.data?.length ?? 0) >= 1000) return '\nNão foi possível verificar a escala inteira. Não proponha uma substituição até consultar o painel.';
+    const timezone = unitData.timezone;
     const employees = (empRes.data || []).map((e: any) => {
       const crm = Array.isArray(e.scale_crm_records) ? e.scale_crm_records[0] : e.scale_crm_records;
       return { id: e.id, display_name: e.display_name, active: Boolean(e.active) && !isArchivedCrmRecord(crm) };
     });
 
-    const shiftByTime = new Map(answers.shifts.map((s) => [`${s.start}-${s.end}`, s.id]));
+
     const assignments: PlanAssignment[] = (shiftRes.data || [])
       .filter((r: any) => Boolean(r.employee_id))
       .map((r: any) => {
         const startHHMM = formatInTimeZone(parseISO(r.starts_at), timezone, 'HH:mm');
         const endHHMM = formatInTimeZone(parseISO(r.ends_at), timezone, 'HH:mm');
         const date = formatInTimeZone(parseISO(r.starts_at), timezone, 'yyyy-MM-dd');
-        const shiftId = shiftByTime.get(`${startHHMM}-${endHHMM}`) || answers.shifts[0]?.id || '';
+        const linked = answers.employee_shifts[r.employee_id] || [];
+        const matches=answers.shifts.filter(s=>linked.includes(s.id)&&s.start===startHHMM&&s.end===endHHMM&&s.pause===(r.break_minutes??60));
+        const shiftId = matches.length===1 ? matches[0]!.id : '';
         return {
           employee_id: r.employee_id,
           shift_id: shiftId,
@@ -336,35 +365,44 @@ export async function buildSmartSwapAdviceForAgent(
       })
       .filter((a) => Boolean(a.shift_id));
 
-    if (assignments.length === 0) return '';
+    if (assignments.length !== (shiftRes.data || []).filter((r:any)=>Boolean(r.employee_id)).length) return '\nHá turnos publicados que não correspondem unicamente aos turnos cadastrados. Revise a configuração antes de indicar substitutos.';
+    if (assignments.length === 0) return '\nNão há turno publicado no período informado; não indique uma substituição sem escala publicada.';
 
     // Identify target employee from focusEmployeeId or name mentioned in userText
     const lowerText = userText.toLocaleLowerCase('pt-BR');
-    const mentionedEmp =
-      (focusEmployeeId ? employees.find((e) => e.id === focusEmployeeId) : null) ||
-      employees.find((e) => lowerText.includes(e.display_name.split(' ')[0]?.toLocaleLowerCase('pt-BR') || '___'));
-
-    const targetAssignment =
-      (mentionedEmp ? assignments.find((a) => a.employee_id === mentionedEmp.id) : null) ||
-      assignments[0];
-    if (!targetAssignment) return '';
-
+    const full = employees.filter(e=>lowerText.includes(e.display_name.toLocaleLowerCase('pt-BR')));
+    const named = focusEmployeeId ? employees.filter(e=>e.id===focusEmployeeId) : full.length===1 ? full : employees.filter(e=>{
+      const first=e.display_name.split(' ')[0]?.toLocaleLowerCase('pt-BR');
+      if(!first) return false;
+      return lowerText.split(/[^\p{L}\p{N}]+/u).includes(first);
+    });
+    if(named.length!==1) return '\nPeça o nome completo do funcionário (sem escolher arbitrariamente entre pessoas).';
+    const targets=assignments.filter(a=>a.employee_id===named[0]!.id&&a.date===requestedDate);
+    if(targets.length!==1) return '\nNão foi encontrado um único turno publicado para esse funcionário na data pedida. Solicite a data ou turno correto.';
+    const targetAssignment=targets[0]!;
+    const [available,absences,ruleResult]=await Promise.all([
+      adminClient.from('scale_employee_availability').select('employee_id,day_of_week,start_time,end_time,is_available').eq('company_id',companyId).eq('unit_id',resolvedUnitId),
+      adminClient.from('scale_shift_requests').select('requester_employee_id,requested_starts_at,requested_ends_at,request_type').eq('company_id',companyId).eq('unit_id',resolvedUnitId).eq('status','approved').in('request_type',['time_off','unavailability']),
+      adminClient.from('scale_rules').select('*').eq('company_id',companyId).eq('unit_id',resolvedUnitId).eq('is_current',true).maybeSingle()
+    ]);
+    if(available.error||absences.error||ruleResult.error) return '\nNão foi possível verificar ausências, disponibilidade ou regras. Não recomende cobertura até revisar o painel.';
+    const rule=ruleResult.data;
     const context: PlanningContext = {
       answers,
       employees,
-      availability: [],
-      absences: [],
+      availability: available.data||[],
+      absences: absences.data||[],
       vacations: vacRes.data || [],
       existing: [],
       timezone,
       setup_version: setup.version || 1,
       rules: {
-        daily: answers.daily_minutes,
-        weekly: answers.weekly_minutes,
-        rest: 660,
-        pause: 60,
-        weeklyRest: 1440,
-        restDay: 'flexible',
+        daily: Math.min(answers.daily_minutes,rule?.daily_max_minutes??answers.daily_minutes),
+        weekly: Math.min(answers.weekly_minutes,rule?.weekly_max_minutes??answers.weekly_minutes),
+        rest: rule?.min_rest_minutes??660,
+        pause: rule?.min_intrajourney_break_minutes??60,
+        weeklyRest: rule?.weekly_rest_minutes??1440,
+        restDay: rule?.rest_day??'flexible',
       },
     };
 
@@ -379,7 +417,7 @@ export async function buildSmartSwapAdviceForAgent(
       `${summary}\n`
     );
   } catch {
-    return '';
+    return '\nNão foi possível validar a substituição. Não sugira nomes ou alteração até revisar a escala no painel.';
   }
 }
 
@@ -537,20 +575,20 @@ export async function createPendingSwapRequestFromWhatsApp(
   text: string,
 ): Promise<{ created: boolean; requestId?: string }> {
   try {
-    const nowIso = new Date().toISOString();
-    const { data: nextShift } = await adminClient
-      .from('scale_shifts')
-      .select('id,unit_id,starts_at,ends_at')
-      .eq('company_id', companyId)
-      .eq('employee_id', employeeId)
-      .eq('status', 'published')
-      .gte('starts_at', nowIso)
-      .order('starts_at')
-      .limit(1)
-      .maybeSingle();
-
-    if (!nextShift?.id || !nextShift.unit_id) return { created: false };
-
+    const {data: employee,error: empError}=await adminClient.from('scale_employees').select('unit_id').eq('company_id',companyId).eq('id',employeeId).eq('active',true).maybeSingle();
+    if(empError||!employee?.unit_id) return {created:false};
+    const {data: unit,error: unitError}=await adminClient.from('company_units').select('timezone').eq('company_id',companyId).eq('id',employee.unit_id).maybeSingle();
+    if(unitError||!unit?.timezone) return {created:false};
+    const today=formatInTimeZone(new Date(),unit.timezone,'yyyy-MM-dd');
+    const date=requestedSwapDate(text,today);
+    if(!date||date<today) return {created:false};
+    const from=fromZonedTime(date+'T00:00:00',unit.timezone).toISOString();
+    const to=fromZonedTime(format(addDays(parseISO(date),1),'yyyy-MM-dd')+'T00:00:00',unit.timezone).toISOString();
+    const {data: matches,error: matchError}=await adminClient.from('scale_shifts').select('id,unit_id,starts_at,ends_at')
+      .eq('company_id',companyId).eq('unit_id',employee.unit_id).eq('employee_id',employeeId).eq('status','published')
+      .gte('starts_at',from).lt('starts_at',to).limit(2);
+    if(matchError||matches?.length!==1) return {created:false};
+    const nextShift=matches[0]!;
     const { data: existing } = await adminClient
       .from('scale_shift_requests')
       .select('id')
@@ -613,6 +651,9 @@ export async function handleExecutePublishedSwap(
     if (!UUID_RE.test(companyId) || !UUID_RE.test(unitId) || !UUID_RE.test(targetShiftId) || !UUID_RE.test(substituteEmployeeId)) {
       return json({ error: 'Dados da troca inválidos.' }, 400);
     }
+    if ((body['compensation_shift_id'] != null && !compensationShiftId) || (body['request_id'] != null && !requestId) || compensationShiftId === targetShiftId) {
+      return json({ error: 'Compensação ou solicitação inválida.' }, 400);
+    }
     if (body['confirmed'] !== true) {
       return json({ error: 'Confirme a troca antes de alterar a escala publicada.' }, 400);
     }
@@ -635,6 +676,7 @@ export async function handleExecutePublishedSwap(
     if (!targetShift || !targetShift.employee_id) {
       return json({ error: 'Turno alvo não encontrado nesta unidade.' }, 404);
     }
+    if (targetShift.status !== 'published') return json({ error: 'Só é possível trocar turnos publicados.' }, 409);
     if (targetShift.employee_id === substituteEmployeeId) {
       return json({ error: 'Selecione um colaborador diferente para a substituição.' }, 400);
     }
@@ -645,43 +687,34 @@ export async function handleExecutePublishedSwap(
     if (compensationShiftId) {
       const { data: foundComp } = await adminClient
         .from('scale_shifts')
-        .select('id,employee_id,starts_at,ends_at')
+        .select('id,employee_id,starts_at,ends_at,status')
         .eq('id', compensationShiftId)
         .eq('company_id', companyId)
         .eq('unit_id', unitId)
         .maybeSingle();
-      if (!foundComp || foundComp.employee_id !== substituteEmployeeId) {
+      if (!foundComp || foundComp.status !== 'published' || foundComp.employee_id !== substituteEmployeeId) {
         return json({ error: 'Turno de compensação não pertence ao substituto informado.' }, 400);
       }
       compShift = foundComp;
     }
 
-    // Apply shift reassignment(s)
-    const { error: updTargetErr } = await adminClient
-      .from('scale_shifts')
-      .update({ employee_id: substituteEmployeeId })
-      .eq('id', targetShiftId);
-    if (updTargetErr) throw updTargetErr;
-
-    if (compShift) {
-      const { error: updCompErr } = await adminClient
-        .from('scale_shifts')
-        .update({ employee_id: originalEmployeeId })
-        .eq('id', compShift.id);
-      if (updCompErr) throw updCompErr;
-    }
-
-    // Clear old confirmations on changed shifts so both can re-confirm
-    const changedShiftIds = compShift ? [targetShiftId, compShift.id] : [targetShiftId];
-    await adminClient.from('scale_shift_confirmations').delete().in('shift_id', changedShiftIds);
-
-    // Approve linked request if provided
-    if (requestId) {
-      await adminClient
-        .from('scale_shift_requests')
-        .update({ status: 'approved', reviewed_by: userId, reviewed_at: new Date().toISOString() })
-        .eq('id', requestId)
-        .eq('company_id', companyId);
+    // One database transaction is required; never fall back to independent writes.
+    const { data: committed, error: swapError } = await adminClient.rpc('execute_scale_published_swap', {
+      p_company_id: companyId,
+      p_unit_id: unitId,
+      p_actor_id: userId,
+      p_target_shift_id: targetShiftId,
+      p_original_employee_id: originalEmployeeId,
+      p_substitute_employee_id: substituteEmployeeId,
+      p_compensation_shift_id: compensationShiftId,
+      p_request_id: requestId,
+      p_target_starts_at: targetShift.starts_at,
+      p_target_ends_at: targetShift.ends_at,
+      p_comp_starts_at: compShift?.starts_at ?? null,
+      p_comp_ends_at: compShift?.ends_at ?? null,
+    });
+    if (swapError || committed !== true) {
+      return json({ error: 'Não foi possível efetivar a troca com segurança. Atualize a escala e tente novamente; se persistir, solicite suporte.' }, 409);
     }
 
     let notifiedCount = 0;
@@ -699,6 +732,8 @@ export async function handleExecutePublishedSwap(
         adminClient
           .from('scale_employees')
           .select('id,display_name,phone')
+          .eq('company_id', companyId)
+          .eq('unit_id', unitId)
           .in('id', [originalEmployeeId, substituteEmployeeId]),
       ]);
 
@@ -751,8 +786,9 @@ export async function handleExecutePublishedSwap(
         swapped: true,
         compensated: Boolean(compShift),
         notified_count: notifiedCount,
+        notification_pending_count: notifyWhatsApp ? 2 - notifiedCount : 0,
         message: compShift
-          ? `Troca de folga (0h extras) efetivada na escala publicada.${notifiedCount > 0 ? ` ${notifiedCount} colaborador(es) avisado(s) no WhatsApp.` : ''}`
+          ? `Troca de folga efetivada na escala publicada.${notifiedCount > 0 ? ` ${notifiedCount} colaborador(es) avisado(s) no WhatsApp.` : ''}`
           : `Substituição efetivada na escala publicada.${notifiedCount > 0 ? ` ${notifiedCount} colaborador(es) avisado(s) no WhatsApp.` : ''}`,
       },
     });

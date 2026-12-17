@@ -2,13 +2,14 @@ import { describe, it, expect, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { setupAnswersSchema } from '../lib/scale-setup';
 import { makeAssignment, type PlanningContext } from '../lib/scale-planning';
-import { applySmartSwap, findSmartDayOffSwaps } from '../lib/scale-substitutes';
+import { applySmartSwap, findSmartDayOffSwaps, findEligibleSubstitutes } from '../lib/scale-substitutes';
 import {
   handleExecutePublishedSwap,
   handleNotifyPublishedScale,
   handleScaleConfirmationsSummary,
   isEmployeeScaleConfirmationMessage,
   isDayOffSwapIntent,
+  requestedSwapDate,
   tryConfirmEmployeeShiftsViaWhatsApp,
 } from '../server/edge/shared/scale-notifications';
 
@@ -83,11 +84,18 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
     expect(thaigoDays).toContain('2026-12-21');
     expect(thaigoDays).not.toContain(swap!.compensationDate);
     expect(thaigoDays.length).toBe(5);
+    // A direct sixth workday is not allowed even with short hours, but a compensated swap is.
+    expect(findEligibleSubstitutes(target,assignments,ctx).find(c=>c.employeeId===EMP_B)?.eligible).toBe(false);
+    // The bar's worker must actually be authorized for the target shift.
+    ctx.answers.employee_shifts[EMP_B]=[];
+    expect(findSmartDayOffSwaps(target,assignments,ctx)).toEqual([]);
   });
 
   it('recognizes employee confirmation phrases and day-off swap intents in Portuguese', () => {
     expect(isEmployeeScaleConfirmationMessage('CONFIRMO')).toBe(true);
     expect(isEmployeeScaleConfirmationMessage('Recebi!')).toBe(true);
+    expect(isEmployeeScaleConfirmationMessage('Sim')).toBe(false);
+    expect(isEmployeeScaleConfirmationMessage('OK')).toBe(false);
     expect(isEmployeeScaleConfirmationMessage('Preciso trocar minha folga de quinta')).toBe(false);
     expect(isDayOffSwapIntent('Preciso trocar minha folga de quinta')).toBe(true);
     expect(isDayOffSwapIntent('Quem pode cobrir o Douglas amanhã?')).toBe(true);
@@ -262,15 +270,17 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
     expect(body.data.employees.find((e: { employee_id: string }) => e.employee_id === EMP_NO_PHONE)?.status).toBe('no_phone');
   });
 
-  it('executes published 0h-overtime swap, approves request, and notifies both employees on WhatsApp', async () => {
+  it('executes published swap via atomic RPC and notifies both employees only after commit', async () => {
     const TARGET_SHIFT_ID = '77777777-7777-4777-8777-777777777777';
     const COMP_SHIFT_ID = '88888888-8888-4888-8888-888888888888';
     const REQ_ID = '99999999-9999-4999-8999-999999999999';
     const updates: Array<{ table: string; payload: Record<string, unknown> }> = [];
     const sent: Array<{ phone: string; text: string }> = [];
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    let commit = true;
 
     const client = {
-      rpc: async () => ({ data: true, error: null }),
+      rpc: async (name: string, args: Record<string, unknown>) => { calls.push({ name, args }); return { data: name === 'has_company_access' || commit, error: null }; },
       from: (table: string) => {
         let eqId = '';
         const chain: Record<string, unknown> = {
@@ -314,7 +324,7 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
       },
     } as unknown as SupabaseClient;
 
-    const res = await handleExecutePublishedSwap(
+    const execute = () => handleExecutePublishedSwap(
       new Request('https://app.test/scale/execute-swap', {
         method: 'POST',
         body: JSON.stringify({
@@ -336,14 +346,30 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
       },
     );
 
+    const res = await execute();
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body.data.swapped).toBe(true);
     expect(body.data.compensated).toBe(true);
     expect(body.data.notified_count).toBe(2);
     expect(sent.length).toBe(2);
-    expect(updates.some((u) => u.table === 'scale_shifts' && u.payload['employee_id'] === EMP_B)).toBe(true);
-    expect(updates.some((u) => u.table === 'scale_shifts' && u.payload['employee_id'] === EMP_A)).toBe(true);
-    expect(updates.some((u) => u.table === 'scale_shift_requests' && u.payload['status'] === 'approved')).toBe(true);
+    expect(updates).toEqual([]);
+    expect(calls.find(c => c.name === 'execute_scale_published_swap')?.args).toMatchObject({
+      p_company_id: COMPANY_ID, p_unit_id: UNIT_ID, p_target_shift_id: TARGET_SHIFT_ID,
+      p_original_employee_id: EMP_A, p_substitute_employee_id: EMP_B,
+      p_compensation_shift_id: COMP_SHIFT_ID, p_request_id: REQ_ID,
+    });
+    commit = false;
+    sent.length = 0;
+    const refused = await execute();
+    expect(refused.status).toBe(409);
+    expect(updates).toEqual([]);
+    expect(sent).toEqual([]);
   });
+});
+
+describe('data explícita de solicitação WhatsApp',()=>{
+ it('não interpreta falta de data como próximo turno',()=>expect(requestedSwapDate('Preciso trocar meu turno','2026-12-17')).toBeNull());
+ it('respeita sexta-feira e amanhã',()=>{expect(requestedSwapDate('Trocar meu turno de sexta','2026-12-17')).toBe('2026-12-18');expect(requestedSwapDate('Preciso faltar amanhã','2026-12-17')).toBe('2026-12-18');});
+ it('valida dia, mês e ano sem escolher entre datas ambíguas',()=>{expect(requestedSwapDate('Trocar dia 22/12/2026','2026-12-17')).toBe('2026-12-22');expect(requestedSwapDate('Trocar 31/02/2027','2026-12-17')).toBeNull();expect(requestedSwapDate('terça ou quinta','2026-12-17')).toBeNull();});
 });
