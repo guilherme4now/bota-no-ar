@@ -15,7 +15,8 @@ import {
   isDayOffSwapIntent,
   tryConfirmEmployeeShiftsViaWhatsApp,
 } from '../shared/scale-notifications';
-import { tryHandleNfseWhatsAppMessage } from '../shared/nfse-agent-actions';
+import { isFiscalReformQuestion, loadFiscalReformSnapshot, fiscalReformInstructions, fiscalReformReply } from '../shared/fiscal-reform-context';
+import { detectNfseWhatsappIntent, tryHandleNfseWhatsAppMessage } from '../shared/nfse-agent-actions';
 import { buildStrategicContextBrief } from '../../../lib/scale-strategy';
 import { setupAnswersSchema } from '../../../lib/scale-setup';
 
@@ -323,7 +324,9 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
     const manager = ['owner', 'admin', 'manager'].includes(membership?.role);
 
     // Atentai NF (NFS-e) via WhatsApp — restrito a gestores/administradores da empresa (0 tokens de IA)
-    if (manager) {
+    const nfseIntent = detectNfseWhatsappIntent(text);
+    const fiscalQuestion = isFiscalReformQuestion(text) && nfseIntent !== 'cancel' && nfseIntent !== 'issue' && nfseIntent !== 'schedule';
+    if (manager && !fiscalQuestion) {
       const nfseRes = await tryHandleNfseWhatsAppMessage(admin, instance.company_id, text);
       if (nfseRes.handled && nfseRes.reply) {
         await send(normalizeAgentText(nfseRes.reply));
@@ -342,13 +345,14 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
     const firstName = rawName ? rawName.split(/\s+/)[0] : '';
     const userNameLine = firstName ? `NOME DO USUÁRIO: ${firstName} (chame-o pelo primeiro nome de forma natural).\n` : '';
     const nowBr = new Date().toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" });
-    let dataContext = moduleKey === "scale"
+    const fiscalSnapshot = fiscalQuestion ? await loadFiscalReformSnapshot() : null;
+    let dataContext = fiscalQuestion ? '' : moduleKey === "scale"
       ? await buildScaleContext(admin, instance.company_id, employee?.id || null, manager)
       : await buildFinanceContext(admin, userId);
-    if (moduleKey === "scale" && manager) {
+    if (!fiscalQuestion && moduleKey === "scale" && manager) {
       const swapAdvice = await buildSmartSwapAdviceForAgent(admin, instance.company_id, null, null, text);
       if (swapAdvice) dataContext += swapAdvice;
-    } else if (moduleKey === "scale" && !manager && isDayOffSwapIntent(text)) {
+    } else if (!fiscalQuestion && moduleKey === "scale" && !manager && isDayOffSwapIntent(text)) {
       const createdReq = employee?.id
         ? await createPendingSwapRequestFromWhatsApp(admin, instance.company_id, employee.id, text)
         : { created: false };
@@ -359,7 +363,7 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
     const resolvedInstructions = moduleInstructions
       .replace(/\{DATA_DE_REFERENCIA\}/g, nowBr.slice(0, 10))
       .replace(/\{DATA_DA_BASE_LEGAL\}/g, LEGAL_BASE_UPDATED_AT);
-    const systemPrompt = `${userNameLine}DATA E HORA ATUAL (Brasília): ${nowBr}\n${resolvedInstructions}\n\n${dataContext}\nLicense: ${agent.license_notice ?? ""}`;
+    const systemPrompt = `${userNameLine}DATA E HORA ATUAL (Brasília): ${nowBr}\n${resolvedInstructions}\n\n${dataContext}\nLicense: ${agent.license_notice ?? ""}` + (fiscalSnapshot ? fiscalReformInstructions(fiscalSnapshot) : "");
     // Every Scale participant consumes the organization's owner's balance, even with
     // an app login. Never charge an employee's personal wallet for team activity.
     const { data: owner, error: ownerError } = moduleKey === 'scale'
@@ -375,7 +379,7 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
       maxOutputTokens: 800,
       generate: (outputBudget) => askModel(admin, systemPrompt, history, text, outputBudget),
     });
-    const finalReply = moduleKey === 'scale'
+    const finalReply = fiscalSnapshot ? normalizeAgentText(fiscalReformReply(answer.reply, fiscalSnapshot)) : moduleKey === 'scale'
       ? normalizeAgentText(await processScaleAgentActions(admin, instance.company_id, manager, answer.reply))
       : normalizeAgentText(await processBolsoAgentActions(admin, userId, answer.reply));
     const { error: usageError } = await admin.from("agent_usage").insert({

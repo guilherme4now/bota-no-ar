@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {setupAnswersSchema} from '../lib/scale-setup';
-import {analyzePlan,makeAssignment,weekDates,type PlanningContext} from '../lib/scale-planning';
+import {analyzePlan,employeeEffectiveLimits,makeAssignment,weekDates,type PlanningContext} from '../lib/scale-planning';
 import {generatePlan} from '../lib/scale-generator';
 const employee='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
 function context():PlanningContext {return {answers:setupAnswersSchema.parse({sectors:['Operação'],shifts:[{id:shift,name:'Comercial',sector:'Operação',start:'08:00',end:'17:00',pause:60}],employee_ids:[employee],employee_shifts:{[employee]:[shift]},coverage:[0,1,2,3,4].map(day=>({day,shift_id:shift,minimum:1,ideal:1}))}),employees:[{id:employee,display_name:'Aline',active:true}],existing:[],availability:[],absences:[],timezone:'America/Sao_Paulo',setup_version:1,rules:{daily:480,weekly:2400,rest:660,pause:60,weeklyRest:1440,restDay:'flexible'}};}
@@ -21,4 +21,23 @@ describe('5x2 planning',()=>{
  it('rejects a manual assignment on an approved fixed rest day',()=>{const c=context();const r=generatePlan('2026-11-23',c);c.answers.rest_mode='mixed';c.answers.fixed_rest_days[employee]=[0];expect(analyzePlan(r.assignments,'2026-11-23',c).issues).toContain('Aline: folga fixa aprovada não respeitada.');});
  it('ignores stored fixed days in variable mode',()=>{const c=context();c.answers.rest_mode='variable';c.answers.fixed_rest_days[employee]=[0,1];expect(generatePlan('2026-11-23',c).assignments).toHaveLength(5);});
  it('rejects duplicate coverage replacing a required day',()=>{const c=context();const first=c.answers.coverage[0];if(!first)throw new Error('Fixture missing');c.answers.coverage[4]={...first};expect(()=>generatePlan('2026-11-23',c)).toThrow('Complete a cobertura');expect(analyzePlan([],'2026-11-23',c).issues).toContain('Complete a cobertura de todos os dias e turnos.');});
+});
+
+describe('Limites por vigência da escala 5x2',()=>{
+ it('mantém o histórico e aplica 42h e 40h nas respectivas etapas',()=>{
+  const c=context();c.answers.model='5x2';c.rules.weekly=2640;c.rules.daily=528;
+  c.answers.employees_config[employee]={sector:'Operação',regime:'5x2_8h48',daily_hours:8.8,weekly_hours:44};
+  expect(employeeEffectiveLimits(employee,weekDates('2026-12-07'),c).maxWeeklyMinutes).toBe(2640);
+  expect(employeeEffectiveLimits(employee,weekDates('2026-12-14'),c).maxWeeklyMinutes).toBe(2520);
+  expect(employeeEffectiveLimits(employee,weekDates('2027-12-13'),c).maxWeeklyMinutes).toBe(2400);
+  expect(c.answers.employees_config[employee]?.weekly_hours).toBe(44);
+ });
+ it('bloqueia proposta editada de 44h em semana posterior à transição',()=>{
+  const c=context();c.answers.model='5x2';c.rules.weekly=2640;c.rules.daily=528;
+  c.answers.employees_config[employee]={sector:'Operação',regime:'5x2_8h48',daily_hours:8.8,weekly_hours:44};
+  const s=c.answers.shifts[0]!;s.end='17:48';
+  const monday='2026-12-21';const rows=weekDates(monday).slice(0,5).map(d=>makeAssignment(employee,s,d,c.timezone));
+  expect(analyzePlan(rows,monday,c).issues.some(i=>i.includes('carga semanal excedida'))).toBe(true);
+  expect(()=>generatePlan(monday,c)).toThrow();
+ });
 });
