@@ -2,13 +2,14 @@ import { describe, it, expect, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { setupAnswersSchema } from '../lib/scale-setup';
 import { makeAssignment, type PlanningContext } from '../lib/scale-planning';
-import { applySmartSwap, findSmartDayOffSwaps } from '../lib/scale-substitutes';
+import { applySmartSwap, findSmartDayOffSwaps, findEligibleSubstitutes } from '../lib/scale-substitutes';
 import {
   handleExecutePublishedSwap,
   handleNotifyPublishedScale,
   handleScaleConfirmationsSummary,
   isEmployeeScaleConfirmationMessage,
   isDayOffSwapIntent,
+  requestedSwapDate,
   tryConfirmEmployeeShiftsViaWhatsApp,
 } from '../server/edge/shared/scale-notifications';
 
@@ -83,11 +84,18 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
     expect(thaigoDays).toContain('2026-12-21');
     expect(thaigoDays).not.toContain(swap!.compensationDate);
     expect(thaigoDays.length).toBe(5);
+    // A direct sixth workday is not allowed even with short hours, but a compensated swap is.
+    expect(findEligibleSubstitutes(target,assignments,ctx).find(c=>c.employeeId===EMP_B)?.eligible).toBe(false);
+    // The bar's worker must actually be authorized for the target shift.
+    ctx.answers.employee_shifts[EMP_B]=[];
+    expect(findSmartDayOffSwaps(target,assignments,ctx)).toEqual([]);
   });
 
   it('recognizes employee confirmation phrases and day-off swap intents in Portuguese', () => {
     expect(isEmployeeScaleConfirmationMessage('CONFIRMO')).toBe(true);
     expect(isEmployeeScaleConfirmationMessage('Recebi!')).toBe(true);
+    expect(isEmployeeScaleConfirmationMessage('Sim')).toBe(false);
+    expect(isEmployeeScaleConfirmationMessage('OK')).toBe(false);
     expect(isEmployeeScaleConfirmationMessage('Preciso trocar minha folga de quinta')).toBe(false);
     expect(isDayOffSwapIntent('Preciso trocar minha folga de quinta')).toBe(true);
     expect(isDayOffSwapIntent('Quem pode cobrir o Douglas amanhã?')).toBe(true);
@@ -346,4 +354,10 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
     expect(updates.some((u) => u.table === 'scale_shifts' && u.payload['employee_id'] === EMP_A)).toBe(true);
     expect(updates.some((u) => u.table === 'scale_shift_requests' && u.payload['status'] === 'approved')).toBe(true);
   });
+});
+
+describe('data explícita de solicitação WhatsApp',()=>{
+ it('não interpreta falta de data como próximo turno',()=>expect(requestedSwapDate('Preciso trocar meu turno','2026-12-17')).toBeNull());
+ it('respeita sexta-feira e amanhã',()=>{expect(requestedSwapDate('Trocar meu turno de sexta','2026-12-17')).toBe('2026-12-18');expect(requestedSwapDate('Preciso faltar amanhã','2026-12-17')).toBe('2026-12-18');});
+ it('valida dia, mês e ano sem escolher entre datas ambíguas',()=>{expect(requestedSwapDate('Trocar dia 22/12/2026','2026-12-17')).toBe('2026-12-22');expect(requestedSwapDate('Trocar 31/02/2027','2026-12-17')).toBeNull();expect(requestedSwapDate('terça ou quinta','2026-12-17')).toBeNull();});
 });

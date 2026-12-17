@@ -58,7 +58,7 @@ export default function ScaleCoverageMatrix({
           return { minimum: safeMin, ideal: Math.max(safeMin, cur.ideal) };
         }
         const safeIdeal = clamp(num, 0, 100);
-        return { minimum: Math.min(cur.minimum, safeIdeal), ideal: safeIdeal };
+        return { minimum: cur.minimum, ideal: Math.max(cur.minimum, safeIdeal) };
       }),
     );
   }

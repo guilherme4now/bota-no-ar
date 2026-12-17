@@ -69,6 +69,7 @@ describe('UI Escala 5x2 — inativados fora de novas escalas e toggle 24h por se
       />,
     );
 
+    fireEvent.click(screen.getByText('Horários diferentes por setor (opcional)'));
     const portaria24h = screen.getByLabelText('Setor Portaria funciona 24 horas') as HTMLInputElement;
     const operacional24h = screen.getByLabelText('Setor Operacional funciona 24 horas') as HTMLInputElement;
 

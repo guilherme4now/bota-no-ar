@@ -23,6 +23,7 @@ export interface TinaExtraction {
   employees?: { name: string; sex?: 'F' | 'M' | null; sector?: string | null }[] | null;
   faqAnswer?: string | null;
   summaryItems: string[];
+  clarification?: string;
 }
 
 const DAY_PATTERNS: { day: number; re: RegExp }[] = [
@@ -140,6 +141,8 @@ export function interpretTinaMessage(
       }
     }
   }
+  // Mentioning the existing sector/segment in later messages must not reset the setup.
+  if(stage !== 'segment' && !/\b(?:mudar|alterar|trocar|segmento\s*[:=-]|meu neg[oó]cio [ée])\b/i.test(q)){segmentId=null;segmentCustom=null;}
   if (segmentId) {
     summaryItems.push(`Segmento: ${segmentCustom || getSegmentPreset(segmentId).name}`);
   }
@@ -228,7 +231,9 @@ export function interpretTinaMessage(
   } else {
     const textWithoutLunch = lunchMatch ? text.replace(lunchMatch[0], ' ') : text;
     const rangeRegex = /\b(?:das?\s+)?(\d{1,2})(?:[:h](\d{2}))?\s*(?:h\b)?\s*(?:[àa]s?|at[ée]|-)\s*(\d{1,2})(?:[:h](\d{2}))?\s*(?:h\b)?/i;
-    const rangeMatch = textWithoutLunch.match(rangeRegex);
+    const ranges = [...textWithoutLunch.matchAll(new RegExp(rangeRegex.source, 'gi'))].filter(m=>normalizeTime(Number(m[1]),m[2]?Number(m[2]):0)&&normalizeTime(Number(m[3]),m[4]?Number(m[4]):0));
+    if(ranges.length>1) return { summaryItems:[], clarification: 'Entendi que existem dois ou mais horários. Para não confundir o funcionamento do bar com os turnos dos funcionários, me diga primeiro o horário de abertura e fechamento do estabelecimento (ex.: funciona das 12h às 02h). Depois, em Turnos, confirme horário, intervalo, setor e equipe de cada turno. Não alterei seus dados.' };
+    const rangeMatch = ranges[0];
     if (rangeMatch) {
       const open = normalizeTime(Number(rangeMatch[1]), rangeMatch[2] ? Number(rangeMatch[2]) : 0);
       const close = normalizeTime(Number(rangeMatch[3]), rangeMatch[4] ? Number(rangeMatch[4]) : 0);
