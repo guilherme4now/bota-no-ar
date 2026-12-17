@@ -98,9 +98,6 @@ export async function handleNotifyPublishedScale(
     if (!/^\d{4}-\d{2}-\d{2}$/.test(periodStart)) {
       return json({ error: 'Informe a data inicial da escala publicada.' }, 400);
     }
-    if ((body['compensation_shift_id'] != null && !compensationShiftId) || (body['request_id'] != null && !requestId) || compensationShiftId === targetShiftId) {
-      return json({ error: 'Compensação ou solicitação inválida.' }, 400);
-    }
     if (body['confirmed'] !== true) {
       return json({ error: 'Confirme o envio antes de notificar a equipe no WhatsApp.' }, 400);
     }
@@ -653,6 +650,9 @@ export async function handleExecutePublishedSwap(
 
     if (!UUID_RE.test(companyId) || !UUID_RE.test(unitId) || !UUID_RE.test(targetShiftId) || !UUID_RE.test(substituteEmployeeId)) {
       return json({ error: 'Dados da troca inválidos.' }, 400);
+    }
+    if ((body['compensation_shift_id'] != null && !compensationShiftId) || (body['request_id'] != null && !requestId) || compensationShiftId === targetShiftId) {
+      return json({ error: 'Compensação ou solicitação inválida.' }, 400);
     }
     if (body['confirmed'] !== true) {
       return json({ error: 'Confirme a troca antes de alterar a escala publicada.' }, 400);

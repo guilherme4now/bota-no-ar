@@ -119,7 +119,7 @@ function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswe
   const activeDays = schedule.filter((d) => d.enabled);
   const commonInterval = activeDays[0]?.intervals[0];
   const uniform = Boolean(commonInterval) && activeDays.every((d) =>
-    d.intervals.length === 1 && d.intervals[0].start === commonInterval?.start && d.intervals[0].end === commonInterval?.end);
+    d.intervals.length === 1 && d.intervals[0]?.start === commonInterval?.start && d.intervals[0]?.end === commonInterval?.end);
   const detailed = showDayDetails || !uniform;
 
   function commitSchedule(updater: (day: number, current: DayOperatingSchedule) => DayOperatingSchedule) {
