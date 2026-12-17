@@ -356,9 +356,9 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
       const createdReq = employee?.id
         ? await createPendingSwapRequestFromWhatsApp(admin, instance.company_id, employee.id, text)
         : { created: false };
-      dataContext += createdReq.created
+      dataContext += (createdReq.created || createdReq.requestId)
         ? "\nORIENTAÇÃO DE TROCA DE FOLGA (FUNCIONÁRIO): uma solicitação pendente de troca já foi registrada automaticamente no painel do gestor. Informe ao colaborador que o pedido foi enviado ao gestor para aprovar a melhor troca sem hora extra e avisar ambos no WhatsApp. Nunca revele a escala de colegas."
-        : "\nORIENTAÇÃO DE TROCA DE FOLGA (FUNCIONÁRIO): acolha o pedido, pergunte a data desejada caso não esteja clara e informe que o gestor receberá a análise inteligente de troca de folga sem hora extra para aprovar. Nunca revele a escala de colegas.";
+        : "\nORIENTAÇÃO DE TROCA DE FOLGA (FUNCIONÁRIO): NÃO foi registrada solicitação. Pergunte qual turno publicado quer trocar e a data exata (DD/MM/AAAA). Peça repetir o pedido com a data e nunca afirme que o gestor recebeu a solicitação, nem prometa troca sem hora extra. Nunca revele a escala de colegas.";
     }
     const resolvedInstructions = moduleInstructions
       .replace(/\{DATA_DE_REFERENCIA\}/g, nowBr.slice(0, 10))

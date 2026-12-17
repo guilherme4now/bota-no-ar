@@ -336,7 +336,6 @@ export default function ScaleSetupChatMode({
     existingLinks: SetupAnswers['employee_shifts'] = answers.employee_shifts,
   ): SetupAnswers['employee_shifts'] {
     const nextShifts = { ...existingLinks };
-    const newlyLinkedIds: string[] = [];
     for (const id of ids) {
       if (!nextShifts[id] || nextShifts[id].length === 0) {
         const empSector = (configs[id]?.sector || sectors[0] || '').toLocaleLowerCase('pt-BR');
@@ -351,20 +350,9 @@ export default function ScaleSetupChatMode({
             nextShifts[id] = [primary];
           }
         }
-        newlyLinkedIds.push(id);
       }
     }
-    // Garante que nenhum turno configurado fique com 0 colaboradores vinculados (ex.: 2 pessoas para 3 setores)
-    if (newlyLinkedIds.length > 0 && shifts.length > 0) {
-      const coveredShiftIds = new Set(ids.flatMap((id) => nextShifts[id] || []));
-      const orphanShiftIds = shifts.map((s) => s.id).filter((sid) => !coveredShiftIds.has(sid));
-      if (orphanShiftIds.length > 0) {
-        for (const id of newlyLinkedIds) {
-          const current = nextShifts[id] || [];
-          nextShifts[id] = Array.from(new Set([...current, ...orphanShiftIds]));
-        }
-      }
-    }
+    // Não habilite automaticamente funcionários em setores diferentes apenas para preencher turnos descobertos.
     return nextShifts;
   }
 
@@ -396,6 +384,7 @@ export default function ScaleSetupChatMode({
         ext.lunchBreak ||
         ext.weeklyHours ||
         ext.dailyMinutes ||
+        ext.restMode ||
         ext.planningMode ||
         (ext.sectors && ext.sectors.length > 0) ||
         (ext.closedSectorDays && ext.closedSectorDays.length > 0) ||
@@ -447,7 +436,8 @@ export default function ScaleSetupChatMode({
         lunch_break_enabled: lunchEnabled,
         lunch_break_start: lunchStart,
         lunch_break_end: lunchEnd,
-        holidays: days.includes(6),
+        // Domingo e feriado são decisões independentes; preserve a opção explícita.
+        holidays: next.holidays,
       };
     }
 
@@ -487,6 +477,8 @@ export default function ScaleSetupChatMode({
         shifts: rebalanced.shifts,
       };
     }
+
+    if(ext.restMode) next = {...next, rest_mode: ext.restMode};
 
     if (ext.planningMode) {
       const defaultMonth = getAvailableMonthOptions(1)[0]?.value || '';
@@ -577,6 +569,7 @@ export default function ScaleSetupChatMode({
     try {
       await new Promise((resolve) => window.setTimeout(resolve, 260));
       const extracted = interpretTinaMessage(raw, stage, answers.sectors);
+      if (extracted.clarification) { pushMessages(raw, extracted.clarification); return; }
       const handled = await applyTinaExtraction(raw, extracted);
       if (handled) return;
       if (extracted.faqAnswer) {
