@@ -13,12 +13,31 @@ import { encodeName, evolutionFetch, getEvolutionConfig } from '../evolution-api
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const CONFIRMATION_RE = /^(?:confirmo|confirmado|confirmada|recebi|recebido|ciente)[!.?\s]*$/i;
+const CONFIRMATION_RE = /^(?:confirmo|confirmado|confirmada|recebi|recebido|ciente)(?:\s+\d{2}\/\d{2}\/\d{4}\s+a\s+\d{2}\/\d{2}\/\d{4}\s+[a-f0-9]{12})?[!.?\s]*$/i;
 
 export function isEmployeeScaleConfirmationMessage(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length > 60) return false;
   return CONFIRMATION_RE.test(trimmed);
+}
+
+export function scaleLocalPeriod(start: string, end: string, timezone: string) {
+  const valid = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(parseISO(d).getTime()) && format(parseISO(d), 'yyyy-MM-dd') === d;
+  if (!valid(start) || !valid(end) || end < start || end > format(addDays(parseISO(start), 30), 'yyyy-MM-dd')) return null;
+  return { from: fromZonedTime(start + 'T00:00:00', timezone).toISOString(), to: fromZonedTime(format(addDays(parseISO(end), 1), 'yyyy-MM-dd') + 'T00:00:00', timezone).toISOString() };
+}
+type ConfirmationShift = { id: string; starts_at: string; ends_at: string; break_minutes?: number | null };
+export async function scaleConfirmationCommand(companyId: string, unitId: string, employeeId: string, start: string, end: string, shifts: ConfirmationShift[]): Promise<string> {
+  const canonical = shifts.map(s => [s.id, s.starts_at, s.ends_at, s.break_minutes ?? 0]).sort((a,b) => String(a[0]).localeCompare(String(b[0])));
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([companyId, unitId, employeeId, start, end, canonical])));
+  const code = Array.from(new Uint8Array(hash).slice(0, 6), b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+  const br = (date: string) => date.split('-').reverse().join('/');
+  return `CONFIRMO ${br(start)} A ${br(end)} ${code}`;
+}
+export function isEmployeePersonalSwapRequest(text: string): boolean {
+  const q = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  if (/\b(nao quero|nao preciso|nao vou|nao posso|hipotetico|exemplo|como funciona|como faco|cancelar|desistir)\b/.test(q)) return false;
+  return /\b(?:preciso|quero|gostaria de|posso|vou precisar|solicito)\s+(?:de\s+)?(?:trocar|folgar|faltar|pedir (?:uma )?folga|mudar (?:meu )?turno)\b/.test(q);
 }
 
 export function isDayOffSwapIntent(text: string): boolean {
@@ -51,6 +70,7 @@ export function formatEmployeeScaleWhatsAppMessage(params: {
   employeeName: string;
   unitName: string;
   timezone: string;
+  confirmationCommand?: string;
   shifts: Array<{ starts_at: string; ends_at: string; break_minutes?: number | null }>;
 }): string {
   const lines = [
@@ -66,7 +86,7 @@ export function formatEmployeeScaleWhatsAppMessage(params: {
     lines.push(`- ${dayLabel}: ${startTime} às ${endTime}${pause}`);
   }
   lines.push('');
-  lines.push('Responda CONFIRMO para confirmar o recebimento da sua escala.');
+  lines.push(params.confirmationCommand ? 'Para confirmar esta escala, copie e responda: ' + params.confirmationCommand : 'Peça ao gestor para reenviar a escala com código de confirmação.');
   lines.push('Se precisar solicitar troca de folga ou ajuste, envie sua mensagem por aqui para análise do gestor.');
   return lines.join('\n');
 }
@@ -111,14 +131,18 @@ export async function handleNotifyPublishedScale(
       return json({ error: 'Apenas gestores autorizados podem notificar a equipe.' }, 403);
     }
 
-    const [unitRes, instanceRes, shiftsRes, employeesRes] = await Promise.all([
-      client.from('company_units').select('name,timezone').eq('id', unitId).eq('company_id', companyId).maybeSingle(),
+    const unitRes = await client.from('company_units').select('name,timezone').eq('id', unitId).eq('company_id', companyId).maybeSingle();
+    if (unitRes.error || !unitRes.data) return json({ error: 'Unidade não encontrada.' }, 404);
+    const timezone = unitRes.data.timezone || 'America/Sao_Paulo';
+    const bounds = scaleLocalPeriod(periodStart, periodEnd, timezone);
+    if (!bounds) return json({ error: 'Informe um período válido de até 31 dias.' }, 400);
+    const [instanceRes, shiftsRes, employeesRes] = await Promise.all([
       adminClient
         .from('whatsapp_instances')
-        .select('id,instance_name,status')
+        .select('id,instance_name,connection_status')
         .eq('company_id', companyId)
         .eq('module_key', 'scale')
-        .in('status', ['open', 'connected'])
+        .eq('connection_status', 'open')
         .limit(1)
         .maybeSingle(),
       client
@@ -127,8 +151,8 @@ export async function handleNotifyPublishedScale(
         .eq('company_id', companyId)
         .eq('unit_id', unitId)
         .eq('status', 'published')
-        .gte('starts_at', `${periodStart}T00:00:00Z`)
-        .lte('starts_at', `${periodEnd}T23:59:59Z`)
+        .gte('starts_at', bounds.from)
+        .lt('starts_at', bounds.to)
         .order('starts_at'),
       client
         .from('scale_employees')
@@ -145,6 +169,7 @@ export async function handleNotifyPublishedScale(
       );
     }
 
+    if (shiftsRes.error || employeesRes.error) return json({ error: 'Não foi possível consultar a escala ou equipe.' }, 503);
     const publishedShifts = shiftsRes.data || [];
     if (publishedShifts.length === 0) {
       return json(
@@ -171,7 +196,6 @@ export async function handleNotifyPublishedScale(
         });
       });
 
-    const timezone = unitRes.data.timezone || 'America/Sao_Paulo';
     const unitName = unitRes.data.name || 'Unidade';
     const instanceName = instanceRes.data.instance_name;
 
@@ -201,6 +225,7 @@ export async function handleNotifyPublishedScale(
         unitName,
         timezone,
         shifts: empShifts,
+        confirmationCommand: await scaleConfirmationCommand(companyId, unitId, emp.id, periodStart, periodEnd, empShifts),
       });
 
       try {
@@ -239,20 +264,23 @@ export async function tryConfirmEmployeeShiftsViaWhatsApp(
     return { handled: false };
   }
 
+  const match = text.trim().match(/^confirmo\s+(\d{2}\/\d{2}\/\d{4})\s+a\s+(\d{2}\/\d{2}\/\d{4})\s+([a-f0-9]{12})[!.?\s]*$/i);
+  if (!match) return { handled: true, reply: 'Copie a linha CONFIRMO com datas e código da última escala enviada. Se não tiver essa mensagem, peça ao gestor para reenviar. Nenhum turno foi confirmado.' };
+  const iso = (d: string) => d.split('/').reverse().join('-');
+  const start = iso(match[1]!), end = iso(match[2]!);
+  const { data: employee, error: empError } = await adminClient.from('scale_employees').select('unit_id').eq('company_id', companyId).eq('id', employeeId).eq('active', true).maybeSingle();
+  if (empError || !employee?.unit_id) return { handled: true, reply: 'Não consegui identificar seu cadastro. Nenhum turno foi confirmado.' };
+  const { data: unit, error: unitError } = await adminClient.from('company_units').select('timezone').eq('company_id', companyId).eq('id', employee.unit_id).maybeSingle();
+  if (unitError || !unit?.timezone) return { handled: true, reply: 'Não consegui identificar o fuso da unidade. Nenhum turno foi confirmado.' };
+  const bounds = scaleLocalPeriod(start, end, unit.timezone);
+  if (!bounds) return { handled: true, reply: 'Período inválido. Peça ao gestor para reenviar a escala.' };
   const nowIso = new Date().toISOString();
-  const { data: shifts, error } = await adminClient
-    .from('scale_shifts')
-    .select('id,unit_id,starts_at')
-    .eq('company_id', companyId)
-    .eq('employee_id', employeeId)
-    .eq('status', 'published')
-    .gte('starts_at', nowIso)
-    .order('starts_at')
-    .limit(20);
-
-  if (error || !shifts || shifts.length === 0) {
-    return { handled: false };
-  }
+  const { data: shifts, error } = await adminClient.from('scale_shifts').select('id,unit_id,starts_at,ends_at,break_minutes')
+    .eq('company_id', companyId).eq('unit_id', employee.unit_id).eq('employee_id', employeeId).eq('status', 'published')
+    .gte('starts_at', bounds.from).lt('starts_at', bounds.to).order('starts_at').limit(501);
+  if (error || !shifts?.length || shifts.length > 500) return { handled: true, reply: 'Não consegui conferir os turnos deste período. Nenhum turno foi confirmado.' };
+  const expected = await scaleConfirmationCommand(companyId, employee.unit_id, employeeId, start, end, shifts);
+  if (expected.split(' ').at(-1) !== match[3]!.toUpperCase()) return { handled: true, reply: 'A escala mudou ou o código não corresponde. Peça ao gestor para reenviar a versão atual. Nenhum turno foi confirmado.' };
 
   const rows = shifts.map((s) => ({
     shift_id: s.id,
@@ -268,9 +296,7 @@ export async function tryConfirmEmployeeShiftsViaWhatsApp(
     .from('scale_shift_confirmations')
     .upsert(rows, { onConflict: 'shift_id,employee_id' });
 
-  if (upsertError) {
-    return { handled: false };
-  }
+  if (upsertError) return { handled: true, reply: 'Não consegui registrar. Tente novamente com o mesmo código.' };
 
   return {
     handled: true,
@@ -449,6 +475,10 @@ export async function handleScaleConfirmationsSummary(
     });
     if (!allowed) return json({ error: 'Apenas gestores autorizados.' }, 403);
 
+    const { data: unit, error: unitError } = await client.from('company_units').select('timezone').eq('company_id', companyId).eq('id', unitId).maybeSingle();
+    if (unitError || !unit?.timezone) return json({ error: 'Não foi possível identificar o fuso da unidade.' }, 503);
+    const bounds = scaleLocalPeriod(periodStart, periodEnd, unit.timezone);
+    if (!bounds) return json({ error: 'Informe um período válido de até 31 dias.' }, 400);
     const [shiftsRes, empRes, confRes] = await Promise.all([
       client
         .from('scale_shifts')
@@ -456,8 +486,8 @@ export async function handleScaleConfirmationsSummary(
         .eq('company_id', companyId)
         .eq('unit_id', unitId)
         .eq('status', 'published')
-        .gte('starts_at', `${periodStart}T00:00:00Z`)
-        .lte('starts_at', `${periodEnd}T23:59:59Z`),
+        .gte('starts_at', bounds.from)
+        .lt('starts_at', bounds.to),
       client
         .from('scale_employees')
         .select('id,display_name,phone,active,scale_crm_records(notes,deleted_at)')
@@ -470,6 +500,7 @@ export async function handleScaleConfirmationsSummary(
         .eq('unit_id', unitId),
     ]);
 
+    if (shiftsRes.error || empRes.error || confRes.error) return json({ error: 'Não foi possível consultar as confirmações.' }, 503);
     const publishedShifts = shiftsRes.data || [];
     const shiftIdsByEmp = new Map<string, Set<string>>();
     for (const s of publishedShifts) {
@@ -589,10 +620,11 @@ export async function createPendingSwapRequestFromWhatsApp(
       .gte('starts_at',from).lt('starts_at',to).limit(2);
     if(matchError||matches?.length!==1) return {created:false};
     const nextShift=matches[0]!;
-    const { data: existing } = await adminClient
+    const { data: existing, error: existingError } = await adminClient
       .from('scale_shift_requests')
       .select('id')
       .eq('company_id', companyId)
+      .eq('unit_id', employee.unit_id)
       .eq('requester_employee_id', employeeId)
       .eq('target_shift_id', nextShift.id)
       .eq('request_type', 'swap')
@@ -600,6 +632,7 @@ export async function createPendingSwapRequestFromWhatsApp(
       .limit(1)
       .maybeSingle();
 
+    if (existingError) return { created: false };
     if (existing?.id) return { created: false, requestId: existing.id };
 
     const { data: inserted, error } = await adminClient
@@ -728,10 +761,10 @@ export async function handleExecutePublishedSwap(
         adminClient.from('company_units').select('name,timezone').eq('id', unitId).maybeSingle(),
         adminClient
           .from('whatsapp_instances')
-          .select('instance_name,status')
+          .select('instance_name,connection_status')
           .eq('company_id', companyId)
           .eq('module_key', 'scale')
-          .in('status', ['open', 'connected'])
+          .eq('connection_status', 'open')
           .limit(1)
           .maybeSingle(),
         adminClient
@@ -758,14 +791,14 @@ export async function handleExecutePublishedSwap(
           {
             phone: empA?.phone ?? null,
             text: compDay
-              ? `Olá, ${empA?.display_name || 'colaborador'}! Sua troca de folga foi aprovada pelo gestor: ${empB?.display_name || 'um colega'} cobrirá seu turno de ${targetDay} e você assumirá o turno de ${compDay}. Responda CONFIRMO para registrar ciência.`
-              : `Olá, ${empA?.display_name || 'colaborador'}! Sua substituição no turno de ${targetDay} foi aprovada pelo gestor. Responda CONFIRMO para registrar ciência.`,
+              ? `Olá, ${empA?.display_name || 'colaborador'}! Sua troca de folga foi aprovada pelo gestor: ${empB?.display_name || 'um colega'} cobrirá seu turno de ${targetDay} e você assumirá o turno de ${compDay}. Peça ao gestor para reenviar sua escala atualizada para confirmar.`
+              : `Olá, ${empA?.display_name || 'colaborador'}! Sua substituição no turno de ${targetDay} foi aprovada pelo gestor. Peça ao gestor para reenviar sua escala atualizada para confirmar.`,
           },
           {
             phone: empB?.phone ?? null,
             text: compDay
-              ? `Olá, ${empB?.display_name || 'colaborador'}! O gestor aprovou a troca de folga: você assumirá o turno de ${targetDay} e folgará no turno de ${compDay}. Responda CONFIRMO para confirmar sua nova escala.`
-              : `Olá, ${empB?.display_name || 'colaborador'}! O gestor escalou você para cobrir o turno de ${targetDay}. Responda CONFIRMO para confirmar o recebimento.`,
+              ? `Olá, ${empB?.display_name || 'colaborador'}! O gestor aprovou a troca de folga: você assumirá o turno de ${targetDay} e folgará no turno de ${compDay}. Peça ao gestor para reenviar sua escala atualizada para confirmar.`
+              : `Olá, ${empB?.display_name || 'colaborador'}! O gestor escalou você para cobrir o turno de ${targetDay}. Peça ao gestor para reenviar sua escala atualizada para confirmar.`,
           },
         ];
 
