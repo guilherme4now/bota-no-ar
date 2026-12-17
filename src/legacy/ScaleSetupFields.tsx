@@ -115,6 +115,12 @@ function formatHoursMinutes(totalMinutes: number): string {
 function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
   const schedule = resolveOperatingSchedule(a);
   const stats = computeOperatingScheduleStats(schedule);
+  const [showDayDetails, setShowDayDetails] = useState(false);
+  const activeDays = schedule.filter((d) => d.enabled);
+  const commonInterval = activeDays[0]?.intervals[0];
+  const uniform = Boolean(commonInterval) && activeDays.every((d) =>
+    d.intervals.length === 1 && d.intervals[0].start === commonInterval?.start && d.intervals[0].end === commonInterval?.end);
+  const detailed = showDayDetails || !uniform;
 
   function commitSchedule(updater: (day: number, current: DayOperatingSchedule) => DayOperatingSchedule) {
     const next = buildScheduleFromDays(a, updater);
@@ -166,19 +172,19 @@ function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswe
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-foreground">Funcionamento por dia e intervalos</span>
+            <span className="text-sm font-semibold text-foreground">Horário de abertura da empresa</span>
             <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary tabular-nums">
               Funcionamento da unidade: {formatEngineHoursMinutes(stats.weeklyOperatingMinutes)}/sem
             </span>
           </div>
           <p className="text-xs text-muted-foreground">
-            Horário em que a empresa opera — separado da jornada contratual de cada colaborador (40h, 42h, 44h).
+            Informe quando a empresa abre. A jornada dos funcionários é definida separadamente.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={copyFirstWeekdayToWeekdays}>
+          {detailed && <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={copyFirstWeekdayToWeekdays}>
             Copiar Seg→Sex
-          </Button>
+          </Button>}
           <label className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs cursor-pointer">
             <input
               type="checkbox"
@@ -190,7 +196,36 @@ function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswe
         </div>
       </div>
 
-      <div className="divide-y divide-border rounded-xl border border-border bg-card">
+      {uniform && commonInterval && !detailed && (
+        <div className="rounded-xl border border-border bg-card p-3 space-y-3">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Dias de abertura">
+            {schedule.map((day) => (
+              <button key={day.day} type="button" aria-pressed={day.enabled}
+                onClick={() => commitSchedule((d, cur) => d === day.day
+                  ? { ...cur, enabled: !cur.enabled, intervals: cur.enabled ? cur.intervals : [{ ...commonInterval }] } : cur)}
+                className={cn('rounded-md border px-3 py-2 text-sm', day.enabled ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border')}>
+                {WEEK_DAYS[day.day]?.slice(0, 3)}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-3 items-end">
+            <label className="text-xs">Abre às
+              <input type="time" className="block mt-1" aria-label="Abertura dos dias selecionados" value={commonInterval.start}
+                onChange={(e) => { const start = e.target.value; if (start) commitSchedule((_d, cur) => cur.enabled ? { ...cur, intervals: [{ start, end: commonInterval.end }] } : cur); }} />
+            </label>
+            <label className="text-xs">Fecha às
+              <input type="time" className="block mt-1" aria-label="Fechamento dos dias selecionados" value={commonInterval.end === '24:00' ? '00:00' : commonInterval.end}
+                onChange={(e) => { const end = e.target.value; if (end) commitSchedule((_d, cur) => cur.enabled ? { ...cur, intervals: [{ start: commonInterval.start, end: end === '00:00' && commonInterval.start === '00:00' ? '24:00' : end }] } : cur); }} />
+            </label>
+            <Button type="button" variant="outline" size="sm" onClick={() => commitSchedule((_d, cur) => cur.enabled ? { ...cur, intervals: [{ start: '00:00', end: '24:00' }] } : cur)}>24 horas</Button>
+          </div>
+          <p className="text-xs text-muted-foreground">O horário vale para os dias selecionados. Se fechar após a meia-noite, informe o horário real de fechamento.</p>
+        </div>
+      )}
+      {uniform && <Button type="button" variant="outline" size="sm" aria-expanded={detailed} onClick={() => setShowDayDetails(v => !v)}>
+        {detailed ? 'Usar horário igual' : 'Horários diferentes por dia ou intervalos'}
+      </Button>}
+      {detailed && <div className="divide-y divide-border rounded-xl border border-border bg-card">
         {schedule.map((dayRow) => {
           const dayName = WEEK_DAYS[dayRow.day] || '';
           const dayMins = stats.perDayMinutes[dayRow.day] ?? 0;
@@ -316,7 +351,7 @@ function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswe
             </div>
           );
         })}
-      </div>
+      </div>}
 
       <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
         <input
@@ -1641,6 +1676,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
   const [search, setSearch] = useState('');
   const [expandedEmpIds, setExpandedEmpIds] = useState<Record<string, boolean>>({});
   const [rebalanceNotice, setRebalanceNotice] = useState('');
+  const [showSpecialRegimes, setShowSpecialRegimes] = useState(false);
   const [coverageByDay, setCoverageByDay] = useState(() =>
     a.shifts.some((s) => {
       const rows = a.coverage.filter((c) => c.shift_id === s.id);
@@ -1721,7 +1757,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
       { value: 'variable', label: 'Folgas variáveis', sub: 'Alternam a cada semana conforme movimento' },
       { value: 'mixed', label: 'Uma fixa e uma variável', sub: '1 dia fixo + 1 dia rotativo' },
       { value: 'alternating_6x1_4x3', label: 'Alternado 6x1 / 4x3', sub: '1 semana trabalha 6x1, na outra 4x3 (média 5x2)' },
-      { value: 'suggest', label: 'Sugerir a melhor combinação', sub: 'A IA escolhe o melhor equilíbrio para sua equipe' },
+      { value: 'suggest', label: 'Sugerir a melhor combinação', sub: 'O sistema sugere folgas respeitando as regras configuradas' },
     ];
 
     return (
@@ -1729,7 +1765,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
         <div className="border border-border rounded-lg p-4 bg-muted/20 space-y-3">
           <h4 className="text-sm font-semibold">
             1. Qual período você quer planejar primeiro?
-            <HelpTip text="Recomendamos 'Mês inteiro' porque a IA encadeia todas as semanas e garante o revezamento correto de domingos e folgas." />
+            <HelpTip text="Recomendamos 'Mês inteiro' porque o sistema analisa as semanas em conjunto para planejar domingos e folgas." />
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Button
@@ -1792,7 +1828,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             <HelpTip text="Escolha o modelo padrão da unidade (5x2, 6x1, 12x36, 4x3 ou flexível) e como as folgas semanais são distribuídas. Na Etapa 4 você ainda pode personalizar por colaborador." />
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {modelOptions.map((opt) => (
+            {modelOptions.filter(opt => showSpecialRegimes || opt.value === '5x2' || opt.value === a.model).map((opt) => (
               <Button
                 key={opt.value}
                 type="button"
@@ -1813,8 +1849,9 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
               </Button>
             ))}
           </div>
+          <Button type="button" variant="outline" size="sm" aria-expanded={showSpecialRegimes} onClick={() => setShowSpecialRegimes(v => !v)}>{showSpecialRegimes ? 'Ocultar regimes especiais' : 'Outros regimes / acordo coletivo'}</Button>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            {restOptions.map((opt) => (
+            {restOptions.filter(opt => showSpecialRegimes || opt.value !== 'alternating_6x1_4x3' || a.rest_mode === opt.value).map((opt) => (
               <Button
                 key={opt.value}
                 type="button"
@@ -2046,7 +2083,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             <HelpTip text="Áreas da empresa que precisam de escala (ex.: Vendas, Caixa, Cozinha). Clique em um setor para remover ou digite para adicionar." />
           </h4>
           <Names label="Nome do setor (ex: Cozinha, Balcão, Caixa)" values={a.sectors} onChange={(v) => set('sectors', v)} />
-          <SectorSchedulesPanel answers={a} onChange={onChange} />
+          <details className="mt-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Horários diferentes por setor (opcional)</summary><div className="mt-3"><SectorSchedulesPanel answers={a} onChange={onChange} /></div></details>
         </div>
         <div className="border-t border-border pt-4">
           <h4 className="text-sm font-semibold mb-2">
@@ -2148,8 +2185,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                         onChange={(e) => {
                           const digits = e.target.value.replace(/\D/g, '');
                           const nextIdeal = digits ? parseInt(digits, 10) : 0;
-                          const nextMin = Math.min(minVal, nextIdeal);
-                          updateShiftCov(nextMin, Math.max(nextMin, nextIdeal));
+                          updateShiftCov(minVal, Math.max(minVal, nextIdeal));
                         }}
                       />
                     </label>
@@ -2739,7 +2775,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             })}
         </div>
         {!activeEmployees.length && <p className="text-muted-foreground">Você pode cadastrar colaboradores ativos no CRM antes ou durante o uso.</p>}
-        <ScaleUnitRulesEditor answers={a} employees={activeEmployees} onChange={onChange} />
+        <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Regras especiais da unidade e convenção coletiva</summary><div className="mt-3"><ScaleUnitRulesEditor answers={a} employees={activeEmployees} onChange={onChange} /></div></details>
       </div>
     );
   }

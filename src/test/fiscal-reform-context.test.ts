@@ -4,6 +4,7 @@ describe('reforma tributária em modo de consulta', () => {
   it('identifica termos tributários sem interceptar a escala', () => {
     expect(isFiscalReformQuestion('Como fica a reforma tributária para o Simples Nacional?')).toBe(true);
     expect(isFiscalReformQuestion('O que é CBS?')).toBe(true);
+    expect(isFiscalReformQuestion('Como funciona a reforma fiscal?')).toBe(true);
     expect(isFiscalReformQuestion('Monte a escala 5x2 da loja')).toBe(false);
   });
   it('extrai somente o conteúdo principal e descarta scripts', () => {

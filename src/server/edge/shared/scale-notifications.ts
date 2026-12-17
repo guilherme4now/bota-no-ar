@@ -98,6 +98,9 @@ export async function handleNotifyPublishedScale(
     if (!/^\d{4}-\d{2}-\d{2}$/.test(periodStart)) {
       return json({ error: 'Informe a data inicial da escala publicada.' }, 400);
     }
+    if ((body['compensation_shift_id'] != null && !compensationShiftId) || (body['request_id'] != null && !requestId) || compensationShiftId === targetShiftId) {
+      return json({ error: 'Compensação ou solicitação inválida.' }, 400);
+    }
     if (body['confirmed'] !== true) {
       return json({ error: 'Confirme o envio antes de notificar a equipe no WhatsApp.' }, 400);
     }
@@ -673,6 +676,7 @@ export async function handleExecutePublishedSwap(
     if (!targetShift || !targetShift.employee_id) {
       return json({ error: 'Turno alvo não encontrado nesta unidade.' }, 404);
     }
+    if (targetShift.status !== 'published') return json({ error: 'Só é possível trocar turnos publicados.' }, 409);
     if (targetShift.employee_id === substituteEmployeeId) {
       return json({ error: 'Selecione um colaborador diferente para a substituição.' }, 400);
     }
@@ -683,43 +687,34 @@ export async function handleExecutePublishedSwap(
     if (compensationShiftId) {
       const { data: foundComp } = await adminClient
         .from('scale_shifts')
-        .select('id,employee_id,starts_at,ends_at')
+        .select('id,employee_id,starts_at,ends_at,status')
         .eq('id', compensationShiftId)
         .eq('company_id', companyId)
         .eq('unit_id', unitId)
         .maybeSingle();
-      if (!foundComp || foundComp.employee_id !== substituteEmployeeId) {
+      if (!foundComp || foundComp.status !== 'published' || foundComp.employee_id !== substituteEmployeeId) {
         return json({ error: 'Turno de compensação não pertence ao substituto informado.' }, 400);
       }
       compShift = foundComp;
     }
 
-    // Apply shift reassignment(s)
-    const { error: updTargetErr } = await adminClient
-      .from('scale_shifts')
-      .update({ employee_id: substituteEmployeeId })
-      .eq('id', targetShiftId);
-    if (updTargetErr) throw updTargetErr;
-
-    if (compShift) {
-      const { error: updCompErr } = await adminClient
-        .from('scale_shifts')
-        .update({ employee_id: originalEmployeeId })
-        .eq('id', compShift.id);
-      if (updCompErr) throw updCompErr;
-    }
-
-    // Clear old confirmations on changed shifts so both can re-confirm
-    const changedShiftIds = compShift ? [targetShiftId, compShift.id] : [targetShiftId];
-    await adminClient.from('scale_shift_confirmations').delete().in('shift_id', changedShiftIds);
-
-    // Approve linked request if provided
-    if (requestId) {
-      await adminClient
-        .from('scale_shift_requests')
-        .update({ status: 'approved', reviewed_by: userId, reviewed_at: new Date().toISOString() })
-        .eq('id', requestId)
-        .eq('company_id', companyId);
+    // One database transaction is required; never fall back to independent writes.
+    const { data: committed, error: swapError } = await adminClient.rpc('execute_scale_published_swap', {
+      p_company_id: companyId,
+      p_unit_id: unitId,
+      p_actor_id: userId,
+      p_target_shift_id: targetShiftId,
+      p_original_employee_id: originalEmployeeId,
+      p_substitute_employee_id: substituteEmployeeId,
+      p_compensation_shift_id: compensationShiftId,
+      p_request_id: requestId,
+      p_target_starts_at: targetShift.starts_at,
+      p_target_ends_at: targetShift.ends_at,
+      p_comp_starts_at: compShift?.starts_at ?? null,
+      p_comp_ends_at: compShift?.ends_at ?? null,
+    });
+    if (swapError || committed !== true) {
+      return json({ error: 'Não foi possível efetivar a troca com segurança. Atualize a escala e tente novamente; se persistir, solicite suporte.' }, 409);
     }
 
     let notifiedCount = 0;
@@ -737,6 +732,8 @@ export async function handleExecutePublishedSwap(
         adminClient
           .from('scale_employees')
           .select('id,display_name,phone')
+          .eq('company_id', companyId)
+          .eq('unit_id', unitId)
           .in('id', [originalEmployeeId, substituteEmployeeId]),
       ]);
 
@@ -789,8 +786,9 @@ export async function handleExecutePublishedSwap(
         swapped: true,
         compensated: Boolean(compShift),
         notified_count: notifiedCount,
+        notification_pending_count: notifyWhatsApp ? 2 - notifiedCount : 0,
         message: compShift
-          ? `Troca de folga (0h extras) efetivada na escala publicada.${notifiedCount > 0 ? ` ${notifiedCount} colaborador(es) avisado(s) no WhatsApp.` : ''}`
+          ? `Troca de folga efetivada na escala publicada.${notifiedCount > 0 ? ` ${notifiedCount} colaborador(es) avisado(s) no WhatsApp.` : ''}`
           : `Substituição efetivada na escala publicada.${notifiedCount > 0 ? ` ${notifiedCount} colaborador(es) avisado(s) no WhatsApp.` : ''}`,
       },
     });

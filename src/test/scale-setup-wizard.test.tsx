@@ -353,3 +353,16 @@ describe('Onda 1 UX guards in ScaleSetupFields', () => {
     expect(updated).toMatchObject({ name: 'Portaria Dia', start: '07:00', end: '19:00' });
   });
 });
+
+describe('Configuração simplificada da escala', () => {
+  it('não reduz a cobertura mínima quando o ideal é diminuído', () => {
+    const answers = buildSampleAnswers();
+    answers.coverage = answers.coverage.map(c => ({...c, minimum: 2, ideal: 3}));
+    const onChange = vi.fn();
+    render(<ScaleSetupFields step={2} answers={answers} employees={sampleEmployees} onChange={onChange} onCrm={vi.fn()} onPreference={vi.fn()} />);
+    fireEvent.change(screen.getAllByLabelText('Ideal/dia')[0], {target: {value: '1'}});
+    expect(onChange).toHaveBeenCalled();
+    const next = onChange.mock.calls.at(-1)?.[0] as SetupAnswers;
+    expect(next.coverage.filter(c => c.shift_id === shift1).every(c => c.minimum === 2 && c.ideal >= 2)).toBe(true);
+  });
+});
