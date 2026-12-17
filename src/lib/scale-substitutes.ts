@@ -63,6 +63,11 @@ export function findEligibleSubstitutes(
     const currentWeekCltMin = empWeek.reduce((acc, a) => acc + effectiveCltMinutes(a, context.timezone, includeExt), 0);
     const weeklyMinutesAfter = currentWeekCltMin + proposedCltMin;
 
+    if (!sameShiftLinked) {
+      candidates.push({employeeId: emp.id, displayName: emp.display_name, sector, eligible: false, generatesOvertime: false, sameShiftLinked, weeklyMinutesAfter, weeklyLimitMinutes: limits.maxWeeklyMinutes, reason: 'Não está habilitado para este turno/setor. Confirme a polivalência no cadastro.'});
+      continue;
+    }
+
     if (onVacation) {
       candidates.push({
         employeeId: emp.id,
@@ -168,6 +173,12 @@ export function findEligibleSubstitutes(
         weeklyLimitMinutes: limits.maxWeeklyMinutes,
         reason: `Ultrapassaria ${limits.maxStreak} dias seguidos sem folga (${streak} dias)`,
       });
+      continue;
+    }
+
+    const weeklyDays = new Set(empWeek.map(a => a.date));
+    if (!weeklyDays.has(targetDate) && weeklyDays.size >= limits.requiredWorkdays) {
+      candidates.push({employeeId: emp.id, displayName: emp.display_name, sector, eligible: false, generatesOvertime: weeklyMinutesAfter > limits.maxWeeklyMinutes, sameShiftLinked, weeklyMinutesAfter, weeklyLimitMinutes: limits.maxWeeklyMinutes, reason: 'A cobertura direta retiraria uma folga prevista. Procure uma troca compensada de turno.'});
       continue;
     }
 
@@ -304,6 +315,7 @@ function validateEmployeeSchedule(
   }
 
   const weekRows = sorted.filter((r) => wkDateSet.has(r.date));
+  if (new Set(weekRows.map(r=>r.date)).size > limits.requiredWorkdays) return {ok:false,overtime:false,reason:'Excederia os dias trabalhados previstos na semana'};
   const weekCltMin = weekRows.reduce((acc, r) => acc + effectiveCltMinutes(r, context.timezone, includeExt), 0);
   const overtime = weekCltMin > limits.maxWeeklyMinutes;
   return { ok: true, overtime };
@@ -339,6 +351,7 @@ export function findSmartDayOffSwaps(
   const proposals: SmartSwapProposal[] = [];
 
   for (const cand of directCandidates) {
+    if (!cand.sameShiftLinked) continue;
     const sameSector = cand.sector.toLowerCase() === targetSector.toLowerCase();
 
     // 1. Cobertura direta sem hora extra
@@ -373,7 +386,7 @@ export function findSmartDayOffSwaps(
         if (vacationOnDate(context.vacations || [], target.employee_id, swapDate)) continue;
 
         const swapShiftDef = context.answers.shifts.find((s) => s.id === subShiftRow.shift_id);
-        if (!swapShiftDef) continue;
+        if (!swapShiftDef || !context.answers.employee_shifts[target.employee_id]?.includes(swapShiftDef.id)) continue;
 
         const bTakesTarget = makeAssignment(cand.employeeId, targetShift, targetDate, context.timezone);
         const aTakesSwap = makeAssignment(target.employee_id, swapShiftDef, swapDate, context.timezone);
@@ -407,7 +420,7 @@ export function findSmartDayOffSwaps(
             sameSector,
             sameShiftLinked: cand.sameShiftLinked,
             generatesOvertime: false,
-            summary: `Troca justa (0h extras): ${cand.displayName} cobre ${targetName} em ${targetDate} e ${targetName} cobre ${cand.displayName} em ${swapDate} (100% CLT).`,
+            summary: `Troca justa (0h extras): ${cand.displayName} cobre ${targetName} em ${targetDate} e ${targetName} cobre ${cand.displayName} em ${swapDate} (sujeita à revisão das regras da unidade).`,
           });
           break; // 1 melhor data de compensação por colega para manter lista limpa
         }
@@ -488,7 +501,7 @@ export function formatSmartSwapSummary(
 ): string {
   const lines: string[] = [];
   if (proposals.length > 0) {
-    lines.push('Melhores opções calculadas (100% CLT):');
+    lines.push('Melhores opções calculadas (confirme regras coletivas e disponibilidade):');
     proposals.slice(0, 4).forEach((p, idx) => {
       lines.push(`${idx + 1}. ${p.summary}`);
     });
@@ -497,7 +510,7 @@ export function formatSmartSwapSummary(
   }
   const blocked = blockedCandidates.filter((c) => !c.eligible && c.reason).slice(0, 3);
   if (blocked.length > 0) {
-    lines.push('Impedidos por regra CLT:');
+    lines.push('Cobertura direta indisponível:');
     blocked.forEach((b) => lines.push(`- ${b.displayName}: ${b.reason}`));
   }
   return lines.join('\n');

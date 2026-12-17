@@ -46,6 +46,9 @@ describe('Onda 3 — Shift x Weekday coverage matrix & manager-grade schedule gr
     expect(latest.find((r) => r.day === 0)).toMatchObject({ minimum: 2, ideal: 2 });
     expect(latest.find((r) => r.day === 1)).toMatchObject({ minimum: 1, ideal: 1 });
 
+    fireEvent.change(screen.getByLabelText('Ideal Manhã Segunda-feira'), { target: { value: '1' } });
+    expect(latest.find((r) => r.day === 0)).toMatchObject({ minimum: 2, ideal: 2 });
+
     // Copy Monday to all weekdays (Mon–Fri) without altering Sat/Sun
     fireEvent.click(screen.getByRole('button', { name: 'Copiar Seg→Sex' }));
     expect(latest.find((r) => r.day === 4)).toMatchObject({ minimum: 2, ideal: 2 });
