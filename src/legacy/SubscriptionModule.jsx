@@ -271,9 +271,9 @@ function PlansModal({ plans, currentPlanId, onClose }) {
 
   const catalogList = [
     { key: 'wallet', name: ATENTAI_PLANS_CATALOG.wallet.name, price_cents: ATENTAI_PLANS_CATALOG.wallet.priceCents, desc: 'Finanças pessoais + WhatsApp + IA' },
-    { key: 'scale', name: ATENTAI_PLANS_CATALOG.scale.name, price_cents: ATENTAI_PLANS_CATALOG.scale.priceCents, desc: 'Escala 5x2 CLT + CRM + WhatsApp da equipe' },
+    { key: 'scale', name: ATENTAI_PLANS_CATALOG.scale.name, price_cents: ATENTAI_PLANS_CATALOG.scale.priceCents, desc: 'Escala 5x2 + CRM + WhatsApp + bônus de orientação sobre a reforma tributária (IA conforme créditos)' },
     { key: 'protege', name: ATENTAI_PLANS_CATALOG.protege.name, price_cents: ATENTAI_PLANS_CATALOG.protege.priceCents, desc: 'Antigolpe + Cofre patrimonial privado' },
-    { key: 'combo', name: ATENTAI_PLANS_CATALOG.combo.name, price_cents: ATENTAI_PLANS_CATALOG.combo.priceCents, desc: 'Bolso + Escala 5x2 (economia de R$ 19/mês)' },
+    { key: 'combo', name: ATENTAI_PLANS_CATALOG.combo.name, price_cents: ATENTAI_PLANS_CATALOG.combo.priceCents, desc: 'Bolso + Escala 5x2 + bônus de orientação tributária (economia de R$ 19/mês)' },
     { key: 'combo_total', name: ATENTAI_PLANS_CATALOG.combo_total.name, price_cents: ATENTAI_PLANS_CATALOG.combo_total.priceCents, desc: 'Todos os 3 módulos (economia de R$ 38/mês)' },
   ];
 
