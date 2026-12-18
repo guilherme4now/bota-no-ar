@@ -26,7 +26,7 @@ export interface LegalTransitionRule {
   severity: TransitionAlertSeverity;
 }
 
-export const LEGAL_BASE_UPDATED_AT = '2026-12-11';
+export const LEGAL_BASE_UPDATED_AT = '2026-12-17';
 
 export const DEFAULT_TRANSITION_RULES: LegalTransitionRule[] = [
   {
@@ -41,7 +41,7 @@ export const DEFAULT_TRANSITION_RULES: LegalTransitionRule[] = [
     official_source: 'https://www.gov.br/trabalho-e-emprego/pt-br/noticias-e-conteudo/2026/novembro/governo-do-brasil-regulamenta-jornada-de-trabalho-na-escala-5x2',
     last_updated_at: LEGAL_BASE_UPDATED_AT,
     rule_scope: 'geral',
-    alert_message: 'Referência geral de até 44h semanais vigente até 15/12/2026. Em 16/12/2026 entra a 5x2 de 42h (8h24/dia) e as mudanças devem ser informadas no eSocial até 15/01/2027.',
+    alert_message: 'Referência geral de até 44h semanais vigente até 15/12/2026. Em 16/12/2026 entra a etapa de até 42h/semana e as mudanças devem ser informadas no eSocial até 15/01/2027.',
     severity: 'info',
   },
   {
@@ -52,11 +52,11 @@ export const DEFAULT_TRANSITION_RULES: LegalTransitionRule[] = [
     reference_daily_minutes_5x2: 504, // 8h24
     stage_label: 'Etapa intermediária da transição (42h · EC 141/2026)',
     description:
-      'De 16/12/2026 a 15/12/2027, 42h semanais em 5x2 (8h24/dia sem hora extra pelos 24 min além da 8ª hora na ausência de CCT, conforme liminar do STF de 11/12/2026) representam a referência geral sem redução salarial. Informar alterações no eSocial até 15/01/2027.',
+      'De 16/12/2026 a 15/12/2027, 42h é o teto semanal geral, sem redução salarial. O limite normal diário é 8h; 8h24 é uma média que exige verificar compensação válida ou o enquadramento na decisão provisória do STF (ADIs 8041 e 8042), enquanto vigente. Confira CCT, ACT e regras especiais. Informar alterações no eSocial até 15/01/2027.',
     official_source: 'https://www.gov.br/esocial/pt-br/noticias/fim-da-escala-6x1-empregadores-devem-informar-as-mudancas-nas-jornadas-de-trabalho-no-esocial-ate-15-de-janeiro',
     last_updated_at: LEGAL_BASE_UPDATED_AT,
     rule_scope: 'geral',
-    alert_message: 'Para datas entre 16/12/2026 e 15/12/2027, 42h semanais (8h24/dia em 5x2) é a referência geral da EC 141/2026; atualize as jornadas no eSocial até 15/01/2027.',
+    alert_message: 'Para datas entre 16/12/2026 e 15/12/2027, 42h é o teto semanal geral da EC 141/2026; valide a jornada acima de 8h/dia conforme CCT, ACT, compensação e eventual decisão judicial aplicável; atualize as jornadas no eSocial até 15/01/2027.',
     severity: 'legal_review',
   },
   {

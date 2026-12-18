@@ -36,6 +36,7 @@ export function ScaleCctImporter({
       setError('O arquivo deve ter no máximo 5 MB.');
       return;
     }
+    setExtracted(null);
     setDocName(file.name);
     setError('');
     setSavedNotice('');
@@ -64,6 +65,7 @@ export function ScaleCctImporter({
       setError('Envie um PDF ou cole o texto da convenção coletiva (mínimo 30 caracteres).');
       return;
     }
+    setExtracted(null);
     setLoading(true);
     setError('');
     setSavedNotice('');
@@ -102,15 +104,6 @@ export function ScaleCctImporter({
     setError('');
     setSavedNotice('');
     try {
-      const key = `atentai:cct:${companyId}`;
-      localStorage.setItem(
-        key,
-        JSON.stringify({
-          ...extracted,
-          rules: approved,
-          approvedAt: new Date().toISOString(),
-        }),
-      );
       const res = await saveCctFn({
         data: {
           companyId,
@@ -123,7 +116,7 @@ export function ScaleCctImporter({
           rules: approved,
         },
       });
-      if (!res.ok) {
+      if (!res.ok || !res.persistedToDb) {
         setError(res.message);
       } else {
         setSavedNotice(res.message);
@@ -143,7 +136,7 @@ export function ScaleCctImporter({
             <Scale className="h-5 w-5" /> Convenção Coletiva (CCT) — Leitura e Conferência
           </DialogTitle>
           <DialogDescription>
-            Envie um arquivo TXT/CSV ou cole o texto da Convenção Coletiva. A IA extrai sindicato, vigência, piso e cláusulas sem inventar exigências legais. Nenhuma regra é aplicada sem sua aprovação.
+            Envie o PDF, TXT/CSV ou cole o texto. Confira sindicato, categoria, território, vigência e aditivos no documento original. A IA pode errar. Salvar cláusulas não configura automaticamente a jornada: ajuste as regras de cada unidade no planejamento.
           </DialogDescription>
         </DialogHeader>
 
@@ -225,7 +218,7 @@ export function ScaleCctImporter({
                   <X className="h-4 w-4" /> Fechar
                 </Button>
                 <Button type="button" size="sm" disabled={savingApproval} onClick={() => void handleApproveRules()}>
-                  <Check className="h-4 w-4" /> {savingApproval ? 'Salvando…' : 'Aprovar regras selecionadas'}
+                  <Check className="h-4 w-4" /> {savingApproval ? 'Salvando…' : 'Salvar cláusulas conferidas'}
                 </Button>
               </div>
             </div>

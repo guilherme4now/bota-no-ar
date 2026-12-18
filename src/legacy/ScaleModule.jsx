@@ -7,6 +7,7 @@ import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 import { REST_DAY_OPTIONS, restDayLabel } from './lib/scaleRestDays';
 import ScaleCrmTab from './ScaleCrmTab';
 import ScaleSetupEntry from './ScaleSetupEntry';
+import ScaleLegalUpdatePanel from './ScaleLegalUpdatePanel';
 import ScalePlanningTab from './ScalePlanningTab';
 import ScaleVacationsTab from './ScaleVacationsTab';
 import { ModuleNavigation } from './ModuleNavigation';
@@ -235,6 +236,8 @@ export default function ScaleModule({ activeOrg, initialSection }) {
           )}
         </div>
       </div>
+
+      <ScaleLegalUpdatePanel />
 
       {/* Multi-Company / Client Creation Drawer (for Accountants, Franchises & Multi-Store Owners) */}
       {showAddUnit && (
