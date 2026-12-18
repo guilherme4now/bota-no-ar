@@ -49,7 +49,7 @@ vi.mock("@lovable.dev/ai-gateway", async (original) => {
   };
 });
 
-import { replyToInboundMessage } from "../server/edge/evolution-api/agent-reply";
+import { replyToInboundMessage, scaleReadOnlyReply, isRecentMessage } from "../server/edge/evolution-api/agent-reply";
 import type { AdminClient, InstanceRow } from "../server/edge/evolution-api/common";
 
 function testClient(): AdminClient {
@@ -239,4 +239,10 @@ describe("WhatsApp agent delivery boundary", () => {
     expect(state.calls).toBe(1);
     expect(state.balance).toBe(49980);
   });
+});
+
+it('blocks model-generated mutations and rejects future timestamps', () => {
+  expect(scaleReadOnlyReply('Salvei [[SCALE_ACTION:{"type":"set_workload","weekly_hours":40}]]')).toContain('Nenhuma alteração foi salva');
+  expect(scaleReadOnlyReply('Salvei [[SCALE_ACTION:{"type":"set_workload","weekly_hours":40}]]')).not.toContain('SCALE_ACTION');
+  expect(isRecentMessage(Date.now()/1000 + 3600)).toBe(false);
 });

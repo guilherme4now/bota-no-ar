@@ -10,6 +10,9 @@ import {
   isEmployeeScaleConfirmationMessage,
   isDayOffSwapIntent,
   requestedSwapDate,
+  scaleLocalPeriod,
+  scaleConfirmationCommand,
+  isEmployeePersonalSwapRequest,
   tryConfirmEmployeeShiftsViaWhatsApp,
 } from '../server/edge/shared/scale-notifications';
 
@@ -101,36 +104,48 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
     expect(isDayOffSwapIntent('Quem pode cobrir o Douglas amanhã?')).toBe(true);
   });
 
-  it('records WhatsApp confirmation in scale_shift_confirmations with 0 AI tokens', async () => {
+  it('confirms only the exact current published shift set; generic and stale codes never write', async () => {
     let upsertedRows: unknown[] = [];
+    const shifts = [
+      { id: 'shift-1', unit_id: UNIT_ID, starts_at: '2026-12-21T11:00:00Z', ends_at: '2026-12-21T20:00:00Z' },
+      { id: 'shift-2', unit_id: UNIT_ID, starts_at: '2026-12-22T11:00:00Z', ends_at: '2026-12-22T20:00:00Z' },
+    ];
     const admin = {
       from: (table: string) => {
-        const chain: Record<string, unknown> = {
-          select: () => chain,
-          eq: () => chain,
-          gte: () => chain,
-          order: () => chain,
-          limit: async () => ({
-            data: [
-              { id: 'shift-1', unit_id: UNIT_ID, starts_at: '2026-12-21T11:00:00Z' },
-              { id: 'shift-2', unit_id: UNIT_ID, starts_at: '2026-12-22T11:00:00Z' },
-            ],
-            error: null,
-          }),
-          upsert: async (rows: unknown[]) => {
-            if (table === 'scale_shift_confirmations') upsertedRows = rows;
-            return { error: null };
-          },
+        const chain = {
+          select: () => chain, eq: () => chain, gte: () => chain, lt: () => chain, order: () => chain,
+          maybeSingle: async () => ({ data: table === 'scale_employees' ? { unit_id: UNIT_ID } : { timezone: 'America/Sao_Paulo' }, error: null }),
+          limit: async () => ({ data: shifts, error: null }),
+          upsert: async (rows: unknown[]) => { upsertedRows = rows; return { error: null }; },
         };
         return chain;
       },
     } as unknown as SupabaseClient;
+    const generic = await tryConfirmEmployeeShiftsViaWhatsApp(admin, COMPANY_ID, EMP_A, 'Confirmo!');
+    expect(generic.handled).toBe(true); expect(upsertedRows).toHaveLength(0);
+    const cmd = await scaleConfirmationCommand(COMPANY_ID, UNIT_ID, EMP_A, '2026-12-21', '2026-12-27', shifts);
+    const wrong = await scaleConfirmationCommand(COMPANY_ID, UNIT_ID, EMP_B, '2026-12-21', '2026-12-27', shifts);
+    expect((await tryConfirmEmployeeShiftsViaWhatsApp(admin, COMPANY_ID, EMP_A, wrong)).confirmedCount).toBeUndefined();
+    expect(upsertedRows).toHaveLength(0);
+    const result = await tryConfirmEmployeeShiftsViaWhatsApp(admin, COMPANY_ID, EMP_A, cmd);
+    expect(result.confirmedCount).toBe(2); expect(upsertedRows).toHaveLength(2);
+    upsertedRows = [];
+    shifts[0]!.ends_at = '2026-12-21T21:00:00Z';
+    expect((await tryConfirmEmployeeShiftsViaWhatsApp(admin, COMPANY_ID, EMP_A, cmd)).confirmedCount).toBeUndefined();
+    expect(upsertedRows).toHaveLength(0);
+  });
 
-    const result = await tryConfirmEmployeeShiftsViaWhatsApp(admin, COMPANY_ID, EMP_A, 'Confirmo!');
-    expect(result.handled).toBe(true);
-    expect(result.confirmedCount).toBe(2);
-    expect(upsertedRows.length).toBe(2);
-    expect(result.reply).toContain('2 turno(s) publicado(s)');
+  it('uses unit-local midnight and refuses invalid or oversized periods', () => {
+    expect(scaleLocalPeriod('2026-12-21','2026-12-27','America/Sao_Paulo')).toEqual({from:'2026-12-21T03:00:00.000Z',to:'2026-12-28T03:00:00.000Z'});
+    expect(scaleLocalPeriod('2027-02-31','2027-03-03','America/Sao_Paulo')).toBeNull();
+    expect(scaleLocalPeriod('2026-12-01','2027-02-01','America/Sao_Paulo')).toBeNull();
+  });
+
+  it('distinguishes personal swap requests from hypothetical questions', () => {
+    expect(isEmployeePersonalSwapRequest('Preciso trocar meu turno de sábado')).toBe(true);
+    expect(isEmployeePersonalSwapRequest('Quero folgar amanhã')).toBe(true);
+    expect(isEmployeePersonalSwapRequest('Como funciona a troca de folga?')).toBe(false);
+    expect(isEmployeePersonalSwapRequest('Não preciso trocar meu turno amanhã')).toBe(false);
   });
 
   it('notifies each active employee with only their own published shifts using CRM phone and skips missing phones', async () => {
@@ -145,6 +160,7 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
             in: () => chain,
             gte: () => chain,
             lte: () => chain,
+            lt: () => chain,
             order: () => chain,
             limit: () => chain,
             maybeSingle: async () => {
@@ -218,7 +234,9 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
           eq: () => chain,
           gte: () => chain,
           lte: () => chain,
+          lt: () => chain,
           order: () => chain,
+          maybeSingle: async () => ({ data: { timezone: 'America/Sao_Paulo' }, error: null }),
           then: (resolve: (v: unknown) => void) => {
             if (table === 'scale_shifts') {
               return resolve({

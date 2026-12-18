@@ -94,7 +94,7 @@ async function transcribeAudioMessage(instanceName: string, item: any): Promise<
 
 async function saveMessages(admin: AdminClient, instance: InstanceRow, data: unknown): Promise<Outcome> {
   const rows = [];
-  const inboundTexts: { phone: string; text: string }[] = [];
+  const inboundTexts: { id: string; phone: string; text: string | null; audio: any }[] = [];
   for (const item of asList(data)) {
     const rawRemoteJid = typeof item?.key?.remoteJid === "string" ? item.key.remoteJid : "";
     const remoteJid =
@@ -107,10 +107,7 @@ async function saveMessages(admin: AdminClient, instance: InstanceRow, data: unk
     const fromMe = item.key.fromMe === true;
     let text = item.message?.conversation ?? item.message?.extendedTextMessage?.text ?? item.message?.imageMessage?.caption ?? null;
     const isAudio = Boolean(item.message?.audioMessage);
-    if (!fromMe && !text && isAudio && isRecentMessage(item.messageTimestamp)) {
-      const transcribed = await transcribeAudioMessage(instance.instance_name, item);
-      if (transcribed) text = transcribed;
-    }
+
     rows.push({
       tenant_id: instance.company_id,
       instance_id: instance.id,
@@ -122,18 +119,30 @@ async function saveMessages(admin: AdminClient, instance: InstanceRow, data: unk
       raw_payload: redact(item),
     });
     const phone = phoneFromJid(remoteJid);
-    if (!fromMe && phone && text && isRecentMessage(item.messageTimestamp)) {
-      inboundTexts.push({ phone, text });
+    if (!fromMe && phone && (text || isAudio) && isRecentMessage(item.messageTimestamp)) {
+      inboundTexts.push({ id: messageId, phone, text: typeof text === "string" ? text : null, audio: isAudio ? item : null });
     }
   }
   if (rows.length === 0) return "ignored";
-  const { error } = await admin
+  const { data: inserted, error } = await admin
     .from("whatsapp_messages")
-    .upsert(rows, { onConflict: "message_id", ignoreDuplicates: true });
+    .upsert(rows, { onConflict: "message_id", ignoreDuplicates: true }).select("message_id");
   if (error) throw error;
   log("webhook.messages_saved", { instanceName: instance.instance_name, count: rows.length });
+  // At-most-once processing based on the durable unique message ID, including
+  // overlapping batches with different provider event IDs.
+  const claimed = new Set((inserted ?? []).map(row => row.message_id));
   for (const inbound of inboundTexts) {
-    await replyToInboundMessage(admin, instance, inbound.phone, inbound.text);
+    if (!claimed.delete(inbound.id)) continue;
+    let content = inbound.text;
+    if (!content && inbound.audio) {
+      content = await transcribeAudioMessage(instance.instance_name, inbound.audio);
+      if (content) {
+        const { error: updateError } = await admin.from('whatsapp_messages').update({ body: content.slice(0,4000) }).eq('instance_id', instance.id).eq('message_id', inbound.id);
+        if (updateError) throw updateError;
+      }
+    }
+    if (content) await replyToInboundMessage(admin, instance, inbound.phone, content);
   }
   return "processed";
 }
@@ -150,6 +159,7 @@ async function updateMessageStatus(admin: AdminClient, instance: InstanceRow, da
       .update({ status: next })
       .eq("message_id", messageId)
       .eq("tenant_id", instance.company_id)
+      .eq("instance_id", instance.id)
       .eq("direction", "outbound")
       .in("status", ["sent", "delivered"]);
     if (error) throw error;
