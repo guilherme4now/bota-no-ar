@@ -11,5 +11,5 @@ export function scaleEmployeeIntroduction(employeeName: unknown, companyName: un
   const company = safeLabel(companyName, 100);
   const hello = first ? 'Oi, ' + first + '! Tudo bem?' : 'Oi! Tudo bem?';
   if (alreadyGreeted) return hello + ' Como posso ajudar hoje? Posso consultar seus turnos ou ajudar você a pedir uma troca de folga.';
-  return hello + ' Sou o assistente virtual da AtentAI' + (company ? ', que ajuda a equipe da ' + company : ', que ajuda a sua equipe') + '. Por aqui você pode consultar seus turnos publicados, confirmar a escala e pedir uma troca de folga. O gestor aprova os ajustes. Como posso ajudar?';
+  return hello + ' Sou o assistente virtual da AtentAI' + (company ? ', que ajuda a equipe da ' + company : ', que ajuda a sua equipe') + '. Por aqui você pode conferir seus turnos e folgas (por exemplo: “Trabalho amanhã?”), confirmar a escala e solicitar trocas. O gestor aprova os ajustes. Como posso ajudar?';
 }

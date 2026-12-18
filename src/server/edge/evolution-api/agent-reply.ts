@@ -19,6 +19,7 @@ import { isFiscalReformQuestion, loadFiscalReformSnapshot, fiscalReformInstructi
 import { detectNfseWhatsappIntent, tryHandleNfseWhatsAppMessage } from '../shared/nfse-agent-actions';
 import { buildStrategicContextBrief } from '../../../lib/scale-strategy';
 import { isSimpleScaleGreeting, scaleEmployeeIntroduction } from '../shared/scale-conversation';
+import { isEmployeeDailyScaleQuestion, replyToEmployeeDailyScaleQuestion } from '../shared/scale-daily-whatsapp';
 import { setupAnswersSchema } from '../../../lib/scale-setup';
 
 const RECENT_WINDOW_SECONDS = 300;
@@ -350,10 +351,14 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
       await send('A consulta tributária é destinada ao responsável pela empresa. Posso ajudar com seus turnos e pedidos de folga.');
       return;
     }
+    if (moduleKey === 'scale' && !manager && !fiscalQuestion && employee?.id && isEmployeeDailyScaleQuestion(text)) {
+      await send(await replyToEmployeeDailyScaleQuestion(admin, instance.company_id, employee.id, text));
+      return;
+    }
     if (moduleKey === 'scale' && !manager && !fiscalQuestion && isEmployeePersonalSwapRequest(text)) {
       if (!employee?.id) { await send('Peça ao gestor para vincular seu cadastro antes de solicitar uma troca.'); return; }
       const result = await createPendingSwapRequestFromWhatsApp(admin, instance.company_id, employee.id, text);
-      await send(result.created || result.requestId ? 'Seu pedido está pendente de aprovação. Sua escala não mudou; aguarde o gestor.' : 'Não encontrei um único turno publicado para esse pedido. Envie: Preciso trocar meu turno de DD/MM/AAAA. Se houver mais de um turno nesse dia, fale com seu gestor.');
+      await send(result.created || result.requestId ? 'Entendi! Seu pedido está registrado e aguarda aprovação do gestor. A escala ainda não mudou. Se o turno estiver próximo, avise também seu responsável diretamente.' : 'Não encontrei um único turno publicado para esse pedido. Envie: Preciso trocar meu turno de DD/MM/AAAA. Se houver mais de um turno nesse dia, fale com seu gestor.');
       return;
     }
     if (manager && !fiscalQuestion) {

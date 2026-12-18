@@ -36,7 +36,10 @@ export async function scaleConfirmationCommand(companyId: string, unitId: string
 }
 export function isEmployeePersonalSwapRequest(text: string): boolean {
   const q = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-  if (/\b(nao quero|nao preciso|nao vou|nao posso|hipotetico|exemplo|como funciona|como faco|cancelar|desistir)\b/.test(q)) return false;
+  if (/\b(hipotetico|exemplo|como funciona|como faco|cancelar|desistir|se|talvez)\b/.test(q)) return false;
+  // Explicit first-person inability to attend is a request for review, never a confirmed absence.
+  if (/^(?:oi[,! ]+|ola[,! ]+)?nao (?:vou conseguir|consigo|poderei) (?:ir (?:ao trabalho|trabalhar)|trabalhar|comparecer ao trabalho)(?:\s|[.!?]|$)/.test(q) && !q.includes('?')) return true;
+  if (/\b(nao quero|nao preciso|nao vou|nao posso)\b/.test(q)) return false;
   return /\b(?:preciso|quero|gostaria de|posso|vou precisar|solicito)\s+(?:de\s+)?(?:trocar|folgar|faltar|pedir (?:uma )?folga|mudar (?:meu )?turno)\b/.test(q);
 }
 
@@ -81,15 +84,17 @@ export function formatEmployeeScaleWhatsAppMessage(params: {
     '',
   ];
   for (const s of params.shifts) {
-    const dayLabel = formatInTimeZone(parseISO(s.starts_at), params.timezone, 'dd/MM (EEE)');
+    const dayLabel = formatInTimeZone(parseISO(s.starts_at), params.timezone, 'dd/MM');
     const startTime = formatInTimeZone(parseISO(s.starts_at), params.timezone, 'HH:mm');
     const endTime = formatInTimeZone(parseISO(s.ends_at), params.timezone, 'HH:mm');
     const pause = s.break_minutes ? ` · intervalo ${s.break_minutes}min` : '';
-    lines.push(`- ${dayLabel}: ${startTime} às ${endTime}${pause}`);
+    const endDay = formatInTimeZone(parseISO(s.ends_at), params.timezone, 'dd/MM');
+    lines.push(`- ${dayLabel}: ${startTime} às ${endTime}${endDay !== dayLabel ? ' (' + endDay + ')' : ''}${pause}`);
   }
   lines.push('');
   lines.push(params.confirmationCommand ? 'Para confirmar esta escala, copie e responda: ' + params.confirmationCommand : 'Peça ao gestor para reenviar a escala com código de confirmação.');
-  lines.push('Se precisar de uma folga ou ajuste, é só me chamar por aqui. Vou ajudar com o pedido para o gestor revisar.');
+  lines.push('Quer conferir um dia? Envie “Trabalho amanhã?” ou “Estou de folga hoje?”.');
+  lines.push('Se não puder trabalhar, envie “Não vou conseguir trabalhar amanhã”. Vou ajudar com o pedido para o gestor revisar.');
   return lines.join('\n');
 }
 
