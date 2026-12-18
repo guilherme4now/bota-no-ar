@@ -367,7 +367,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         {tab === 'shifts' && <ShiftsTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} />}
         {tab === 'rules' && <RulesTab selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
         {tab === 'conflicts' && <ConflictsTab selectedUnit={selectedUnit} />}
-        {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
+        {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
         {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
         {tab === 'versions' && <VersionsTab selectedUnit={selectedUnit} />}
         {tab === 'whatsapp' && <WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" />}
@@ -692,7 +692,7 @@ function ConflictsTab({ selectedUnit }) {
   );
 }
 
-function RequestsTab({ selectedUnit, timezone, setShowAddRequest, onPlan, onAsk }) {
+function RequestsTab({ selectedUnit, companyId, timezone, setShowAddRequest, onPlan, onAsk }) {
   const [requests, setRequests] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -704,6 +704,8 @@ function RequestsTab({ selectedUnit, timezone, setShowAddRequest, onPlan, onAsk 
   const [candidateData, setCandidateData] = useState(null);
   const [candidateError, setCandidateError] = useState('');
   const [candidateLoading, setCandidateLoading] = useState(false);
+  const [ruleAnalysis,setRuleAnalysis] = useState('');
+  const [ruleAnalysisLoading,setRuleAnalysisLoading] = useState(false);
   const loadData = useCallback(async () => {
     setLoading(true); setError(''); setRequests(null);
     try {
@@ -718,13 +720,21 @@ function RequestsTab({ selectedUnit, timezone, setShowAddRequest, onPlan, onAsk 
     if (!review) return;
     let current = true;
     setCandidateLoading(true); setCandidateError(''); setCandidateData(null);
+    setRuleAnalysis(''); setRuleAnalysisLoading(true);
+    const query = new URLSearchParams({company_id:companyId,unit_id:selectedUnit,request_id:review.id});
+    apiFetch('/scale/review-swap?'+query.toString()).then(async res=>{
+      const body=await res.json();
+      if(!res.ok||body.data?.read_only!==true||typeof body.data.analysis!=='string') throw new Error('Análise indisponível');
+      if(current)setRuleAnalysis(body.data.analysis);
+    }).catch(()=>{if(current)setRuleAnalysis('Não foi possível confirmar a análise completa. Consulte o planejamento antes de decidir.');})
+    .finally(()=>{if(current)setRuleAnalysisLoading(false);});
     Promise.all(['employees','shifts'].map(resource => apiFetch('/scale/' + resource + '?unit_id=' + encodeURIComponent(selectedUnit)).then(readOverviewList)))
       .then(([employees, shifts]) => {
         if (current) setCandidateData(reviewSwapCandidates(review, employees, shifts));
       }).catch(() => { if(current) setCandidateError('Não foi possível consultar a equipe e os turnos.'); })
       .finally(() => { if(current) setCandidateLoading(false); });
     return () => { current = false; };
-  }, [review, selectedUnit]);
+  }, [review, selectedUnit, companyId]);
   const date = (value) => {
     if(!value) return 'Data não informada';
     try { return formatInTimeZone(new Date(value), timezone, 'dd/MM/yyyy HH:mm'); }
@@ -784,6 +794,7 @@ function RequestsTab({ selectedUnit, timezone, setShowAddRequest, onPlan, onAsk 
             {!!candidateData.candidates.length && <div className="rounded-lg border p-3 space-y-2"><h4 className="font-medium text-sm">Pessoas sem sobreposição nos turnos consultados</h4><ul className="space-y-1 text-sm">{candidateData.candidates.map(e=><li key={e.id}>{e.display_name}</li>)}</ul></div>}
             {!!candidateData.overlapping.length && <p className="text-sm text-muted-foreground">{candidateData.overlapping.length} pessoa(s) com outro turno no horário.</p>}
           </div>}
+          <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2"><h4 className="font-medium text-sm">Análise de jornada e cobertura</h4>{ruleAnalysisLoading?<p role="status" className="text-sm">Verificando regras e folgas…</p>:<p className="text-sm whitespace-pre-line break-words" role="status">{ruleAnalysis}</p>}</div>
           <p className="text-sm rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">Esta é uma triagem, não uma autorização de substituição. Folgas, férias, jornada, cobertura e regras coletivas exigem revisão. A troca direta da escala publicada está pausada até que a validação e atualização do servidor sejam seguras. Nenhuma escala será modificada por esta tela.</p>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={()=>{setReview(null);onAsk('Analise possíveis alternativas para o pedido de troca de '+(review?.scale_employees?.display_name || 'um funcionário')+' em '+date(candidateData?.target?.starts_at || review?.requested_starts_at)+'. Não aprove, publique ou altere a escala.');}}>Analisar com assistente</Button>
