@@ -9,6 +9,7 @@ import ScaleCrmTab from './ScaleCrmTab';
 import ScaleSetupEntry from './ScaleSetupEntry';
 import ScaleLegalUpdatePanel from './ScaleLegalUpdatePanel';
 import ScalePlanningTab from './ScalePlanningTab';
+import ScaleSavedResults from './ScaleSavedResults';
 import ScaleVacationsTab from './ScaleVacationsTab';
 import { ModuleNavigation } from './ModuleNavigation';
 import { scaleOverviewMetrics, readOverviewList } from '@/lib/scale/scale-overview';
@@ -50,7 +51,7 @@ const TABS_MANAGER = [
 ];
 
 const ALL_MANAGER_SECTIONS = [
-  { key: 'overview' }, { key: 'planning' }, { key: 'agenda' }, { key: 'shifts' },
+  { key: 'overview' }, { key: 'planning' }, { key: 'results' }, { key: 'agenda' }, { key: 'shifts' },
   { key: 'conflicts' }, { key: 'rules' }, { key: 'versions' },
   { key: 'crm' }, { key: 'employees' }, { key: 'vacations' }, { key: 'requests' },
   { key: 'chat' }, { key: 'whatsapp' },
@@ -58,11 +59,12 @@ const ALL_MANAGER_SECTIONS = [
 
 const PLANNING_PRIMARY_SUBTABS = [
   { key: 'planning', label: 'Gerar escala' },
+  { key: 'results', label: 'Minhas escalas' },
   { key: 'agenda', label: 'Agenda' },
-  { key: 'conflicts', label: 'Alertas' },
 ];
 
 const PLANNING_ADVANCED_SUBTABS = [
+  { key: 'conflicts', label: 'Alertas' },
   { key: 'shifts', label: 'Turnos' },
   { key: 'rules', label: 'Regras' },
   { key: 'versions', label: 'Histórico' },
@@ -80,7 +82,7 @@ const ASSISTANT_SUBTABS = [
 ];
 
 function groupForTab(tab) {
-  if (['planning', 'agenda', 'shifts', 'conflicts', 'rules', 'versions'].includes(tab)) return 'planning';
+  if (['planning', 'results', 'agenda', 'shifts', 'conflicts', 'rules', 'versions'].includes(tab)) return 'planning';
   if (['crm', 'employees', 'vacations', 'requests'].includes(tab)) return 'crm';
   if (['chat', 'whatsapp'].includes(tab)) return 'chat';
   return 'overview';
@@ -98,6 +100,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const [unitLoadError, setUnitLoadError] = useState('');
   const [selectedUnit, setSelectedUnit] = useState('');
   const [visitedPlanningUnit, setVisitedPlanningUnit] = useState('');
+  const [resultMonth, setResultMonth] = useState(undefined);
   useEffect(() => { if (tab === 'planning' && selectedUnit) setVisitedPlanningUnit(selectedUnit); }, [tab, selectedUnit]);
   const [dataVersion, setDataVersion] = useState(0);
   const refreshData = () => setDataVersion((v) => v + 1);
@@ -327,7 +330,8 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         )}
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
         {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule activeOrg={activeOrg} unitId={selectedUnit} scaleOnly compact initialContext="escala" initialInput={scaleChatPrompt} /></Suspense>}
-        {(tab === 'planning' || visitedPlanningUnit === selectedUnit) && <div hidden={tab !== 'planning'}><ScalePlanningTab active={tab === 'planning'} key={`${companyId}:${selectedUnit}`} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} onOpenTeam={() => setTab('crm')} onOpenAgenda={() => setTab('agenda')} /></div>}
+        {(tab === 'planning' || visitedPlanningUnit === selectedUnit) && <div hidden={tab !== 'planning'}><ScalePlanningTab active={tab === 'planning'} key={`${companyId}:${selectedUnit}`} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} onOpenTeam={() => setTab('crm')} onOpenAgenda={() => setTab('agenda')} onOpenResults={(month) => { setResultMonth(month); setTab('results'); }} /></div>}
+        {tab === 'results' && <ScaleSavedResults key={`${companyId}:${selectedUnit}:${resultMonth || 'current'}`} companyId={companyId} unitId={selectedUnit} timezone={unitTimezone} initialMonth={resultMonth} onPlan={() => setTab('planning')} />}
         {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 
         {tab === 'overview' && (
@@ -471,6 +475,7 @@ function ScaleOverviewTab({ selectedUnit, timezone, onNavigate, onOpenSetup }) {
         </div>
       <div className="grid gap-2 sm:grid-cols-2">
           <Button className="min-h-11 h-auto py-3 whitespace-normal" onClick={() => onNavigate(activeEmployees?'planning':'crm')}><CalendarDays className="size-4" aria-hidden="true" />{!activeEmployees?'Cadastrar equipe':!upcomingShifts?'Gerar primeira escala':'Revisar próxima escala'}</Button>
+          <Button variant="outline" className="min-h-11 h-auto py-3 whitespace-normal" onClick={() => onNavigate('results')}><CalendarCheck2 className="size-4" aria-hidden="true" /> Minhas escalas</Button>
           <Button variant="outline" className="min-h-11 h-auto py-3 whitespace-normal" onClick={() => onNavigate('whatsapp')}><MessageCircle className="size-4" aria-hidden="true" /> WhatsApp da equipe</Button>
           <Button variant="outline" className="min-h-11" onClick={() => onNavigate('crm')}><UserPlus className="size-4" aria-hidden="true" /> Gerenciar funcionários</Button>
           <Button variant="outline" className="min-h-11" onClick={() => onNavigate('vacations')}>Férias e ausências</Button>

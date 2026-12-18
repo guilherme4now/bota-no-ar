@@ -141,7 +141,7 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
   const goalKeys = current === 'wallet'
     ? ['transactions', 'shopping', 'dashboard', 'whatsapp']
     : current === 'scale'
-    ? ['overview', 'planning', 'requests', 'vacations']
+    ? ['planning', 'results', 'crm', 'requests']
     : current === 'nfse'
     ? ['simulation', 'issue', 'invoices', 'config']
     : ['scams', 'assets', 'central:policy', 'emergency'];
@@ -342,20 +342,22 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
         )}
       </div>
 
-      {/* 3. Atalhos diretos discretos */}
-      <nav className="flex flex-wrap items-center justify-center gap-2" aria-label={`Objetivos ${areaName}`}>
+      <section className="space-y-3" aria-label={`Atalhos ${areaName}`}>
+        <h2 className="text-sm font-semibold text-foreground">O que você quer fazer?</h2>
+      <nav className="grid grid-cols-1 sm:grid-cols-2 gap-2" aria-label={`Objetivos ${areaName}`}>
         {goals.map((goal) => (
           <button
             key={goal.key}
             type="button"
             onClick={() => onNavigate(CONTEXTS[current].view, goal.key)}
-            className="group inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-3.5 py-1.5 text-xs font-medium text-foreground/85 transition hover:border-primary/40 hover:text-foreground"
+            className="group flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 min-h-12 text-sm font-medium text-left text-foreground transition hover:border-primary/40 hover:bg-muted/30"
           >
             <span>{goal.label}</span>
             <ArrowUpRight size={13} className="text-muted-foreground transition group-hover:text-primary" />
           </button>
         ))}
       </nav>
+      </section>
 
       {/* Controles secundários discretos */}
       <div className="border-t border-border/60 pt-5 space-y-4">

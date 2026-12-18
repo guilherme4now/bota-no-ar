@@ -40,6 +40,8 @@ export interface NfseModuleProps {
   initialSection?: string | undefined;
 }
 
+import { ModuleNavigation } from './ModuleNavigation';
+
 type NfseTab = 'issue' | 'invoices' | 'config' | 'simulation';
 
 interface NfseConfigRow {
@@ -566,21 +568,13 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
             </span>
           </h2>
         </div>
-        <div className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1">
-          <Button type="button" size="sm" variant={tab === 'simulation' ? 'default' : 'ghost'} onClick={() => setTab('simulation')}>
-            <MessageCircle className="h-4 w-4 mr-1" /> Simulação WhatsApp
-          </Button>
-          <Button type="button" size="sm" variant={tab === 'issue' ? 'default' : 'ghost'} onClick={() => setTab('issue')}>
-            <FileText className="h-4 w-4 mr-1" /> Emitir
-          </Button>
-          <Button type="button" size="sm" variant={tab === 'invoices' ? 'default' : 'ghost'} onClick={() => setTab('invoices')}>
-            <CheckCircle2 className="h-4 w-4 mr-1" /> Notas ({invoices.length})
-          </Button>
-          <Button type="button" size="sm" variant={tab === 'config' ? 'default' : 'ghost'} onClick={() => setTab('config')}>
-            <Settings className="h-4 w-4 mr-1" /> Fiscal &amp; A1
-          </Button>
-        </div>
       </header>
+      <ModuleNavigation label="NFSe" value={tab} onSelect={key => setTab(key as NfseTab)} items={[
+        { key: 'issue', label: 'Emitir nota', icon: FileText },
+        { key: 'invoices', label: 'Notas emitidas', icon: CheckCircle2 },
+        { key: 'config', label: 'Configuração fiscal', icon: Settings },
+        { key: 'simulation', label: 'Simulação WhatsApp', icon: MessageCircle },
+      ]} />
 
       {/* Checklist de prontidão em 3 passos */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">

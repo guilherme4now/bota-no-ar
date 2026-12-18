@@ -683,3 +683,11 @@
     background: #f4f4f5 !important;
   }
 }
+
+/* Shared workspace navigation: fixed positions, explicit current area and touch targets. */
+.module-navigation .module-navigation-link.is-active { background: var(--accent); color: var(--accent-foreground); border-radius: 8px; box-shadow: none; font-weight: 600; }
+.module-navigation .module-navigation-more.is-active { border-color: var(--primary); color: var(--primary); }
+.module-navigation .module-navigation-more { max-width: 190px; min-width: 0; white-space: normal; height: auto; }
+.module-navigation .module-navigation-more span { min-width: 0; overflow-wrap: anywhere; }
+.module-navigation .module-navigation-link:focus-visible, .module-navigation .module-navigation-more:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (max-width: 480px) { .module-navigation { grid-template-columns: 1fr; } .module-navigation-more { justify-self: end; min-height: 40px; } .module-navigation .module-navigation-link { min-height: 44px; } }
