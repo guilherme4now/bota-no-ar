@@ -106,4 +106,32 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
     fireEvent.click(screen.getByRole('button',{name:'Tentar novamente'}));
     expect(await screen.findByText('Alertas críticos')).toBeTruthy();
   });
+  it('shows a real agenda error instead of empty shifts and retries', async () => {
+    let failed = true;
+    mockApiFetch.mockImplementation((path: string) => {
+      if (path.startsWith('/org/units')) return jsonRes({data:[unitA]});
+      if (path.startsWith('/scale/shifts') && failed) return jsonRes({error:'offline'},false,503);
+      return jsonRes({data:[]});
+    });
+    render(<ScaleModule activeOrg={{company_id:companyId,role:'manager',companies:{id:companyId,name:'Demo'}}} initialSection="agenda" />);
+    expect(await screen.findByText('Não foi possível confirmar os turnos da agenda. Tente novamente.')).toBeTruthy();
+    expect(screen.queryByText('Nenhum turno registrado')).toBeNull();
+    failed=false;
+    fireEvent.click(screen.getByRole('button',{name:'Tentar novamente'}));
+    await waitFor(()=>expect(screen.getAllByText('Nenhum turno registrado')).toHaveLength(7));
+  });
+  it('opens a read-only swap review and never posts a substitution', async () => {
+    mockApiFetch.mockImplementation((path: string) => {
+      if(path.startsWith('/org/units')) return jsonRes({data:[unitA]});
+      if(path.startsWith('/scale/requests')) return jsonRes({data:[{id:'req',requester_employee_id:'1',target_shift_id:'a',request_type:'swap',status:'pending',scale_employees:{display_name:'João'}}]});
+      if(path.startsWith('/scale/employees')) return jsonRes({data:[{id:'1',active:true,display_name:'João'},{id:'2',active:true,display_name:'Maria'}]});
+      if(path.startsWith('/scale/shifts')) return jsonRes({data:[{id:'a',employee_id:'1',status:'published',starts_at:'2026-12-18T22:00:00Z',ends_at:'2026-12-19T05:00:00Z'}]});
+      return jsonRes({data:[]});
+    });
+    render(<ScaleModule activeOrg={{company_id:companyId,role:'manager',companies:{id:companyId,name:'Demo'}}} initialSection="requests" />);
+    fireEvent.click(await screen.findByRole('button',{name:'Revisar troca e possíveis substitutos'}));
+    expect(await screen.findByText('Maria')).toBeTruthy();
+    expect(screen.getByText(/troca direta da escala publicada está pausada/i)).toBeTruthy();
+    expect(mockApiFetch.mock.calls.some((args)=>args[0]==='/scale/execute-swap')).toBe(false);
+  });
 });

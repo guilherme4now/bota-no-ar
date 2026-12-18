@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronRight, Clock, Trash2, Users } from 'lucide-react';
+import { AlertTriangle, Bell, CalendarDays, CalendarCheck2, CheckCircle2, ChevronRight, Clock, MessageCircle, RefreshCw, ShieldCheck, Sparkles, Trash2, UserPlus, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiFetch } from './lib/api';
@@ -12,6 +12,9 @@ import ScalePlanningTab from './ScalePlanningTab';
 import ScaleVacationsTab from './ScaleVacationsTab';
 import { ModuleNavigation } from './ModuleNavigation';
 import { scaleOverviewMetrics, readOverviewList } from '@/lib/scale/scale-overview';
+import { reviewSwapCandidates } from '@/lib/scale/swap-review';
+import { addDays, format, parseISO, startOfWeek } from 'date-fns';
+import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { validSection } from '@/lib/module-destinations';
 const AgentModule = lazy(() => import('./AgentModule'));
 
@@ -117,6 +120,8 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const isManager = activeOrg?.role === 'owner' || activeOrg?.role === 'admin' || activeOrg?.role === 'manager';
   const tabs = isManager ? TABS_MANAGER : TABS_EMPLOYEE;
   const selectedUnitObj = (units || []).find((u) => u.id === selectedUnit) || null;
+  const unitTimezone = selectedUnitObj?.timezone || 'America/Sao_Paulo';
+  const askAssistant = (prompt) => { setScaleChatPrompt(prompt); setTab('chat'); };
 
   const loadUnits = useCallback(async () => {
     if (!companyId) return;
@@ -237,7 +242,6 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         </div>
       </div>
 
-      {tab === 'overview' && <details className="mb-4"><summary className="cursor-pointer text-sm font-medium text-muted-foreground py-2">Legislação, sindicato e atualizações</summary><ScaleLegalUpdatePanel /></details>}
 
       {/* Multi-Company / Client Creation Drawer (for Accountants, Franchises & Multi-Store Owners) */}
       {showAddUnit && (
@@ -326,33 +330,44 @@ export default function ScaleModule({ activeOrg, initialSection }) {
 
         {tab === 'overview' && (
           <div className="space-y-6">
-            <ScaleOverviewTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={selectedUnitObj?.timezone || 'America/Sao_Paulo'} onNavigate={(nextTab) => setTab(nextTab)} onOpenSetup={() => setSetupOpen(true)} />
+            <ScaleOverviewTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} onNavigate={(nextTab) => setTab(nextTab)} onOpenSetup={() => setSetupOpen(true)} />
             <form
-              className="rounded-2xl border border-border/80 bg-card p-3 sm:p-3.5 shadow-[var(--shadow-subtle)] flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+              className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                setTab('chat');
+                if (scaleChatPrompt.trim()) askAssistant(scaleChatPrompt.trim());
               }}
             >
+              <h3 className="flex items-center gap-2 text-base font-semibold"><Sparkles className="size-5 text-primary" aria-hidden="true" /> Assistente AtentAI</h3>
+              <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
               <input
                 type="text"
                 value={scaleChatPrompt}
                 onChange={(e) => setScaleChatPrompt(e.target.value)}
-                placeholder="Pergunte ao Atentai Escala (ex.: analisar horas extras, folgas de domingo ou regra 42h)…"
+                placeholder="O que você precisa resolver hoje?"
                 aria-label="Conversar com o Atentai Escala"
                 className="h-10 w-full sm:flex-1 rounded-xl border border-transparent bg-background px-3.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary/40 focus:outline-none"
               />
-              <Button type="submit" size="sm" className="h-10 w-full sm:w-auto px-4 shrink-0">
-                Perguntar à IA
+              <Button type="submit" className="min-h-11 w-full sm:w-auto px-4 shrink-0" disabled={!scaleChatPrompt.trim()}>
+                Abrir conversa
               </Button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  ['Organizar folgas', 'Ajude-me a organizar as folgas da minha equipe. Que dados você precisa?'],
+                  ['Encontrar substituto', 'Preciso encontrar um substituto para um turno. Pergunte qual turno e faça uma análise sem publicar alterações.'],
+                  ['Reforma tributária', 'Quais atualizações da reforma tributária preciso acompanhar na minha empresa? Consulte fontes oficiais e indique a data da informação.'],
+                ].map(([label, prompt]) => <Button type="button" key={label} variant="outline" className="min-h-10 h-auto whitespace-normal text-left" onClick={() => askAssistant(prompt)}>{label}</Button>)}
+              </div>
             </form>
+            <details className="rounded-xl border border-border bg-card px-4 py-2"><summary className="cursor-pointer py-3 text-sm font-medium"><ShieldCheck className="inline size-4 mr-2 text-primary" aria-hidden="true" /> Legislação, sindicato e atualizações</summary><ScaleLegalUpdatePanel /></details>
           </div>
         )}
-        {tab === 'agenda' && <AgendaTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}
+        {tab === 'agenda' && <AgendaTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}
         {tab === 'shifts' && <ShiftsTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} />}
         {tab === 'rules' && <RulesTab selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
         {tab === 'conflicts' && <ConflictsTab selectedUnit={selectedUnit} />}
-        {tab === 'requests' && <RequestsTab selectedUnit={selectedUnit} companyId={companyId} setShowAddRequest={setShowAddRequest} />}
+        {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
         {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
         {tab === 'versions' && <VersionsTab selectedUnit={selectedUnit} />}
         {tab === 'whatsapp' && <WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" />}
@@ -427,122 +442,103 @@ function ScaleOverviewTab({ selectedUnit, timezone, onNavigate, onOpenSetup }) {
   const {activeEmployees, scheduledToday, todayShifts, pendingRequests, criticalAlerts, upcomingShifts} = metrics;
   const dateLabel = metrics.today.split('-').reverse().join('/');
   const cards = [
-    { label:'Equipe ativa', value:activeEmployees, detail:'Pessoas cadastradas', target:'crm' },
-    { label:'Escalados hoje', value:scheduledToday, detail:todayShifts + ' turno(s) publicado(s)', target:'agenda' },
-    { label:'Pedidos pendentes', value:pendingRequests, detail:'Revisar folgas e trocas', target:'requests', alert:pendingRequests>0 },
-    { label:'Alertas críticos', value:criticalAlerts, detail:'Alertas registrados', target:'conflicts', alert:criticalAlerts>0 },
+    { label:'Equipe ativa', value:activeEmployees, detail:'Pessoas cadastradas', target:'crm', icon:Users },
+    { label:'Escalados hoje', value:scheduledToday, detail:todayShifts + ' turno(s) publicado(s)', target:'agenda', icon:CalendarCheck2 },
+    { label:'Pedidos pendentes', value:pendingRequests, detail:'Revisar folgas e trocas', target:'requests', icon:Bell, alert:pendingRequests>0 },
+    { label:'Alertas críticos', value:criticalAlerts, detail:'Alertas registrados', target:'conflicts', icon:AlertTriangle, alert:criticalAlerts>0 },
   ];
   return (
     <section className="space-y-4" aria-label="Visão da equipe">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div><h3 className="text-lg font-semibold text-foreground">Sua equipe hoje</h3><p className="text-xs text-muted-foreground">{dateLabel} · horário da unidade</p></div>
-        <Button variant="outline" size="sm" onClick={() => onNavigate('planning')}>Planejar escala</Button>
+        <Button variant="outline" className="min-h-11" onClick={() => setRetry(v => v+1)}><RefreshCw className="size-4" aria-hidden="true" /> Atualizar</Button>
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
         {cards.map(card => <button key={card.target} type="button" onClick={() => onNavigate(card.target)} className="rounded-xl border border-border bg-card p-3 sm:p-4 text-left hover:bg-muted/30 focus-visible:outline focus-visible:outline-primary">
-          <span className="block text-xs font-medium text-muted-foreground">{card.label}</span>
+          <span className="flex items-start justify-between gap-1 text-sm font-medium text-muted-foreground">{card.label}<card.icon className={'size-4 shrink-0 ' + (card.alert?'text-amber-600 dark:text-amber-400':'text-primary')} aria-hidden="true" /></span>
           <strong className={'block mt-1 text-3xl font-semibold tabular-nums ' + (card.alert?'text-amber-600 dark:text-amber-400':'text-foreground')}>{card.value}</strong>
           <span className="block mt-1 text-xs text-muted-foreground">{card.detail}</span>
         </button>)}
       </div>
       <p className="text-xs text-muted-foreground">Os indicadores refletem os registros retornados pelo sistema. Escalados hoje não significa presença confirmada ou folga dos demais.</p>
       <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-        <h3 className="text-sm font-semibold">O que precisa da sua atenção</h3>
+        <h3 className="text-base font-semibold">O que precisa da sua atenção</h3>
         {criticalAlerts > 0 && <Button variant="outline" className="w-full justify-between whitespace-normal h-auto py-3 text-left" onClick={() => onNavigate('conflicts')}>Revisar {criticalAlerts} alerta(s) de escala <ChevronRight className="h-4 w-4 shrink-0" /></Button>}
         {pendingRequests > 0 && <Button variant="outline" className="w-full justify-between whitespace-normal h-auto py-3 text-left" onClick={() => onNavigate('requests')}>Analisar {pendingRequests} pedido(s) de folga ou troca <ChevronRight className="h-4 w-4 shrink-0" /></Button>}
         {!criticalAlerts && !pendingRequests && <p className="text-sm text-muted-foreground">Nenhum pedido pendente ou alerta crítico retornado nesta consulta.</p>}
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Button variant="outline" onClick={() => onNavigate(activeEmployees?'planning':'crm')}>{!activeEmployees?'Cadastrar equipe':!upcomingShifts?'Gerar primeira escala':'Revisar próxima escala'}</Button>
-          <Button variant="outline" onClick={() => onNavigate('whatsapp')}>WhatsApp da equipe</Button>
-          <Button variant="ghost" onClick={() => onOpenSetup?.()}>Configuração da jornada</Button>
-          <Button variant="ghost" onClick={() => onNavigate('vacations')}>Férias e ausências</Button>
         </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+          <Button className="min-h-11 h-auto py-3 whitespace-normal" onClick={() => onNavigate(activeEmployees?'planning':'crm')}><CalendarDays className="size-4" aria-hidden="true" />{!activeEmployees?'Cadastrar equipe':!upcomingShifts?'Gerar primeira escala':'Revisar próxima escala'}</Button>
+          <Button variant="outline" className="min-h-11 h-auto py-3 whitespace-normal" onClick={() => onNavigate('whatsapp')}><MessageCircle className="size-4" aria-hidden="true" /> WhatsApp da equipe</Button>
+          <Button variant="outline" className="min-h-11" onClick={() => onNavigate('crm')}><UserPlus className="size-4" aria-hidden="true" /> Gerenciar funcionários</Button>
+          <Button variant="outline" className="min-h-11" onClick={() => onNavigate('vacations')}>Férias e ausências</Button>
+          <Button variant="ghost" className="min-h-11 sm:col-span-2" onClick={() => onOpenSetup?.()}>Configuração da jornada</Button>
       </div>
     </section>
   );
 }
 
-function AgendaTab({ selectedUnit, companyId, setShowAddShift, setShowPublish }) {
+function AgendaTab({ selectedUnit, timezone, setShowAddShift, setShowPublish }) {
   const [shifts, setShifts] = useState(null);
   const [view, setView] = useState('week');
-  const [loading, setLoading] = useState(false);
-
+  const [offset, setOffset] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setError(''); setShifts(null);
     try {
-      const res = await apiFetch(`/scale/shifts?unit_id=${selectedUnit}`);
-      if (res.ok) setShifts((await res.json()).data);
-    } catch { /* ignore */ }
+      const rows = await readOverviewList(await apiFetch('/scale/shifts?unit_id=' + encodeURIComponent(selectedUnit)));
+      if (rows.length >= 1000) throw new Error('Lista possivelmente incompleta.');
+      setShifts(rows);
+    } catch { setError('Não foi possível confirmar os turnos da agenda. Tente novamente.'); }
     finally { setLoading(false); }
   }, [selectedUnit]);
-
   useEffect(() => { loadData(); }, [loadData]);
-
-  const now = new Date();
-  const weekStart = new Date(now);
-  weekStart.setDate(now.getDate() - now.getDay());
-  weekStart.setHours(0, 0, 0, 0);
-
-  const days = view === 'week' ? Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(weekStart); d.setDate(weekStart.getDate() + i); return d;
-  }) : Array.from({ length: 30 }, (_, i) => {
-    const d = new Date(now); d.setDate(now.getDate() + i); return d;
-  });
-
-  function shiftsForDay(date) {
-    return (shifts || []).filter((s) => {
-      const sd = new Date(s.starts_at);
-      return sd.toDateString() === date.toDateString();
-    });
+  let today;
+  try { today = formatInTimeZone(new Date(), timezone, 'yyyy-MM-dd'); }
+  catch { return <p role="alert">Fuso horário da unidade inválido. Revise a configuração.</p>; }
+  const count = view === 'week' ? 7 : 30;
+  const base = view === 'week' ? startOfWeek(parseISO(today), { weekStartsOn: 1 }) : parseISO(today);
+  const days = Array.from({ length: count }, (_, i) => format(addDays(base, offset * count + i), 'yyyy-MM-dd'));
+  const label = (day) => parseISO(day).toLocaleDateString('pt-BR', { weekday:'short', day:'2-digit', month:'2-digit' });
+  const time = (value) => formatInTimeZone(new Date(value), timezone, 'HH:mm');
+  function shiftsForDay(day) {
+    const start = +fromZonedTime(day + 'T00:00:00', timezone);
+    const end = +fromZonedTime(format(addDays(parseISO(day), 1), 'yyyy-MM-dd') + 'T00:00:00', timezone);
+    return (shifts || []).filter(s => +new Date(s.starts_at) < end && +new Date(s.ends_at) > start && s.status !== 'cancelled');
   }
-
   return (
-    <div className="module-content space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-xl border border-border bg-muted/40 p-1">
-          <button
-            type="button"
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${view === 'week' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
-            onClick={() => setView('week')}
-          >
-            Semana
-          </button>
-          <button
-            type="button"
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${view === 'month' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
-            onClick={() => setView('month')}
-          >
-            30 dias
-          </button>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" type="button" onClick={() => setShowAddShift(true)}>
-            + Turno
-          </Button>
-          <Button size="sm" type="button" onClick={() => setShowPublish(true)}>
-            Publicar
-          </Button>
+    <section className="space-y-4" aria-label="Agenda da unidade">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h3 className="text-lg font-semibold">Agenda da equipe</h3><p className="text-sm text-muted-foreground">Horário da unidade · {timezone}</p></div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" className="min-h-11" onClick={() => setShowAddShift(true)}>+ Turno</Button>
+          <Button className="min-h-11" disabled={loading || !!error} onClick={() => setShowPublish(true)}>Publicar</Button>
         </div>
       </div>
-      {loading && <p className="loading-text">Carregando...</p>}
-      <div className="scale-agenda">
-        {days.map((date) => {
-          const dayShifts = shiftsForDay(date);
-          return (
-            <div key={date.toISOString()} className="scale-agenda-day">
-              <span className="scale-day-label">{date.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}</span>
-              {dayShifts.length > 0 ? dayShifts.map((s) => (
-                <div key={s.id} className={`scale-shift-card status-${s.status}`}>
-                  <strong>{s.scale_employees?.display_name || 'Funcionário'}</strong>
-                  <span>{new Date(s.starts_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}–{new Date(s.ends_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
-                  <span className="scale-shift-status">{SHIFT_STATUS[s.status] || s.status}</span>
-                </div>
-              )) : <span className="scale-day-empty">sem turnos</span>}
-            </div>
-          );
-        })}
+      <div className="flex flex-wrap gap-2 items-center">
+        {['week','month'].map(mode => <Button key={mode} type="button" variant={view===mode?'default':'outline'} aria-pressed={view===mode} className="min-h-11" onClick={()=>{setView(mode);setOffset(0);}}>{mode==='week'?'Semana':'30 dias'}</Button>)}
+        <Button variant="outline" className="min-h-11" aria-label="Período anterior" onClick={()=>setOffset(v=>v-1)}>‹</Button>
+        <Button variant="outline" className="min-h-11" onClick={()=>setOffset(0)}>Hoje</Button>
+        <Button variant="outline" className="min-h-11" aria-label="Próximo período" onClick={()=>setOffset(v=>v+1)}>›</Button>
+        <span className="text-sm text-muted-foreground" aria-live="polite">{formatDateShort(days[0])} – {formatDateShort(days[days.length-1])}</span>
       </div>
-    </div>
+      {loading ? <p role="status" className="loading-text">Carregando agenda…</p> : error ? <div role="alert" className="rounded-xl border border-destructive/30 p-4 space-y-2"><p>{error}</p><Button variant="outline" onClick={loadData}>Tentar novamente</Button></div> : (
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {days.map(day => {
+            const dayShifts = shiftsForDay(day);
+            return <div key={day} className={'rounded-xl border bg-card p-3 space-y-2 min-w-0 ' + (day===today?'border-primary ring-1 ring-primary/20':'border-border')}>
+              <h4 className="font-medium text-sm flex items-center justify-between">{label(day)}{day===today&&<span className="text-primary">Hoje</span>}</h4>
+              {dayShifts.length ? dayShifts.map(s=><div key={s.id} className="rounded-lg bg-muted/50 p-2.5 text-sm space-y-1">
+                <strong className="block break-words">{s.scale_employees?.display_name || 'Funcionário'}</strong>
+                <span className="block">{time(s.starts_at)} – {time(s.ends_at)}{formatInTimeZone(new Date(s.starts_at),timezone,'yyyy-MM-dd')!==formatInTimeZone(new Date(s.ends_at),timezone,'yyyy-MM-dd')?' · atravessa meia-noite':''}</span>
+                <span className={'text-xs font-medium ' + (s.status==='published'?'text-primary':'text-muted-foreground')}>{SHIFT_STATUS[s.status] || s.status}</span>
+              </div>):<p className="text-sm text-muted-foreground">Nenhum turno registrado</p>}
+            </div>;
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -696,131 +692,112 @@ function ConflictsTab({ selectedUnit }) {
   );
 }
 
-function RequestsTab({ selectedUnit, companyId, setShowAddRequest }) {
+function RequestsTab({ selectedUnit, timezone, setShowAddRequest, onPlan, onAsk }) {
   const [requests, setRequests] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-
+  const [notice, setNotice] = useState('');
+  const [filter, setFilter] = useState('pending');
+  const [review, setReview] = useState(null);
+  const [decision, setDecision] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [candidateData, setCandidateData] = useState(null);
+  const [candidateError, setCandidateError] = useState('');
+  const [candidateLoading, setCandidateLoading] = useState(false);
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setError(''); setRequests(null);
     try {
-      const res = await apiFetch(`/scale/requests?unit_id=${selectedUnit}`);
-      if (res.ok) setRequests((await res.json()).data);
-    } catch { setError('Erro ao carregar solicitações.'); }
+      const rows = await readOverviewList(await apiFetch('/scale/requests?unit_id=' + encodeURIComponent(selectedUnit)));
+      if (rows.length >= 1000) throw new Error('Lista possivelmente incompleta.');
+      setRequests(rows);
+    } catch { setError('Não foi possível consultar as solicitações.'); }
     finally { setLoading(false); }
   }, [selectedUnit]);
-
-  const [employees, setEmployees] = useState([]);
-  const [swapTarget, setSwapTarget] = useState(null);
-  const [swapSubId, setSwapSubId] = useState('');
-  const [swapNotice, setSwapNotice] = useState('');
-
+  useEffect(() => { loadData(); }, [loadData]);
   useEffect(() => {
-    loadData();
-    apiFetch(`/scale/employees?unit_id=${selectedUnit}`)
-      .then((res) => (res.ok ? res.json() : { data: [] }))
-      .then((body) => setEmployees((body.data || []).filter((e) => e.active)))
-      .catch(() => {});
-  }, [loadData, selectedUnit]);
-
-  async function handleApprove(id, approved) {
-    setError('');
-    setSwapNotice('');
+    if (!review) return;
+    let current = true;
+    setCandidateLoading(true); setCandidateError(''); setCandidateData(null);
+    Promise.all(['employees','shifts'].map(resource => apiFetch('/scale/' + resource + '?unit_id=' + encodeURIComponent(selectedUnit)).then(readOverviewList)))
+      .then(([employees, shifts]) => {
+        if (current) setCandidateData(reviewSwapCandidates(review, employees, shifts));
+      }).catch(() => { if(current) setCandidateError('Não foi possível consultar a equipe e os turnos.'); })
+      .finally(() => { if(current) setCandidateLoading(false); });
+    return () => { current = false; };
+  }, [review, selectedUnit]);
+  const date = (value) => {
+    if(!value) return 'Data não informada';
+    try { return formatInTimeZone(new Date(value), timezone, 'dd/MM/yyyy HH:mm'); }
+    catch { return 'Data indisponível'; }
+  };
+  const typeLabel = (r) => ({time_off:'Folga',swap:'Troca de turno',unavailability:'Indisponibilidade',correction:'Correção'}[r.request_type] || 'Solicitação');
+  const statusLabel = (r) => ({pending:'Pendente',approved:'Aprovada',rejected:'Rejeitada',cancelled:'Cancelada'}[r.status] || r.status);
+  async function handleDecision() {
+    if(!decision || busy) return;
+    setBusy(true); setError(''); setNotice('');
     try {
-      const res = await apiFetch(`/scale/requests/${id}/decision`, { method: 'POST', body: JSON.stringify({ approved }) });
-      if (!res.ok) throw new Error();
-      loadData();
-    } catch { setError(approved ? 'Não foi possível aprovar.' : 'Não foi possível rejeitar.'); }
+      const res = await apiFetch('/scale/requests/' + decision.row.id + '/decision', {method:'POST',body:JSON.stringify({approved:decision.approved})});
+      if(!res.ok) throw new Error('Não foi possível salvar a decisão.');
+      setNotice(decision.approved?'Solicitação aprovada. Confira a escala publicada e a comunicação com a equipe.':'Solicitação rejeitada.');
+      setDecision(null); await loadData();
+    } catch { setError('Não foi possível salvar a decisão. Consulte a solicitação antes de tentar novamente.'); setDecision(null); }
+    finally { setBusy(false); }
   }
-
-  async function handleExecuteSwap(reqRow) {
-    if (!swapSubId || !reqRow.target_shift_id) return;
-    if (!confirm('Aprovar a troca, atualizar a escala publicada e avisar os colaboradores no WhatsApp?')) return;
-    setError('');
-    setSwapNotice('');
-    try {
-      const res = await apiFetch('/scale/execute-swap', {
-        method: 'POST',
-        body: JSON.stringify({
-          company_id: companyId,
-          unit_id: selectedUnit,
-          target_shift_id: reqRow.target_shift_id,
-          substitute_employee_id: swapSubId,
-          request_id: reqRow.id,
-          notify_whatsapp: true,
-          confirmed: true,
-        }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || 'Não foi possível efetivar a troca.');
-      setSwapTarget(null);
-      setSwapSubId('');
-      setSwapNotice(body.data?.message || 'Troca efetivada na escala publicada.');
-      loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível efetivar a troca.');
-    }
-  }
-
+  const visible = (requests || []).filter(r=>filter==='all'||r.status===filter);
   return (
-    <div className="module-content space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button size="sm" type="button" onClick={() => setShowAddRequest(true)}>+ Nova solicitação</Button>
-      </div>
-      {error && <p className="auth-error" role="alert">{error}</p>}
-      {swapNotice && <p role="status" className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-foreground">{swapNotice}</p>}
-      {loading && <p className="loading-text">Carregando...</p>}
-      <div className="admin-list">
-        {requests?.map((r) => (
-          <div key={r.id} className="admin-row flex-wrap gap-2">
-            <div>
-              <span className="row-title">{r.request_type === 'time_off' ? 'Folga' : r.request_type === 'swap' ? 'Troca' : r.request_type === 'unavailability' ? 'Indisponibilidade' : 'Correção'}</span>
-              <span className="row-sub">{r.scale_employees?.display_name || 'Funcionário'} · {r.status === 'pending' ? 'Pendente' : r.status === 'approved' ? 'Aprovada' : r.status === 'rejected' ? 'Rejeitada' : 'Cancelada'}{r.reason ? ` · ${r.reason}` : ''}</span>
-            </div>
-            {r.status === 'pending' && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {r.request_type === 'swap' && r.target_shift_id && (
-                  <Button
-                    size="sm"
-                    type="button"
-                    className="h-7 px-2.5 text-xs"
-                    onClick={() => {
-                      setSwapTarget(swapTarget === r.id ? null : r.id);
-                      const firstSub = employees.find((e) => e.id !== r.requester_employee_id);
-                      setSwapSubId(firstSub?.id || '');
-                    }}
-                  >
-                    Trocar na escala + WhatsApp
-                  </Button>
-                )}
-                <Button size="sm" type="button" variant={r.request_type === 'swap' && r.target_shift_id ? 'outline' : 'default'} className="h-7 px-2.5 text-xs" onClick={() => handleApprove(r.id, true)}>Aprovar</Button>
-                <Button variant="outline" size="sm" type="button" className="h-7 px-2.5 text-xs" onClick={() => handleApprove(r.id, false)}>Rejeitar</Button>
-              </div>
-            )}
-            {swapTarget === r.id && (
-              <div className="w-full flex flex-wrap items-center gap-2 pt-2 border-t border-border/60">
-                <select
-                  className="admin-select text-xs"
-                  aria-label="Selecionar substituto"
-                  value={swapSubId}
-                  onChange={(e) => setSwapSubId(e.target.value)}
-                >
-                  {employees
-                    .filter((e) => e.id !== r.requester_employee_id)
-                    .map((e) => (
-                      <option key={e.id} value={e.id}>{e.display_name}</option>
-                    ))}
-                </select>
-                <Button size="sm" type="button" className="h-7 px-2.5 text-xs" disabled={!swapSubId} onClick={() => handleExecuteSwap(r)}>
-                  Confirmar troca e avisar
-                </Button>
-              </div>
-            )}
+    <section className="space-y-4" aria-label="Solicitações de folga e troca">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div><h3 className="text-lg font-semibold">Solicitações da equipe</h3><p className="text-sm text-muted-foreground">Revise o pedido antes de alterar a escala.</p></div>
+        <Button className="min-h-11" onClick={setShowAddRequest}>+ Nova solicitação</Button>
+      </header>
+      {notice && <p role="status" className="rounded-lg border bg-card p-3">{notice}</p>}
+      {error && <div role="alert" className="rounded-lg border border-destructive/30 p-3 space-y-2"><p className="text-destructive">{error}</p><Button variant="outline" disabled={busy} onClick={loadData}>Atualizar solicitações</Button></div>}
+      {loading ? <p role="status">Carregando solicitações…</p> : requests && <>
+        <div className="flex flex-wrap gap-2">
+          {[['pending','Pendentes'],['approved','Aprovadas'],['all','Todas']].map(([value,label])=><Button key={value} variant={filter===value?'default':'outline'} aria-pressed={filter===value} className="min-h-11" onClick={()=>setFilter(value)}>{label}{value==='pending'?' ('+requests.filter(r=>r.status==='pending').length+')':''}</Button>)}
+        </div>
+        {!visible.length && <div className="rounded-xl border border-border bg-card p-5 text-center text-muted-foreground">Nenhuma solicitação neste filtro.</div>}
+        {visible.map(r=><article key={r.id} className="rounded-xl border border-border bg-card p-4 space-y-3">
+          <div className="flex flex-wrap justify-between gap-2">
+            <div><h4 className="font-semibold">{r.scale_employees?.display_name || 'Funcionário'}</h4><p className="text-sm text-muted-foreground">{typeLabel(r)}</p></div>
+            <span className={'self-start rounded-full border px-2.5 py-1 text-xs font-medium '+(r.status==='pending'?'border-amber-500/40 text-amber-700 dark:text-amber-300':'border-border text-muted-foreground')}>{statusLabel(r)}</span>
           </div>
-        ))}
-        {requests?.length === 0 && <p className="empty-state">Nenhuma solicitação registrada.</p>}
-      </div>
-    </div>
+          <dl className="grid gap-2 sm:grid-cols-2 text-sm">
+            <div><dt className="text-muted-foreground">Início solicitado</dt><dd>{date(r.requested_starts_at)}</dd></div>
+            <div><dt className="text-muted-foreground">Fim solicitado</dt><dd>{date(r.requested_ends_at)}</dd></div>
+          </dl>
+          {r.reason && <p className="text-sm break-words">{r.reason}</p>}
+          {r.status==='pending' && <div className="grid gap-2 sm:grid-cols-2">
+            {r.request_type==='swap' ? <Button className="min-h-11 h-auto whitespace-normal" onClick={()=>setReview(r)}>Revisar troca e possíveis substitutos</Button> : <Button className="min-h-11" disabled={busy} onClick={()=>setDecision({row:r,approved:true})}>Revisar aprovação</Button>}
+            <Button variant="outline" className="min-h-11" disabled={busy} onClick={()=>setDecision({row:r,approved:false})}>Rejeitar pedido</Button>
+          </div>}
+        </article>)}
+      </>}
+      <Dialog open={!!review} onOpenChange={open=>{if(!open)setReview(null);}}>
+        <DialogContent className="sm:max-w-lg max-h-[88dvh] overflow-y-auto">
+          <DialogHeader><DialogTitle>Revisar troca de turno</DialogTitle><DialogDescription>{review?.scale_employees?.display_name || 'Funcionário'} · {date(review?.requested_starts_at)}</DialogDescription></DialogHeader>
+          {candidateLoading && <p role="status">Consultando turnos e equipe…</p>}
+          {candidateError && <p role="alert">{candidateError}</p>}
+          {candidateData && <div className="space-y-3">
+            <p className="text-sm">{candidateData.message}</p>
+            {candidateData.target && <p className="text-sm font-medium">Turno atual: {date(candidateData.target.starts_at)} até {date(candidateData.target.ends_at)}</p>}
+            {!!candidateData.candidates.length && <div className="rounded-lg border p-3 space-y-2"><h4 className="font-medium text-sm">Pessoas sem sobreposição nos turnos consultados</h4><ul className="space-y-1 text-sm">{candidateData.candidates.map(e=><li key={e.id}>{e.display_name}</li>)}</ul></div>}
+            {!!candidateData.overlapping.length && <p className="text-sm text-muted-foreground">{candidateData.overlapping.length} pessoa(s) com outro turno no horário.</p>}
+          </div>}
+          <p className="text-sm rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">Esta é uma triagem, não uma autorização de substituição. Folgas, férias, jornada, cobertura e regras coletivas exigem revisão. A troca direta da escala publicada está pausada até que a validação e atualização do servidor sejam seguras. Nenhuma escala será modificada por esta tela.</p>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={()=>{setReview(null);onAsk('Analise possíveis alternativas para o pedido de troca de '+(review?.scale_employees?.display_name || 'um funcionário')+' em '+date(candidateData?.target?.starts_at || review?.requested_starts_at)+'. Não aprove, publique ou altere a escala.');}}>Analisar com assistente</Button>
+            <Button onClick={()=>{setReview(null);onPlan();}}>Abrir planejamento</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!decision} onOpenChange={open=>{if(!open&&!busy)setDecision(null);}}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>{decision?.approved?'Confirmar aprovação?':'Confirmar rejeição?'}</DialogTitle><DialogDescription>{decision?.row.scale_employees?.display_name || 'Funcionário'} · {decision ? typeLabel(decision.row):''}. {decision?.approved?'A decisão não comprova que houve substituição ou notificação. Revise a escala conforme necessário.':'O pedido será marcado como rejeitado.'}</DialogDescription></DialogHeader>
+          <DialogFooter className="gap-2"><Button variant="outline" disabled={busy} onClick={()=>setDecision(null)}>Voltar</Button><Button disabled={busy} onClick={handleDecision}>{busy?'Salvando…':'Confirmar decisão'}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
   );
 }
 
