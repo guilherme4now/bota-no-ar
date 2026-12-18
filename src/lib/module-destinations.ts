@@ -78,8 +78,15 @@ export const moduleAreas: Record<string, readonly ModuleArea[]> = {
       key: "planning",
       label: "Planejar escala",
       group: "Operação",
-      detail: "Gerar e revisar a semana",
+      detail: "Gerar e revisar o mês ou a semana",
       keywords: "planejar gerar escala",
+    },
+    {
+      key: "results",
+      label: "Minhas escalas",
+      group: "Operação",
+      detail: "Consultar horários e folgas das escalas salvas",
+      keywords: "escala pronta resultado escala publicada proposta escala salva imprimir mês",
     },
     {
       key: "agenda",

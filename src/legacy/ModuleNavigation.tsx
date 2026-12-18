@@ -29,22 +29,19 @@ export function ModuleNavigation({
   const nav = useRef<HTMLElement>(null);
   const primary = items.slice(0, 3);
   const active = items.find((item) => item.key === value);
-  const visible =
-    active && !primary.some((item) => item.key === value)
-      ? [...primary.slice(0, 2), active]
-      : primary;
+  const isSecondary = Boolean(active && !primary.some(item => item.key === value));
   function select(key: string) {
     onSelect(key);
     setExpanded(false);
     setQuery("");
     // Changing an area should not leave the visitor at the bottom of the previous one.
     if (nav.current && nav.current.getBoundingClientRect().top < 0)
-      nav.current.scrollIntoView({ block: "start", behavior: "instant" });
+      nav.current.scrollIntoView?.({ block: "start", behavior: "instant" });
   }
   return (
     <nav ref={nav} aria-label={label} className={cn("module-navigation", className)} {...props}>
       <div className="module-navigation-primary">
-        {visible.map((item) => (
+        {primary.map((item) => (
           <Button
             key={item.key}
             variant="ghost"
@@ -59,24 +56,25 @@ export function ModuleNavigation({
       </div>
       <Button
         variant="outline"
-        className="module-navigation-more"
+        className={cn('module-navigation-more', isSecondary && 'is-active')}
         aria-label={`Todas as áreas de ${label}`}
         aria-expanded={expanded}
+        aria-current={isSecondary ? 'page' : undefined}
         onClick={() => {
           setExpanded(!expanded);
           setQuery("");
         }}
       >
-        <span>Áreas</span>
+        <span>{isSecondary ? active?.label : 'Mais áreas'}</span>
         <ChevronDown />
       </Button>
       {expanded && (
-        <div className="module-directory">
+        <div className="module-directory" onKeyDown={event => { if (event.key === 'Escape') { setExpanded(false); setQuery(''); } }}>
           <label className="module-directory-search">
             <Search size={16} />
             <input
               aria-label={`Buscar área de ${label}`}
-              placeholder="Qual é seu objetivo?"
+              placeholder="Buscar uma área"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -100,7 +98,6 @@ export function ModuleNavigation({
                     onClick={() => select(item.key)}
                   >
                     <span>
-                      <small>{meta?.group ?? label}</small>
                       <strong>{item.label}</strong>
                       <span>{meta?.detail ?? "Abrir esta área"}</span>
                     </span>

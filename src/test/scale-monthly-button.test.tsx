@@ -52,6 +52,7 @@ describe('Geração mensal e teste sem publicação', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
     const published = vi.fn();
+    const openResults = vi.fn();
     const requests: Record<string, unknown>[] = [];
     vi.mocked(apiFetch).mockImplementation(async (_url, init) => {
       if (init?.method === 'POST') {
@@ -60,7 +61,7 @@ describe('Geração mensal e teste sem publicação', () => {
       }
       return new Response(JSON.stringify({ data: { context, plans: [] } }), { status: 200 });
     });
-    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={published} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={published} onOpenResults={openResults} /></QueryClientProvider>);
     expect(screen.getByText(/Etapa 3 de 5/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Gerar Escala 5x2 de/ }));
     const publishButton = await screen.findByRole('button', { name: 'Publicar Escala' });
@@ -74,6 +75,7 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(requests.length).toBeGreaterThan(0);
     expect(requests.every(request => request['confirmed'] === true && request['action'] === 'publish')).toBe(true);
     expect(published).toHaveBeenCalledTimes(1);
+    expect(openResults).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/));
     client.clear();
   }, 30_000);
   it('permite testar pelo botão com dados fictícios sem mostrar controles de publicação', async () => {

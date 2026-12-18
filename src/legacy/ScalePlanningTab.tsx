@@ -34,10 +34,11 @@ export interface ScalePlanningTabProps {
   onOpenSetup?: () => void;
   onOpenTeam?: () => void;
   onOpenAgenda?: () => void;
+  onOpenResults?: (month: string) => void;
   active?: boolean;
 }
 
-export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpenSetup, onOpenTeam, onOpenAgenda, active = true }: ScalePlanningTabProps) {
+export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpenSetup, onOpenTeam, onOpenAgenda, onOpenResults, active = true }: ScalePlanningTabProps) {
   const qc = useQueryClient();
   const queryKey = ['scale-planning', companyId, unitId];
   const [specialDates, setSpecialDates] = useState(false);
@@ -479,13 +480,13 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         });
       }
       await qc.invalidateQueries({ queryKey });
+      await qc.invalidateQueries({ queryKey: ['scale-results', companyId, unitId] });
       setCompletion({ kind: confirmation, label: planningMode === 'month' ? currentMonthLabel : `Semana de ${monday.split('-').reverse().join('/')}` });
       setConfirmation(null);
       if (confirmation === 'publish') {
-        setPreview(null);
-        setMonthlyPreview(null);
-        setStored(null);
+        // Keep the confirmed snapshot visible as a read-only result, and open persisted results.
         onPublished();
+        onOpenResults?.(planningMode === 'month' ? selectedMonth : monday.slice(0, 7));
       } else if (planningMode === 'week') {
         const latest = qc.getQueryData<{ context: PlanningContext; plans: StoredPlan[] }>(queryKey);
         setStored(latest?.plans.find(plan => plan.period_start === monday && plan.status !== 'published') || null);
@@ -494,6 +495,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       const reason = e instanceof Error ? e.message : 'Não foi possível salvar.';
       setError(completedWeeks ? `${completedWeeks} semana(s) já confirmada(s). As demais não foram confirmadas; tente novamente para retomar sem repetir as publicadas. ${reason}` : reason);
       await qc.invalidateQueries({ queryKey });
+      await qc.invalidateQueries({ queryKey: ['scale-results', companyId, unitId] });
       if (completedWeeks && confirmation === 'publish') onPublished();
     } finally {
       setBusy(false);
@@ -557,13 +559,14 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const activeEmployees = c.employees.filter(e => e.active && c.answers.employee_ids.includes(e.id));
   const teamReady = activeEmployees.length > 0;
   const coverageReady = c.answers.shifts.length > 0 && c.answers.coverage.length > 0 && completeCoverage(c.answers) && activeEmployees.every(e => c.answers.employee_shifts[e.id]?.length);
-  const currentStep = completion?.kind === 'publish' || stored?.status === 'published' ? 4 : preview ? 3 : !teamReady ? 0 : !coverageReady ? 1 : 2;
-  const stalePreview = Boolean(preview && stored?.status !== 'published' && setupVersion !== c.setup_version);
+  const publishedView = completion?.kind === 'publish' || stored?.status === 'published';
+  const currentStep = publishedView ? 4 : preview ? 3 : !teamReady ? 0 : !coverageReady ? 1 : 2;
+  const stalePreview = Boolean(preview && !publishedView && setupVersion !== c.setup_version);
   const strategyNeedsApply = Boolean(strategicReport && (strategicReport.scenarios.find(sc => sc.id === selectedScenarioId) || strategicReport.bestZeroHireScenario).requiresScheduleChange);
   const blockingMessages = preview ? [...new Set([...preview.issues, ...publicationIssues, ...(preview.warnings ?? []).filter(w => w.severity === 'block').map(w => w.message)])] : [];
   const blockerCount = blockingMessages.length;
   const hasCriticalWarning = preview?.warnings?.some(w => w.severity === 'block') ?? false;
-  const canPublish = Boolean(preview && !busy && !applyingStrategy && !stalePreview && !strategyNeedsApply && !blockerCount && !hasCriticalWarning && preview.assignments.length > 0);
+  const canPublish = Boolean(preview && !publishedView && !busy && !applyingStrategy && !stalePreview && !strategyNeedsApply && !blockerCount && !hasCriticalWarning && preview.assignments.length > 0);
   void effectiveMode;
   void effectiveMonth;
 
@@ -574,6 +577,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           <h3 className="text-xl font-semibold tracking-tight">Planejar escala</h3>
           <p className="text-sm text-muted-foreground">Da sua equipe à escala publicada.</p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        {onOpenResults && <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenResults(planningMode === 'month' ? selectedMonth : monday.slice(0, 7))}><CalendarDays className="size-4" /> Minhas escalas</Button>}
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground">Configurações</summary>
           <div className="flex flex-wrap items-center gap-2 mt-2">
@@ -588,16 +593,20 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           </Button>
           </div>
         </details>
+        </div>
       </header>
       <ScaleJourneySteps labels={['Equipe', 'Turnos e folgas', 'Gerar escala', 'Revisar', 'Concluir']} current={currentStep} />
       <div ref={reviewAnchor} className="scroll-mt-24" />
       {completion && <section role="status" className="rounded-xl border border-primary/30 bg-card p-4 space-y-2">
         <h4 className="flex items-center gap-2 font-semibold"><CheckCircle2 className="size-5 text-primary" />{completion.kind === 'publish' ? 'Escala publicada com sucesso' : 'Proposta salva com sucesso'}</h4>
-        <p className="text-sm text-muted-foreground">{completion.label} · {completion.kind === 'publish' ? 'Sua escala está disponível na agenda. O envio ao WhatsApp é uma etapa separada.' : 'A proposta foi salva. Você pode revisar e publicar quando estiver pronta.'}</p>
-        {completion.kind === 'publish' && <div className="flex flex-wrap gap-2">
-          {onOpenAgenda && <Button onClick={onOpenAgenda}>Ver agenda</Button>}
-          <Button variant="outline" onClick={() => setCompletion(null)}>Planejar outra escala</Button>
-        </div>}
+        <p className="text-sm text-muted-foreground">{completion.label} · {completion.kind === 'publish' ? 'Sua escala foi salva. Confira os horários em Minhas escalas ou abaixo. O envio ao WhatsApp é separado.' : 'A proposta foi salva. Você pode revisar e publicar quando estiver pronta.'}</p>
+        <div className="flex flex-wrap gap-2">
+          {onOpenResults && <Button onClick={() => onOpenResults(planningMode === 'month' ? selectedMonth : monday.slice(0, 7))}>{completion.kind === 'publish' ? 'Ver escala publicada' : 'Ver proposta salva'}</Button>}
+          {completion.kind === 'publish' && <>
+            {onOpenAgenda && <Button variant="outline" onClick={onOpenAgenda}>Ver agenda</Button>}
+            <Button variant="ghost" onClick={() => { setCompletion(null); setPreview(null); setMonthlyPreview(null); setStored(null); setStrategicReport(null); setSelectedScenarioId(null); }}>Planejar outra escala</Button>
+          </>}
+        </div>
       </section>}
       {!preview && !completion && <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -987,7 +996,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         const requiresStrategyApplyBeforeCommit = Boolean(activeStrategicScenario?.requiresScheduleChange);
         return (
         <>
-          {stored?.status !== 'published' && <section aria-label="Próximo passo da escala" className="rounded-xl border border-border bg-card p-4 space-y-3">
+          {!publishedView && <section aria-label="Próximo passo da escala" className="rounded-xl border border-border bg-card p-4 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><h4 className="font-semibold">{stalePreview ? 'Gere a escala novamente' : strategyNeedsApply ? 'Confirme a reorganização' : blockerCount || hasCriticalWarning ? 'Ajustes necessários antes de publicar' : 'Revise e conclua sua escala'}</h4>
                 <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
@@ -1015,8 +1024,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             monthLabel={currentMonthLabel}
             strategicChanges={activeStrategicScenario?.changes}
             defaultViewMode="employee"
-            published={stored?.status === 'published'}
-            locked={stored?.status === 'published' || busy}
+            published={publishedView}
+            locked={publishedView || busy}
             onChange={(assignments) => {
               setCompletion(null);
               const activeCtx = previewContext || c;
@@ -1054,7 +1063,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
 
           <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-border">
-            {stored?.status !== 'published' ? (
+            {!publishedView ? (
               <>
                 {requiresStrategyApplyBeforeCommit && activeStrategicScenario && (
                   <Button
@@ -1107,7 +1116,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
               </Button>)}
               </>
             )}
-            {stored?.status === 'published' && (
+            {publishedView && (
               <Button
                 variant="outline"
                 disabled={loadingConfirmations}

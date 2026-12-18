@@ -1,7 +1,7 @@
 import type { Json } from '../../../integrations/supabase/types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { addDays, format, parseISO } from 'date-fns';
+import { addDays, format, parseISO, endOfMonth, startOfWeek } from 'date-fns';
 import { completionIssues, setupAnswersSchema, type SetupAnswers } from '../../../lib/scale-setup';
 import { analyzePlan, assignmentSchema, completeCoverage, coverageSchema, weekDates, type PlanningContext } from '../../../lib/scale-planning';
 import { generatePlan } from '../../../lib/scale-generator';
@@ -42,6 +42,16 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
  try{
   const url=new URL(req.url);const raw=req.method==='GET'?Object.fromEntries(url.searchParams):await req.json();const s=scope.parse(raw);
   const {data:allowed,error}=await client.rpc('has_company_access',{p_company_id:s.company_id,p_unit_id:s.unit_id,p_manager_only:true});if(error||!allowed)return Response.json({error:'Apenas gestores autorizados desta unidade.'},{status:403});
+  // Historical results remain available even if the current setup was changed.
+  if(req.method==='GET' && url.searchParams.has('result_month')){
+   const month=z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(url.searchParams.get('result_month'));
+   const first=parseISO(`${month}-01`);
+   const firstMonday=format(startOfWeek(first,{weekStartsOn:1}),'yyyy-MM-dd');
+   const lastMonday=format(startOfWeek(endOfMonth(first),{weekStartsOn:1}),'yyyy-MM-dd');
+   const plans=await client.from('scale_weekly_plans').select('*').eq('company_id',s.company_id).eq('unit_id',s.unit_id).is('deleted_at',null).gte('period_start',firstMonday).lte('period_start',lastMonday).order('created_at',{ascending:false});
+   if(plans.error)throw new Error('Não foi possível consultar as escalas deste mês.');
+   return Response.json({data:{plans:plans.data||[]}});
+  }
   if(req.method==='GET'){const context=await loadContext(client,s.company_id,s.unit_id,undefined,true);const plans=await client.from('scale_weekly_plans').select('*').eq('company_id',s.company_id).eq('unit_id',s.unit_id).is('deleted_at',null).order('created_at',{ascending:false}).limit(20);if(plans.error)throw new Error('Não foi possível ler propostas.');return Response.json({data:{context,plans:plans.data||[]}});}
   if(req.method!=='POST')return Response.json({error:'Método não permitido.'},{status:405});
   const body=inputSchema.parse(raw);if(body.action!=='generate'&&!body.confirmed)return Response.json({error:'Confirme a ação antes de salvar ou publicar.'},{status:400});

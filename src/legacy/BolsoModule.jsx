@@ -61,6 +61,7 @@ function bolsoGroupForTab(tab) {
 }
 
 export default function BolsoModule({ activeOrg, userId, initialSection }) {
+  const [entrySaved, setEntrySaved] = useState(false);
   const [tab, setTab] = useState(() => validSection(ALL_BOLSO_SECTIONS, initialSection, 'home'));
   const routine = useBolsoRoutine(userId);
   const [entryDescription, setEntryDescription] = useState('');
@@ -300,6 +301,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
 
       {tab === 'transactions' && (
         <div className="module-content space-y-4">
+          {entrySaved && <div role="status" className="rounded-xl border border-primary/30 bg-card p-4 flex flex-wrap items-center justify-between gap-3"><div><strong className="text-sm">Lançamento salvo</strong><p className="text-sm text-muted-foreground">Veja seus lançamentos abaixo ou consulte o resumo.</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => { setEntrySaved(false); setTab('dashboard'); }}>Ver resumo</Button><Button variant="ghost" size="sm" onClick={() => setEntrySaved(false)}>Fechar</Button></div></div>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Button type="button" size="sm" className="w-full sm:w-auto" onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
               + Novo lançamento
@@ -340,7 +342,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
         </div>
       )}
 
-      {showAddEntry && <BolsoEntryDialog categories={categories || []} accounts={accounts} initialDescription={entryDescription} onClose={() => setShowAddEntry(false)} onRefresh={loadData} onSaved={() => { setShowAddEntry(false); loadData(); }} />}
+      {showAddEntry && <BolsoEntryDialog categories={categories || []} accounts={accounts} initialDescription={entryDescription} onClose={() => setShowAddEntry(false)} onRefresh={loadData} onSaved={() => { setShowAddEntry(false); setFilterKind(''); setFilterStart(''); setFilterEnd(''); setEntrySaved(true); setTab('transactions'); loadData(); }} />}
       {tab === 'whatsapp' && (
         <div className="module-content">
           <div className="bolso-section" style={{ marginBottom: 16 }}>
