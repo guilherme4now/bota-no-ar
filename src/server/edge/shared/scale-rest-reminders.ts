@@ -5,7 +5,7 @@ import { normalizeEmployeePhone } from '../../../legacy/lib/scaleCrm';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const REST_REMINDER_LIMIT = 3;
 export function restRemindersEnabled(): boolean {
-  return process.env.SCALE_REST_REMINDERS_ENABLED === 'true';
+  return process.env['SCALE_REST_REMINDERS_ENABLED'] === 'true';
 }
 export function restConsentCommand(message: string): 'enable' | 'pause' | null {
   const text = message.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/[.!]+$/, '');
