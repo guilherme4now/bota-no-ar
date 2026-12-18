@@ -92,6 +92,7 @@ const TABS_EMPLOYEE = [
 export default function ScaleModule({ activeOrg, initialSection }) {
   const [tab, setTab] = useState(() => validSection(ALL_MANAGER_SECTIONS, initialSection, 'overview'));
   const [units, setUnits] = useState(null);
+  const [unitLoadError, setUnitLoadError] = useState('');
   const [selectedUnit, setSelectedUnit] = useState('');
   const [dataVersion, setDataVersion] = useState(0);
   const refreshData = () => setDataVersion((v) => v + 1);
@@ -119,20 +120,18 @@ export default function ScaleModule({ activeOrg, initialSection }) {
 
   const loadUnits = useCallback(async () => {
     if (!companyId) return;
+    setUnitLoadError('');
     try {
-      const res = await apiFetch(`/org/units?company_id=${companyId}`);
-      if (res.ok) {
-        const data = await res.json();
-        const nextList = data.data || [];
-        setUnits(nextList);
-        if (nextList.length > 0 && !nextList.some((u) => u.id === selectedUnit)) {
-          setSelectedUnit(nextList[0].id);
-        } else if (nextList.length === 0) {
-          setSelectedUnit('');
-        }
-      }
-    } catch { /* ignore */ }
-  }, [companyId, selectedUnit]);
+      const res = await apiFetch('/org/units?company_id=' + encodeURIComponent(companyId));
+      if (!res.ok) throw new Error('Não foi possível carregar as unidades.');
+      const body = await res.json();
+      if (!Array.isArray(body.data)) throw new Error('Lista de unidades indisponível.');
+      setUnits(body.data);
+      setSelectedUnit(current => body.data.some(unit => unit.id === current) ? current : (body.data[0]?.id || ''));
+    } catch {
+      setUnitLoadError('Não foi possível consultar as unidades. Tente novamente.');
+    }
+  }, [companyId]);
 
   async function handleCreateUnit(e) {
     e.preventDefault();
@@ -274,6 +273,8 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         </form>
       )}
 
+      {unitLoadError && <div className="mb-3 flex flex-wrap items-center gap-3" role="alert"><span className="text-sm text-destructive">{unitLoadError}</span><Button variant="outline" size="sm" onClick={() => void loadUnits()}>Recarregar unidades</Button></div>}
+      {!units && !unitLoadError && <p role="status" className="loading-text">Carregando unidades…</p>}
       {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma empresa/unidade cadastrada. Clique em "+ Nova empresa / unidade" acima para começar.</p>}
       {selectedUnit && <>

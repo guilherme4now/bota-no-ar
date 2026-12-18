@@ -48,6 +48,7 @@ export default function ScaleSetupEntry({
       const res = await apiFetch(`/scale/setup?company_id=${companyId}&unit_id=${unitId}`);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || 'Não foi possível consultar a configuração.');
+      if (!Object.prototype.hasOwnProperty.call(body, 'data') || (body.data !== null && (typeof body.data !== 'object' || !body.data.answers))) throw new Error('Configuração indisponível. Tente novamente.');
       return body.data;
     },
   });
