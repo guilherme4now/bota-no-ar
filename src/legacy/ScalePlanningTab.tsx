@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, startOfWeek, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
@@ -6,6 +6,8 @@ import { AlertTriangle, CalendarDays, Check, CheckCircle2, Copy, Download, Print
 import { Button } from '@/components/ui/button';
 import { analyzePlan, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
 import { analyzeMonthlyPlan, generateMonthlyPlan, getAvailableMonthOptions, getMonthDays, getMonthMondays, type MonthlyPlanResult } from '@/lib/scale-monthly';
+import { calculateMonthlyInWorker } from '@/lib/scale-monthly-client';
+import { createScaleDemoContext } from '@/lib/scale-demo';
 import { exportAccountingSummaryCsv, exportScaleAssignmentsCsv } from '@/lib/scale-holidays';
 import { calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { vacationOnDate } from '@/lib/scale-vacations';
@@ -53,6 +55,13 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [setupVersion, setSetupVersion] = useState(0);
   const [stored, setStored] = useState<StoredPlan | null>(null);
   const [busy, setBusy] = useState(false);
+  const [monthlyProgress, setMonthlyProgress] = useState('');
+  const [demo, setDemo] = useState<{ result: MonthlyPlanResult; context: PlanningContext } | null>(null);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const monthlyJob = useRef<AbortController | null>(null);
+  const previewAnchor = useRef<HTMLDivElement>(null);
+  useEffect(() => () => { monthlyJob.current?.abort(); monthlyJob.current = null; }, [companyId, unitId]);
+  useEffect(() => { if (monthlyPreview || demo) previewAnchor.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); }, [monthlyPreview, demo]);
   const [error, setError] = useState('');
   const [notifyNotice, setNotifyNotice] = useState('');
   const [notifyingTeam, setNotifyingTeam] = useState(false);
@@ -250,6 +259,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   function runStrategicOptimization(baseCtxOverride?: PlanningContext) {
     const baseContext = baseCtxOverride || query.data?.context;
     if (!baseContext) return;
+    setDemo(null);
     setBusy(true);
     setError('');
     setConfirmation(null);
@@ -321,6 +331,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
   // Geração semanal
   async function generateWeek() {
+    setDemo(null);
     setBusy(true);
     setError('');
     setConfirmation(null);
@@ -357,54 +368,61 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     }
   }
 
-  // Geração mensal completa
-  async function generateMonth() {
-    if (!query.data) return;
+  // O cálculo roda fora da thread da interface. A reorganização é uma
+  // decisão separada: nunca substituímos silenciosamente a configuração da unidade.
+  async function generateMonth(testMode = false) {
+    if (!query.data || monthlyJob.current) return;
+    const baseContext = testMode ? createScaleDemoContext() : query.data.context;
+    const controller = new AbortController();
+    monthlyJob.current = controller;
     setBusy(true);
+    setDemoBusy(testMode);
     setError('');
     setConfirmation(null);
+    setDemo(null);
+    setPreview(null);
+    setMonthlyPreview(null);
+    setStored(null);
     setStrategicReport(null);
     setSelectedScenarioId(null);
+    setPreviewContext(null);
+    setMonthlyProgress('Preparando a escala…');
     try {
-      const baseContext = query.data.context;
-      const monthResult = generateMonthlyPlan(selectedMonth, baseContext, variation);
-
-      if (monthResult.usedBestEffortFallback && baseContext.answers.employee_ids.length > 0 && baseContext.answers.shifts.length > 0) {
-        try {
-          const firstMonday = getMonthMondays(selectedMonth)[0] || monday;
-          const report = optimizeScaleStrategically(firstMonday, baseContext, { variation });
-          setStrategicReport(report);
-          loadScenarioIntoPreview(report.bestZeroHireScenario);
-          setVariation((v) => (v + 1) % 20);
-          return;
-        } catch {
-          // Mantém a prévia mensal de melhor esforço já calculada abaixo
-        }
+      const monthResult = await calculateMonthlyInWorker(selectedMonth, baseContext, variation, controller.signal, (done, total) => {
+        setMonthlyProgress(`Calculando semana ${done} de ${total}…`);
+      });
+      if (controller.signal.aborted) return;
+      if (!monthResult.allAssignments.some(a => monthResult.dates.includes(a.date))) {
+        throw new Error(monthResult.issues[0] || 'Nenhum turno pôde ser gerado. Confira os colaboradores ativos, os horários e a cobertura em Cobertura e equipe.');
       }
-
-      setMonthlyPreview(monthResult);
-
-      // Converte o resultado mensal em um PlanResult consolidado
       const combinedSummary: PlanResult = {
         assignments: monthResult.allAssignments,
         issues: monthResult.issues,
         warnings: monthResult.warnings,
-        coverage: Object.values(monthResult.weeklySummaries).flatMap((s) => s.coverage),
-        preferences: Object.values(monthResult.weeklySummaries).flatMap((s) => s.preferences),
+        coverage: Object.values(monthResult.weeklySummaries).flatMap((week) => week.coverage).filter(row => monthResult.dates.includes(row.date)),
+        preferences: Object.values(monthResult.weeklySummaries).flatMap((week) => week.preferences),
         total_minutes: monthResult.totalMinutes,
         coverage_percent: monthResult.overallCoveragePercent,
         context: baseContext,
       };
-
-      setPreview(combinedSummary);
-      setPreviewContext(baseContext);
-      setSetupVersion(baseContext.setup_version);
-      setStored(null);
-      setVariation((variation + 1) % 20);
+      if (testMode) {
+        setDemo({ result: monthResult, context: baseContext });
+      } else {
+        setMonthlyPreview(monthResult);
+        setPreview(combinedSummary);
+        setPreviewContext(baseContext);
+        setSetupVersion(baseContext.setup_version);
+        setVariation((v) => (v + 1) % 20);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível gerar a escala mensal.');
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Não foi possível gerar a escala mensal.');
     } finally {
-      setBusy(false);
+      if (monthlyJob.current === controller) {
+        monthlyJob.current = null;
+        setBusy(false);
+        setDemoBusy(false);
+        setMonthlyProgress('');
+      }
     }
   }
 
@@ -469,7 +487,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     if (!query.data || syncedSetup) return;
     const ans = query.data.context.answers;
     if (ans.planning_mode) setPlanningMode(ans.planning_mode);
-    if (ans.planning_month) setSelectedMonth(ans.planning_month);
+    if (ans.planning_month && monthOptions.some(option => option.value === ans.planning_month)) setSelectedMonth(ans.planning_month);
     if (ans.planning_week) setMonday(ans.planning_week);
     setSyncedSetup(true);
   }, [query.data, syncedSetup]);
@@ -564,8 +582,12 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
             planningMode === 'month' ? 'bg-background shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground'
           }`}
+          disabled={busy || applyingStrategy}
           onClick={() => {
             setPlanningMode('month');
+            setDemo(null);
+            setMonthlyPreview(null);
+            setConfirmation(null);
             setPreview(null);
             setStored(null);
           }}
@@ -577,8 +599,12 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
             planningMode === 'week' ? 'bg-background shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground'
           }`}
+          disabled={busy || applyingStrategy}
           onClick={() => {
             setPlanningMode('week');
+            setDemo(null);
+            setMonthlyPreview(null);
+            setConfirmation(null);
             setPreview(null);
             setStored(null);
           }}
@@ -600,6 +626,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 disabled={busy}
                 onChange={(e) => {
                   setSelectedMonth(e.target.value);
+                  setDemo(null);
+                  setConfirmation(null);
                   setPreview(null);
                   setMonthlyPreview(null);
                   setStored(null);
@@ -614,9 +642,12 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 ))}
               </select>
             </label>
-            <Button disabled={busy || applyingStrategy} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold min-h-11 h-auto py-3 whitespace-normal">
+            <Button type="button" disabled={busy || applyingStrategy} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold min-h-11 h-auto py-3 whitespace-normal">
               <WandSparkles className="size-4 mr-2" />
-              {busy ? 'Calculando escala…' : preview ? 'Gerar outra proposta' : `Gerar Escala 5x2 de ${currentMonthLabel}`}
+              {busy && !demoBusy ? 'Calculando escala…' : preview ? 'Gerar outra proposta' : `Gerar Escala 5x2 de ${currentMonthLabel}`}
+            </Button>
+            <Button type="button" variant="outline" disabled={busy || applyingStrategy} onClick={() => void generateMonth(true)}>
+              Testar com equipe fictícia
             </Button>
           </>
         ) : (
@@ -656,6 +687,35 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           Otimizar com a equipe atual
         </Button>
       </div>
+
+      {monthlyProgress && <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4">
+        <span className="font-medium">{monthlyProgress}</span>
+        <span className="text-sm text-muted-foreground">Você pode cancelar sem salvar nada.</span>
+        <Button type="button" variant="outline" size="sm" onClick={() => monthlyJob.current?.abort()}>Cancelar cálculo</Button>
+      </div>}
+      <div ref={previewAnchor} className="scroll-mt-24" />
+      {demo && <section aria-label="Escala de teste" className="rounded-xl border border-primary/30 bg-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="font-semibold">Escala de teste — {demo.result.monthLabel}</h4>
+            <p className="text-sm text-muted-foreground">Equipe e horários fictícios. Nenhuma alteração, publicação ou envio pelo WhatsApp à sua empresa.</p>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => setDemo(null)}>Fechar teste</Button>
+        </div>
+        {demo.result.issues.length > 0 && <p role="alert" className="text-destructive">{demo.result.issues.join(' ')}</p>}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead><tr><th className="p-2">Data</th>{demo.context.employees.map(e => <th className="p-2" key={e.id}>{e.display_name}</th>)}</tr></thead>
+            <tbody>{demo.result.dates.map(date => <tr key={date} className="border-t border-border">
+              <td className="p-2 whitespace-nowrap">{format(parseISO(date), 'dd/MM')} · {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][parseISO(date).getDay()]}</td>
+              {demo.context.employees.map(e => {
+                const shift = demo.result.allAssignments.find(a => a.date === date && a.employee_id === e.id);
+                return <td key={e.id} className="p-2 whitespace-nowrap">{shift ? `${formatInTimeZone(shift.starts_at, demo.context.timezone, 'HH:mm')}–${formatInTimeZone(shift.ends_at, demo.context.timezone, 'HH:mm')} · ${shift.break_minutes} min intervalo` : 'Folga'}</td>;
+              })}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </section>}
 
       {/* Resumo de Feriados no Período */}
       {c.answers.special_dates.length > 0 && (
@@ -871,7 +931,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             isMonthly={planningMode === 'month'}
             monthLabel={currentMonthLabel}
             strategicChanges={activeStrategicScenario?.changes}
-            defaultViewMode="grid"
+            defaultViewMode="employee"
             published={stored?.status === 'published'}
             locked={stored?.status === 'published' || busy}
             onChange={(assignments) => {
@@ -1155,7 +1215,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
               <Button
                 variant="outline"
                 size="sm"
+                disabled={busy || applyingStrategy}
                 onClick={() => {
+                  setDemo(null);
                   setMonday(p.period_start);
                   setPlanningMode('week');
                   setMonthlyPreview(null);

@@ -152,7 +152,8 @@ export function analyzeMonthlyPlan(
 export function generateMonthlyPlan(
   monthKey: string,
   baseContext: PlanningContext,
-  variation = 0
+  variation = 0,
+  onProgress?: (week: number, total: number) => void,
 ): MonthlyPlanResult {
   const mondays = getMonthMondays(monthKey);
   const monthDays = getMonthDays(monthKey);
@@ -169,6 +170,8 @@ export function generateMonthlyPlan(
   for (let i = 0; i < mondays.length; i++) {
     const monday = mondays[i];
     if (!monday) continue;
+
+    onProgress?.(i + 1, mondays.length);
 
     // Contexto com histórico acumulado das semanas anteriores do mês
     const chainedContext: PlanningContext = {
@@ -292,7 +295,7 @@ export function generateMonthlyPlan(
 
   const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage).filter((c) => monthDaySet.has(c.date));
   const minTotal = allCoverage.reduce((n, r) => n + r.minimum, 0);
-  const overallCoveragePercent = minTotal
+  const overallCoveragePercent = Object.keys(weeklySummaries).length !== mondays.length ? 0 : minTotal
     ? Math.round((100 * allCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
     : allAssignments.length > 0
       ? 100
