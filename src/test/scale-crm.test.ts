@@ -262,11 +262,17 @@ describe('Employee CRM rules', () => {
   it('hides legacy 5x2 44h (8h48) option for new employees and renders optional Próximo acompanhamento field', () => {
     const onSave = vi.fn(async () => {});
     render(createElement(ScaleCrmEditor, { contact: null, saving: false, onClose: () => {}, onSave }));
+    fireEvent.change(screen.getByLabelText('Nome'), { target: { value: 'Ana Teste' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar para jornada' }));
     const regimeSelect = screen.getByLabelText(/Tipo de Escala \/ Jornada/i) as HTMLSelectElement;
     const optionValues = Array.from(regimeSelect.options).map((o) => o.value);
     expect(optionValues).not.toContain('5x2_8h48');
     expect(optionValues).toContain('5x2_8h24');
     expect(screen.getByLabelText(/Próximo acompanhamento/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar alterações' }));
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar e salvar' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
   });
 
   it('keeps legacy 5x2 44h visible when editing an existing employee who already uses it and prompts on regime change', () => {
@@ -286,6 +292,7 @@ describe('Employee CRM rules', () => {
         onSave,
       }),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar para jornada' }));
     const regimeSelect = screen.getByLabelText(/Tipo de Escala \/ Jornada/i) as HTMLSelectElement;
     expect(Array.from(regimeSelect.options).map((o) => o.value)).toContain('5x2_8h48');
 

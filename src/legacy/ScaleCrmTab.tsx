@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Search, MessageCircle, Pencil, Trash2, Archive } from 'lucide-react';
+import { Plus, Search, MessageCircle, Pencil, Trash2, Archive, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { apiFetch } from './lib/api';
@@ -9,7 +9,7 @@ import ScaleCrmEditor, { type CrmContact } from './ScaleCrmEditor';
 import { ScaleSmartImport } from './ScaleSmartImport';
 import PlatformWhatsAppTab from './PlatformWhatsAppTab';
 
-export interface ScaleCrmTabProps { companyId: string; unitId: string }
+export interface ScaleCrmTabProps { companyId: string; unitId: string; onContinue?: () => void }
 
 interface DeleteTarget {
   contact: CrmContact;
@@ -17,7 +17,7 @@ interface DeleteTarget {
   canArchive?: boolean;
 }
 
-export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
+export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmTabProps) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [stage, setStage] = useState('all');
@@ -156,30 +156,34 @@ export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
   return <section className="scale-crm text-foreground">
     <header className="flex flex-wrap items-center justify-between gap-3 mb-5">
       <div>
-        <span className="module-kicker">CRM da Escala</span>
-        <h3>Minha Equipe · CRM da Escala 5x2</h3>
+        <h3 className="text-xl font-semibold tracking-tight">Sua equipe</h3>
+        <p className="text-sm text-muted-foreground">Cadastre os funcionários que participarão das escalas.</p>
       </div>
       <div className="flex items-center gap-2">
         <Button variant="outline" onClick={() => setShowImport(true)}>Importar CSV</Button>
-        <Button onClick={() => { setFeedback(null); setEditor({ contact: null }); }}><Plus />Funcionário</Button>
+        <Button onClick={() => { setFeedback(null); setEditor({ contact: null }); }}><Plus className="size-4" />Novo funcionário</Button>
       </div>
     </header>
 
-    <div className="grid grid-cols-3 gap-3 mb-5">
+    {onContinue && activeCount > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 mb-5">
+      <div><strong className="text-sm">{activeCount} funcionário(s) ativo(s)</strong><p className="text-sm text-muted-foreground">Próximo passo: confira os turnos e a cobertura da unidade.</p></div>
+      <Button type="button" onClick={onContinue}>Continuar para escala <ArrowRight className="size-4" /></Button>
+    </div>}
+    <div className="grid grid-cols-3 gap-2 mb-5">
       <Button variant="outline" className={cn('h-auto items-start flex-col p-3', stage === 'active_all' && 'ring-1 ring-ring')} onClick={() => setStage(stage === 'active_all' ? 'all' : 'active_all')}>
         <span>Ativos</span>
         <strong className="text-xl">{activeCount}</strong>
-        <small className="text-[11px] text-muted-foreground font-normal">Participam das escalas</small>
+        
       </Button>
       <Button variant="outline" className={cn('h-auto items-start flex-col p-3', stage === 'inactive' && 'ring-1 ring-ring')} onClick={() => setStage(stage === 'inactive' ? 'all' : 'inactive')}>
         <span>Inativos</span>
         <strong className="text-xl">{inactiveCount}</strong>
-        <small className="text-[11px] text-muted-foreground font-normal">Fora de novas escalas</small>
+        
       </Button>
       <Button variant="outline" className={cn('h-auto items-start flex-col p-3', stage === 'archived' && 'ring-1 ring-ring')} onClick={() => setStage(stage === 'archived' ? 'all' : 'archived')}>
         <span>Arquivados</span>
         <strong className="text-xl">{archivedCount}</strong>
-        <small className="text-[11px] text-muted-foreground font-normal">Histórico preservado</small>
+        
       </Button>
     </div>
 
@@ -217,7 +221,7 @@ export default function ScaleCrmTab({ companyId, unitId }: ScaleCrmTabProps) {
     <div className="scale-crm-table"><table className="w-full text-sm"><thead><tr><th>Funcionário</th><th>Setor</th><th>Escala</th><th>WhatsApp</th><th>Situação</th><th>Ações</th></tr></thead><tbody>{rows.map((c) => {
       const lifecycle = getEmployeeLifecycleStatus(c);
       return <tr key={c.id}>
-        <td><strong>{c.display_name}</strong><small className="block text-muted-foreground">{c.job_title || 'Sem cargo'}</small></td>
+        <td><button type="button" className="font-semibold text-left hover:underline" onClick={() => { setFeedback(null); setEditor({ contact: c }); }}>{c.display_name}</button><small className="block text-muted-foreground">{c.job_title || 'Sem cargo'}</small></td>
         <td><span className="font-medium text-foreground">{getEmployeeSector(c)}</span></td>
         <td><span className="inline-block bg-muted px-2 py-0.5 rounded text-xs">{getEmployeeRegime(c)}</span></td>
         <td>{c.phone ? `+${c.phone}` : 'Não cadastrado'}</td>

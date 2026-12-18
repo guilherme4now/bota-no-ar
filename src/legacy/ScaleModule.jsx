@@ -97,6 +97,8 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const [units, setUnits] = useState(null);
   const [unitLoadError, setUnitLoadError] = useState('');
   const [selectedUnit, setSelectedUnit] = useState('');
+  const [visitedPlanningUnit, setVisitedPlanningUnit] = useState('');
+  useEffect(() => { if (tab === 'planning' && selectedUnit) setVisitedPlanningUnit(selectedUnit); }, [tab, selectedUnit]);
   const [dataVersion, setDataVersion] = useState(0);
   const refreshData = () => setDataVersion((v) => v + 1);
   const [loading, setLoading] = useState(false);
@@ -323,9 +325,9 @@ export default function ScaleModule({ activeOrg, initialSection }) {
             ))}
           </div>
         )}
-        {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
+        {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
         {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule activeOrg={activeOrg} unitId={selectedUnit} scaleOnly compact initialContext="escala" initialInput={scaleChatPrompt} /></Suspense>}
-        {tab === 'planning' && <ScalePlanningTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} />}
+        {(tab === 'planning' || visitedPlanningUnit === selectedUnit) && <div hidden={tab !== 'planning'}><ScalePlanningTab active={tab === 'planning'} key={`${companyId}:${selectedUnit}`} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} onOpenTeam={() => setTab('crm')} onOpenAgenda={() => setTab('agenda')} /></div>}
         {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 
         {tab === 'overview' && (
@@ -368,7 +370,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         {tab === 'rules' && <RulesTab selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
         {tab === 'conflicts' && <ConflictsTab selectedUnit={selectedUnit} />}
         {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
-        {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
+        {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
         {tab === 'versions' && <VersionsTab selectedUnit={selectedUnit} />}
         {tab === 'whatsapp' && <WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" />}
       </>}

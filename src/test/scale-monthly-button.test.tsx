@@ -5,6 +5,7 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { createScaleDemoContext } from '../lib/scale-demo';
 import { generateMonthlyPlan } from '../lib/scale-monthly';
 import ScalePlanningTab from '../legacy/ScalePlanningTab';
+import { apiFetch } from '../legacy/lib/api';
 
 vi.mock('../legacy/lib/api', () => ({ apiFetch: vi.fn(() => { throw new Error('A prévia não deve chamar a API'); }) }));
 vi.mock('../legacy/ScaleCctImporter', () => ({ ScaleCctImporter: () => null }));
@@ -13,7 +14,7 @@ vi.mock('../lib/scale-monthly-client', () => ({
     generateMonthlyPlan(month, context, variation, progress)),
 }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.mocked(apiFetch).mockReset(); vi.mocked(apiFetch).mockImplementation(() => { throw new Error('A prévia não deve chamar a API'); }); });
 describe('Geração mensal e teste sem publicação', () => {
   it('gera dezembro com os dois horários, intervalos, 5 dias de trabalho e 2 folgas por semana', () => {
     const context = createScaleDemoContext();
@@ -44,6 +45,35 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(await screen.findByRole('button', { name: 'Salvar Proposta' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Publicar Escala' })).toBeTruthy();
     expect(published).not.toHaveBeenCalled();
+    client.clear();
+  });
+  it('orienta a conclusão e só salva/publica após confirmação explícita', async () => {
+    const context = createScaleDemoContext();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
+    const published = vi.fn();
+    const requests: Record<string, unknown>[] = [];
+    vi.mocked(apiFetch).mockImplementation(async (_url, init) => {
+      if (init?.method === 'POST') {
+        requests.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ data: {} }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ data: { context, plans: [] } }), { status: 200 });
+    });
+    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={published} /></QueryClientProvider>);
+    expect(screen.getByText(/Etapa 3 de 5/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Gerar Escala 5x2 de/ }));
+    const publishButton = await screen.findByRole('button', { name: 'Publicar Escala' });
+    expect(screen.getByText(/Etapa 4 de 5/)).toBeTruthy();
+    expect(requests).toHaveLength(0);
+    fireEvent.click(publishButton);
+    expect(requests).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Publicação' }));
+    expect(await screen.findByText('Escala publicada com sucesso')).toBeTruthy();
+    expect(screen.getByText(/Etapa 5 de 5/)).toBeTruthy();
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.every(request => request['confirmed'] === true && request['action'] === 'publish')).toBe(true);
+    expect(published).toHaveBeenCalledTimes(1);
     client.clear();
   });
   it('permite testar pelo botão com dados fictícios sem mostrar controles de publicação', async () => {
