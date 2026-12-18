@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { checkScaleLegalSources, SCALE_LEGAL_SOURCES } from '@/lib/scale/scale-legal-sources';
 
