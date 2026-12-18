@@ -710,7 +710,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
               <td className="p-2 whitespace-nowrap">{format(parseISO(date), 'dd/MM')} · {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][parseISO(date).getDay()]}</td>
               {demo.context.employees.map(e => {
                 const shift = demo.result.allAssignments.find(a => a.date === date && a.employee_id === e.id);
-                return <td key={e.id} className="p-2 whitespace-nowrap">{shift ? `${formatInTimeZone(shift.starts_at, demo.context.timezone, 'HH:mm')}–${formatInTimeZone(shift.ends_at, demo.context.timezone, 'HH:mm')} · ${shift.break_minutes} min intervalo` : 'Folga'}</td>;
+                return <td key={e.id} className="p-2 whitespace-nowrap">{shift ? `${formatInTimeZone(shift.starts_at, demo.context.timezone, 'HH:mm')}–${formatInTimeZone(shift.ends_at, demo.context.timezone, 'HH:mm')} · ${shift.break_minutes} min intervalo` : Object.keys(demo.result.weeklySummaries).some(weekMonday => weekDates(weekMonday).includes(date)) ? 'Folga' : 'Não calculado'}</td>;
               })}
             </tr>)}</tbody>
           </table>
