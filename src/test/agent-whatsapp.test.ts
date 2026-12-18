@@ -11,6 +11,9 @@ const state = vi.hoisted(() => ({
   payers: [] as string[],
   reserved: 0,
   owner: "tester",
+  employeePhone: null as string | null,
+  priorOutbound: false,
+  gatewayModel: "",
 }));
 vi.mock("../server/edge/evolution-api/common", () => ({
   encodeName: encodeURIComponent,
@@ -34,7 +37,8 @@ vi.mock("@lovable.dev/ai-gateway", async (original) => {
   if (state.live) return sdk;
   return {
     ...sdk,
-    generateResponse: async () => {
+    generateResponse: async (params: { model: string }) => {
+      state.gatewayModel = params.model;
       state.calls++;
       return {
         output: [
@@ -58,7 +62,9 @@ function testClient(): AdminClient {
       const records: Record<string, unknown> = {
         bolso_profiles: [{ user_id: "tester", phone: "5511999990000" }],
         company_members: { role: "owner", user_id: state.owner },
-        scale_employees: [{ id: "employee", user_id: "tester" }],
+        scale_employees: [{ id: "employee", user_id: "tester", phone: state.employeePhone, display_name: "João Silva" }],
+        companies: { name: "Bar da Praça" },
+        whatsapp_messages: state.priorOutbound ? { id: "previous" } : null,
         scale_shifts: [],
         wallet_entries: [],
         agent_registry: {
@@ -131,6 +137,9 @@ describe("WhatsApp agent delivery boundary", () => {
     state.suspended = false;
     state.payers = [];
     state.owner = "tester";
+    state.employeePhone = null;
+    state.priorOutbound = false;
+    state.gatewayModel = "";
   });
   for (const item of cases) {
     it(
@@ -159,6 +168,26 @@ describe("WhatsApp agent delivery boundary", () => {
       120000,
     );
   }
+  it("greets a CRM-matched employee using the company's verified name without AI or credit use", async () => {
+    state.employeePhone = "5511999990000";
+    const instance: InstanceRow = { id: "test", company_id: "test-company", module_key: "scale", instance_name: "isolated-test", connection_status: "open", phone_number: null, profile_name: null };
+    await replyToInboundMessage(testClient(), instance, "5511999990000", "Oi, tudo bem?");
+    expect(state.sent[0]).toContain("Oi, João!");
+    expect(state.sent[0]).toContain("assistente virtual");
+    expect(state.sent[0]).toContain("Bar da Praça");
+    expect(state.calls).toBe(0);
+    expect(state.payers).toEqual([]);
+    state.priorOutbound = true;
+    await replyToInboundMessage(testClient(), instance, "5511999990000", "Bom dia");
+    expect(state.sent[1]).not.toContain("Sou o assistente");
+  });
+
+  it("uses the economical gateway model for routine chat", async () => {
+    if (state.live) return;
+    const instance: InstanceRow = { id: "test", company_id: "test-company", module_key: "wallet", instance_name: "isolated-test", connection_status: "open", phone_number: null, profile_name: null };
+    await replyToInboundMessage(testClient(), instance, "5511999990000", "Olá");
+    expect(state.gatewayModel).toBe("openai/gpt-5.6-luna");
+  });
   it("does not generate AI without prepaid tokens", async () => {
     state.balance = 0;
     const instance: InstanceRow = {

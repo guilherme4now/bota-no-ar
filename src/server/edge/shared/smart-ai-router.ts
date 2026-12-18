@@ -24,6 +24,9 @@ function isSimpleRoutineQuery(userText: string): boolean {
   return !heavy.test(userText);
 }
 
+class ProviderRejectedBeforeInference extends Error {}
+function rejectedBeforeInference(status: number): boolean { return [401, 403, 404, 429].includes(status); }
+
 async function callProvider(
   provider: any,
   systemPrompt: string,
@@ -50,7 +53,7 @@ async function callProvider(
       signal: AbortSignal.timeout(25_000),
     });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body?.error?.message || `Anthropic HTTP ${res.status}`);
+    if (!res.ok) { if (rejectedBeforeInference(res.status)) throw new ProviderRejectedBeforeInference('Anthropic HTTP ' + res.status); throw new Error('Anthropic inference failed'); }
     const reply = (body.content || []).map((c: any) => c.text || "").join("");
     if (!reply.trim()) throw new Error("Empty Anthropic reply");
     return {
@@ -77,7 +80,7 @@ async function callProvider(
     signal: AbortSignal.timeout(25_000),
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body?.error?.message || `${provider.provider_key} HTTP ${res.status}`);
+  if (!res.ok) { if (rejectedBeforeInference(res.status)) throw new ProviderRejectedBeforeInference('Provider HTTP ' + res.status); throw new Error('Provider inference failed'); }
   const reply = body.choices?.[0]?.message?.content || "";
   if (!reply.trim()) throw new Error(`Empty ${provider.provider_key} reply`);
   return {
@@ -137,13 +140,17 @@ export async function routeSmartAiInference(params: {
     try {
       return await callProvider(candidate, systemPrompt, messages, outputBudget);
     } catch (err) {
-      console.warn(`[smart-ai-router] Provider ${candidate.provider_key} failed, trying fallback:`, err instanceof Error ? err.message : String(err));
+      // A network timeout, 5xx or invalid/empty response may already be billable.
+      // Preserve the prepaid reservation for reconciliation instead of triggering a second inference.
+      if (!(err instanceof ProviderRejectedBeforeInference)) throw err;
+      console.warn('[smart-ai-router] Provider rejected request before inference; trying next configured provider.', candidate.provider_key);
     }
   }
 
-  // Final fallback: Lovable AI Gateway
+  // Economical default for routine messages; keep configured providers and complex-case fallback.
+  const gatewayModel = isSimpleRoutineQuery(latestUserText) ? "openai/gpt-5.6-luna" : "openai/gpt-6-astra";
   const data: any = await generateResponse({
-    model: "openai/gpt-6-astra",
+    model: gatewayModel,
     instructions: systemPrompt,
     input: messages,
     max_output_tokens: outputBudget,
@@ -162,6 +169,6 @@ export async function routeSmartAiInference(params: {
     inputTokens: data?.usage?.input_tokens ?? 0,
     outputTokens: data?.usage?.output_tokens ?? 0,
     providerUsed: "lovable_gateway",
-    modelUsed: "openai/gpt-6-astra",
+    modelUsed: gatewayModel,
   };
 }

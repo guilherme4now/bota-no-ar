@@ -71,11 +71,13 @@ export function formatEmployeeScaleWhatsAppMessage(params: {
   unitName: string;
   timezone: string;
   confirmationCommand?: string;
+  reminder?: boolean;
   shifts: Array<{ starts_at: string; ends_at: string; break_minutes?: number | null }>;
 }): string {
   const lines = [
-    `Olá, ${params.employeeName}!`,
-    `Sua escala publicada (${params.unitName}) já está disponível:`,
+    `Oi, ${params.employeeName}! Tudo bem?`,
+    'Aqui é o assistente virtual da AtentAI, que ajuda a equipe da ' + params.unitName + '.',
+    params.reminder ? 'Passando para lembrar da confirmação dos seus turnos publicados:' : 'Sua escala publicada já está disponível: ',
     '',
   ];
   for (const s of params.shifts) {
@@ -87,7 +89,7 @@ export function formatEmployeeScaleWhatsAppMessage(params: {
   }
   lines.push('');
   lines.push(params.confirmationCommand ? 'Para confirmar esta escala, copie e responda: ' + params.confirmationCommand : 'Peça ao gestor para reenviar a escala com código de confirmação.');
-  lines.push('Se precisar solicitar troca de folga ou ajuste, envie sua mensagem por aqui para análise do gestor.');
+  lines.push('Se precisar de uma folga ou ajuste, é só me chamar por aqui. Vou ajudar com o pedido para o gestor revisar.');
   return lines.join('\n');
 }
 
@@ -136,7 +138,8 @@ export async function handleNotifyPublishedScale(
     const timezone = unitRes.data.timezone || 'America/Sao_Paulo';
     const bounds = scaleLocalPeriod(periodStart, periodEnd, timezone);
     if (!bounds) return json({ error: 'Informe um período válido de até 31 dias.' }, 400);
-    const [instanceRes, shiftsRes, employeesRes] = await Promise.all([
+    const pendingOnly = body['pending_only'] === true;
+    const [instanceRes, shiftsRes, employeesRes, phoneDirectory] = await Promise.all([
       adminClient
         .from('whatsapp_instances')
         .select('id,instance_name,connection_status')
@@ -159,6 +162,7 @@ export async function handleNotifyPublishedScale(
         .select('id,display_name,phone,active,scale_crm_records(notes,deleted_at)')
         .eq('company_id', companyId)
         .eq('unit_id', unitId),
+      adminClient.from('scale_employees').select('id,phone,active').eq('company_id', companyId).eq('active', true).limit(1000),
     ]);
 
     if (!unitRes.data) return json({ error: 'Unidade não encontrada.' }, 404);
@@ -169,6 +173,7 @@ export async function handleNotifyPublishedScale(
       );
     }
 
+    if (phoneDirectory.error || !Array.isArray(phoneDirectory.data) || phoneDirectory.data.length >= 1000) return json({ error: 'Não foi possível verificar telefones únicos da equipe. Nenhuma mensagem foi enviada.' }, 503);
     if (shiftsRes.error || employeesRes.error) return json({ error: 'Não foi possível consultar a escala ou equipe.' }, 503);
     const publishedShifts = shiftsRes.data || [];
     if (publishedShifts.length === 0) {
@@ -186,6 +191,12 @@ export async function handleNotifyPublishedScale(
       shiftsByEmp.set(s.employee_id, list);
     }
 
+    const confirmedShifts = new Set<string>();
+    if (pendingOnly) {
+      const existing = await client.from('scale_shift_confirmations').select('shift_id,employee_id,response').eq('company_id', companyId).eq('unit_id', unitId).eq('response', 'confirmed').in('shift_id', publishedShifts.map(s => s.id));
+      if (existing.error || !Array.isArray(existing.data)) return json({ error: 'Não consegui conferir confirmações. Nenhum lembrete enviado.' }, 503);
+      for (const row of existing.data) confirmedShifts.add(row.employee_id + ':' + row.shift_id);
+    }
     const sender =
       sendTextFn ||
       (async (instanceName: string, phone: string, text: string) => {
@@ -202,12 +213,15 @@ export async function handleNotifyPublishedScale(
     let sentCount = 0;
     const skippedNoPhone: string[] = [];
     const failed: string[] = [];
+    const ambiguousPhone: string[] = [];
+    let alreadyConfirmed = 0;
 
     for (const emp of employeesRes.data || []) {
       const empShifts = shiftsByEmp.get(emp.id);
       if (!empShifts || empShifts.length === 0) continue;
       const crm = Array.isArray(emp.scale_crm_records) ? emp.scale_crm_records[0] : emp.scale_crm_records;
       if (!emp.active || isArchivedCrmRecord(crm)) continue;
+      if (pendingOnly && empShifts.every(shift => confirmedShifts.has(emp.id + ':' + shift.id))) { alreadyConfirmed++; continue; }
 
       let normalizedPhone: string | null = null;
       try {
@@ -220,7 +234,13 @@ export async function handleNotifyPublishedScale(
         continue;
       }
 
+      const comparable = normalizedPhone.slice(0,4) + normalizedPhone.slice(-8);
+      const matches = (phoneDirectory.data || []).filter(row => {
+        try { const n = row.phone ? normalizeEmployeePhone(row.phone) : null; return n && n.slice(0,4) + n.slice(-8) === comparable; } catch { return false; }
+      });
+      if (matches.length !== 1 || matches[0]?.id !== emp.id) { ambiguousPhone.push(emp.display_name); continue; }
       const text = formatEmployeeScaleWhatsAppMessage({
+        reminder: pendingOnly,
         employeeName: emp.display_name,
         unitName,
         timezone,
@@ -241,12 +261,15 @@ export async function handleNotifyPublishedScale(
         sent_count: sentCount,
         skipped_no_phone: skippedNoPhone,
         failed,
+        skipped_ambiguous_phone: ambiguousPhone,
+        skipped_confirmed: alreadyConfirmed,
         message:
           sentCount > 0
-            ? `Escala enviada no WhatsApp para ${sentCount} colaborador(es).` +
+            ? `${pendingOnly ? 'Lembrete' : 'Escala'} enviado no WhatsApp para ${sentCount} colaborador(es).` +
               (skippedNoPhone.length ? ` Sem WhatsApp no CRM: ${skippedNoPhone.join(', ')}.` : '') +
-              (failed.length ? ` Falha no envio: ${failed.join(', ')}.` : '')
-            : 'Nenhum colaborador com WhatsApp cadastrado no CRM pôde ser notificado neste período.',
+              (failed.length ? ` Falha no envio: ${failed.join(', ')}.` : '') +
+              (ambiguousPhone.length ? ` Telefones duplicados ou não validados: ${ambiguousPhone.join(', ')}.` : '')
+            : (pendingOnly ? 'Nenhum lembrete enviado. ' + alreadyConfirmed + ' colaborador(es) já confirmaram todos os turnos.' : 'Nenhuma mensagem enviada.') + (ambiguousPhone.length ? ` Corrija telefones duplicados ou não validados: ${ambiguousPhone.join(', ')}.` : ''),
       },
     });
   } catch (err) {

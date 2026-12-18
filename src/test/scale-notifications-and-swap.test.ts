@@ -150,6 +150,8 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
 
   it('notifies each active employee with only their own published shifts using CRM phone and skips missing phones', async () => {
     const sentMessages: Array<{ instance: string; phone: string; text: string }> = [];
+    let duplicatePhone = false;
+    let confirmed = false;
     const makeClient = () =>
       ({
         rpc: async () => ({ data: true, error: null }),
@@ -178,11 +180,12 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
                   error: null,
                 });
               }
+              if (table === 'scale_shift_confirmations') return resolve({ data: confirmed ? [{ shift_id: 's1', employee_id: EMP_A, response: 'confirmed' }] : [], error: null });
               if (table === 'scale_employees') {
                 return resolve({
                   data: [
                     { id: EMP_A, display_name: 'Douglas', phone: '5511999998888', active: true, scale_crm_records: [{ notes: '', deleted_at: null }] },
-                    { id: EMP_NO_PHONE, display_name: 'Carlos', phone: null, active: true, scale_crm_records: [{ notes: '', deleted_at: null }] },
+                    { id: EMP_NO_PHONE, display_name: 'Carlos', phone: duplicatePhone ? '5511999998888' : null, active: true, scale_crm_records: [{ notes: '', deleted_at: null }] },
                   ],
                   error: null,
                 });
@@ -223,6 +226,21 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
     expect(sentMessages[0]?.text).toContain('Douglas');
     expect(sentMessages[0]?.text).not.toContain('Carlos');
     expect(sentMessages[0]?.text).toContain('CONFIRMO');
+    expect(sentMessages[0]?.text).toContain('assistente virtual');
+    const call = (pending: boolean) => handleNotifyPublishedScale(new Request('https://app.test/scale/notify-published', {method:'POST', body:JSON.stringify({ company_id: COMPANY_ID, unit_id: UNIT_ID, period_start:'2026-12-21', period_end:'2026-12-27', confirmed:true, pending_only:pending })}), client, client, 'manager-user', async(instance,phone,text) => { sentMessages.push({instance,phone,text}); });
+    sentMessages.length = 0;
+    const reminder = await (await call(true)).json();
+    expect(reminder.data.sent_count).toBe(1);
+    expect(sentMessages[0]?.text).toContain('lembrar');
+    confirmed = true; sentMessages.length = 0;
+    const pending = await (await call(true)).json();
+    expect(pending.data.skipped_confirmed).toBe(1);
+    expect(sentMessages).toHaveLength(0);
+    duplicatePhone = true; confirmed = false;
+    const ambiguous = await (await call(false)).json();
+    expect(ambiguous.data.sent_count).toBe(0);
+    expect(ambiguous.data.skipped_ambiguous_phone).toEqual(['Douglas','Carlos']);
+    expect(sentMessages).toHaveLength(0);
   });
 
   it('returns live per-employee confirmations summary (confirmed, pending, no_phone)', async () => {
