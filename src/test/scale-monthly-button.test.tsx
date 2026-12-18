@@ -34,6 +34,18 @@ describe('Geração mensal e teste sem publicação', () => {
       }
     }
   });
+  it('aciona o botão verde e exibe a proposta da equipe sem confirmar publicação', async () => {
+    const context = createScaleDemoContext();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
+    const published = vi.fn();
+    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={published} /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: /Gerar Escala 5x2 de/ }));
+    expect(await screen.findByRole('button', { name: 'Salvar Proposta' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Publicar Escala' })).toBeTruthy();
+    expect(published).not.toHaveBeenCalled();
+    client.clear();
+  });
   it('permite testar pelo botão com dados fictícios sem mostrar controles de publicação', async () => {
     const context = createScaleDemoContext();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
