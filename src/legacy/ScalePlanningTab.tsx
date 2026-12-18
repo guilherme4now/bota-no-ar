@@ -524,7 +524,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     <section className="scale-crm text-foreground space-y-5">
       <header className="flex flex-wrap justify-between items-center gap-3">
         <div>
-          <span className="module-kicker">Planejamento Inteligente</span>
+          <span className="module-kicker">Planejamento da equipe</span>
           <h3 className="text-xl font-bold">Escala 5x2</h3>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -535,7 +535,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             <CalendarDays className="size-3.5 mr-1.5" /> Feriados
           </Button>
           <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setCctOpen(true)}>
-            Importar Convenção Coletiva (CCT)
+            Convenção coletiva (CCT)
           </Button>
         </div>
       </header>
@@ -547,7 +547,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         >
           <strong className="flex items-center gap-1.5 font-semibold">
             <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-            Atenção: a aba Regras da unidade está restringindo sua configuração do Wizard
+            Revise os limites de jornada da unidade antes de publicar
           </strong>
           <ul className="list-disc pl-4 space-y-0.5">
             {ruleConflicts.map((msg) => (
@@ -570,7 +570,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             setStored(null);
           }}
         >
-          <CalendarRange className="size-3.5" /> Mês Todo (Recomendado)
+          <CalendarRange className="size-3.5" /> Mês inteiro
         </button>
         <button
           type="button"
@@ -614,9 +614,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 ))}
               </select>
             </label>
-            <Button disabled={busy || applyingStrategy} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold">
+            <Button disabled={busy || applyingStrategy} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold min-h-11 h-auto py-3 whitespace-normal">
               <WandSparkles className="size-4 mr-2" />
-              {busy ? 'Calculando Mês com IA…' : preview ? 'Gerar Outra Proposta Mensal' : `Gerar Escala 5x2 de ${currentMonthLabel}`}
+              {busy ? 'Calculando escala…' : preview ? 'Gerar outra proposta' : `Gerar Escala 5x2 de ${currentMonthLabel}`}
             </Button>
           </>
         ) : (
@@ -641,7 +641,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             </label>
             <Button disabled={busy || applyingStrategy} onClick={() => void generateWeek()}>
               <WandSparkles className="size-4 mr-2" />
-              {busy ? 'Gerando…' : preview ? 'Gerar Outra Sugestão' : 'Gerar Sugestão Semanal'}
+              {busy ? 'Gerando…' : preview ? 'Gerar outra sugestão' : 'Gerar Sugestão Semanal'}
             </Button>
           </>
         )}
@@ -653,7 +653,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           title="Aproveita ao máximo a equipe cadastrada, reorganizando turnos, horários e folgas para evitar novas contratações respeitando a CLT"
         >
           <Sparkles className="size-4 mr-2 text-primary" />
-          Não contratar · Otimizar equipe atual
+          Otimizar com a equipe atual
         </Button>
       </div>
 
@@ -681,10 +681,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 onClick={() => runStrategicOptimization()}
               >
                 <Sparkles className="size-3.5 mr-1.5" />
-                Optar por não contratar — Reorganizar horários com a equipe atual
+                Reorganizar horários com a equipe atual
               </Button>
               <span className="text-xs text-muted-foreground">
-                A IA reorganiza turnos, folgas e horários usando exclusivamente os colaboradores cadastrados (100% CLT).
+                O sistema simula alternativas com a equipe cadastrada. Confira as regras e a cobertura antes de publicar.
               </span>
             </div>
           )}

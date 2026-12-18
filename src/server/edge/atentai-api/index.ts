@@ -7,7 +7,7 @@ import { handleScaleSetup } from '../shared/scale-setup';
 import { handleScalePlanning } from '../shared/scale-planning-api';
 import { handleScaleVacations } from '../shared/scale-vacations-api';
 import {
-  handleExecutePublishedSwap,
+  handleReviewPublishedSwap, handleExecutePublishedSwap,
   handleNotifyPublishedScale,
   handleScaleConfirmationsSummary,
 } from '../shared/scale-notifications';
@@ -130,6 +130,10 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   }
   if (path === '/scale/confirmations-summary') {
     return handleScaleConfirmationsSummary(req, context.client);
+  }
+  if (path === '/scale/review-swap') {
+    const { supabaseAdmin } = await import('../../../integrations/supabase/client.server');
+    return handleReviewPublishedSwap(req, context.client, supabaseAdmin);
   }
   if (path === '/scale/execute-swap') {
     const { supabaseAdmin } = await import('../../../integrations/supabase/client.server');
@@ -788,6 +792,11 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   const approvalMatch = path.match(/^\/scale\/requests\/([0-9a-f-]+)\/decision$/i);
   if (req.method === "POST" && approvalMatch) {
     if (typeof body.approved !== "boolean") return badRequest("approved is required");
+    if (body.approved) {
+      const {data: request, error: requestError} = await context.client.from('scale_shift_requests').select('request_type').eq('id',approvalMatch[1]).maybeSingle();
+      if(requestError || !request)return response({error:'Pedido indisponível.'},404);
+      if(request.request_type==='swap')return response({error:'A troca exige validação e atualização transacional da escala publicada.'},409);
+    }
     const { data, error } = await context.client.rpc("approve_shift_request", { p_request_id: approvalMatch[1], p_approve: body.approved });
     if (error) throw error;
     return response({ data });
