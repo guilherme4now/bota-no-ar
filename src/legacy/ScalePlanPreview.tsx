@@ -318,8 +318,7 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Diagnóstico Operacional e Por que esta Distribuição é a Mais Adequada */}
-      <div
-        role="region"
+      <details
         aria-label="Diagnóstico estratégico da escala"
         className={cn(
           'rounded-xl border p-4 space-y-2.5 text-xs no-print',
@@ -328,14 +327,14 @@ export default function ScalePlanPreview({
             : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-950 dark:text-emerald-100',
         )}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <summary className="flex flex-wrap items-center justify-between gap-2 cursor-pointer">
           <strong className="flex items-center gap-1.5 text-sm font-semibold">
             {distributionExplanation.status === 'structural_deficit' ? (
               <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400 shrink-0" />
             ) : (
               <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             )}
-            {distributionExplanation.headline}
+            Diagnóstico da escala · {distributionExplanation.status === 'structural_deficit' ? 'Cobertura a revisar' : 'Ver detalhes'}
           </strong>
           <span className="inline-flex items-center gap-1 rounded-full border border-current/25 px-2.5 py-0.5 text-[11px] font-semibold">
             <Sparkles className="size-3" />
@@ -343,7 +342,8 @@ export default function ScalePlanPreview({
               ? 'Modo equipe exclusiva (0 contratações)'
               : 'Diagnóstico: Equipe atual suficiente'}
           </span>
-        </div>
+        </summary>
+        <p className="font-medium">{distributionExplanation.headline}</p>
         <p className="opacity-90 leading-relaxed">{distributionExplanation.summary}</p>
         <div className="pt-1 border-t border-current/15 space-y-1">
           <span className="font-semibold block text-[11px] uppercase tracking-wide opacity-80">
@@ -355,7 +355,7 @@ export default function ScalePlanPreview({
             ))}
           </ul>
         </div>
-      </div>
+      </details>
 
       {/* Alerta parametrizado da Transição 5x2 (44h -> 42h -> 40h) conforme data da escala */}
       <details
@@ -1131,37 +1131,35 @@ export default function ScalePlanPreview({
 
       {/* Alertas de Conflito */}
       {displayIssues.length > 0 && (
-        <div role="alert" className="border border-destructive/40 bg-destructive/10 rounded-lg p-4">
-          <h4 className="font-semibold text-destructive flex items-center gap-2 mb-2 text-sm">
-            <AlertTriangle className="size-4" /> Pontos de Atenção na Escala 5x2
-          </h4>
+        <details className="border border-destructive/40 bg-destructive/10 rounded-lg p-4">
+          <summary className="font-semibold text-destructive cursor-pointer text-sm">{displayIssues.length} ponto(s) de atenção na escala</summary>
           <ul className="space-y-1 text-xs text-destructive">
             {displayIssues.map((i) => (
               <li key={i}>• {i}</li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
 
       {/* Alertas legais e avisos operacionais das regras da unidade */}
       {(summary.warnings?.length ?? 0) > 0 && (
-        <div role="status" className="border border-amber-500/40 bg-amber-500/10 rounded-lg p-4 space-y-2">
-          <h4 className="font-semibold flex items-center gap-2 text-sm"><AlertTriangle className="size-4" /> Alertas das regras da unidade</h4>
-          {(['legal', 'operational'] as const).map((sev) => {
+        <details className="border border-amber-500/40 bg-amber-500/10 rounded-lg p-4 space-y-2">
+          <summary className="font-semibold cursor-pointer text-sm">{summary.warnings?.length} alerta(s) das regras da unidade</summary>
+          {(['block', 'legal', 'operational'] as const).map((sev) => {
             const rows = summary.warnings?.filter((w) => w.severity === sev) ?? [];
             return rows.length ? (
               <div key={sev}>
-                <p className="text-xs font-medium">{sev === 'legal' ? 'Alerta legal — a contadora precisa validar' : 'Aviso operacional — escala possível, mas fora da preferência'}</p>
+                <p className="text-xs font-medium">{sev === 'block' ? 'Bloqueio — ajuste antes de publicar' : sev === 'legal' ? 'Alerta legal — valide com seu especialista' : 'Aviso operacional'}</p>
                 <ul className="space-y-1 text-xs">{rows.map((w) => <li key={w.message}>• {w.message}</li>)}</ul>
               </div>
             ) : null;
           })}
-        </div>
+        </details>
       )}
 
       {/* Preferências de folga atendidas */}
-      <div className="border border-border rounded-lg p-4 bg-muted/10 space-y-2">
-        <h4 className="font-semibold text-sm">Preferências Individuais de Folga</h4>
+      <details className="border border-border rounded-lg p-4 bg-muted/10 space-y-2">
+        <summary className="font-medium cursor-pointer text-sm">Preferências individuais de folga</summary>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
           {summary.preferences
             .filter((p) => p.requested.length > 0)
@@ -1181,7 +1179,7 @@ export default function ScalePlanPreview({
               );
             })}
         </div>
-      </div>
+      </details>
 
       {published && (
         <Button variant="outline" className="w-full sm:w-auto" disabled>
