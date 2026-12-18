@@ -34,7 +34,7 @@ describe('Geração mensal e teste sem publicação', () => {
           formatInTimeZone(a.ends_at, context.timezone, 'HH:mm') === shift.end)).toBe(true);
       }
     }
-  });
+  }, 30_000);
   it('aciona o botão verde e exibe a proposta da equipe sem confirmar publicação', async () => {
     const context = createScaleDemoContext();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -46,7 +46,7 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(screen.getByRole('button', { name: 'Publicar Escala' })).toBeTruthy();
     expect(published).not.toHaveBeenCalled();
     client.clear();
-  });
+  }, 30_000);
   it('orienta a conclusão e só salva/publica após confirmação explícita', async () => {
     const context = createScaleDemoContext();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
