@@ -596,6 +596,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </div>
       </header>
       <ScaleJourneySteps labels={['Equipe', 'Turnos e folgas', 'Gerar escala', 'Revisar', 'Concluir']} current={currentStep} />
+      {((planningMode === 'month' && selectedMonth === '2026-12') || (planningMode === 'week' && monday === '2026-12-14')) && <p className="text-xs text-muted-foreground rounded-lg border border-border bg-muted/20 p-3">Minhas escalas exibe os resultados a partir de 16/12/2026. A revisão e a publicação continuam considerando semanas completas para conferir os descansos e preservar o histórico.</p>}
       <div ref={reviewAnchor} className="scroll-mt-24" />
       {completion && <section role="status" className="rounded-xl border border-primary/30 bg-card p-4 space-y-2">
         <h4 className="flex items-center gap-2 font-semibold"><CheckCircle2 className="size-5 text-primary" />{completion.kind === 'publish' ? 'Escala publicada com sucesso' : 'Proposta salva com sucesso'}</h4>
