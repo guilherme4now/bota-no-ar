@@ -55,6 +55,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notifyNotice, setNotifyNotice] = useState('');
+  const [notifyingTeam, setNotifyingTeam] = useState(false);
   const [strategicReport, setStrategicReport] = useState<StrategicOptimizationReport | null>(null);
   const [selectedScenarioId, setSelectedScenarioId] = useState<string | null>(null);
   const [applyingStrategy, setApplyingStrategy] = useState(false);
@@ -934,13 +935,15 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 </Button>
               </>
             ) : (
-              <Button
-                variant="default"
-                disabled={busy}
+              <>
+              {[false, true].map(pendingOnly => <Button key={String(pendingOnly)}
+                variant={pendingOnly ? "outline" : "default"}
+                disabled={busy || notifyingTeam}
                 onClick={async () => {
-                  if (!confirm('Enviar a escala publicada no WhatsApp de cada colaborador cadastrado no CRM? Cada pessoa receberá apenas os próprios turnos e poderá responder CONFIRMO.')) {
+                  if (!confirm(pendingOnly ? 'Enviar um lembrete apenas aos colaboradores que ainda têm turnos sem confirmação? Confira o horário antes do envio.' : 'Enviar a escala publicada no WhatsApp de cada colaborador cadastrado no CRM? Cada pessoa receberá apenas os próprios turnos e poderá responder CONFIRMO.')) {
                     return;
                   }
+                  setNotifyingTeam(true);
                   setError('');
                   setNotifyNotice('');
                   try {
@@ -955,6 +958,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                         period_start: periodStart,
                         period_end: periodEnd,
                         confirmed: true,
+                        pending_only: pendingOnly,
                       }),
                     });
                     const body = await res.json().catch(() => ({}));
@@ -962,11 +966,12 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                     setNotifyNotice(body.data?.message || 'Equipe notificada no WhatsApp.');
                   } catch (err) {
                     setError(err instanceof Error ? err.message : 'Não foi possível notificar a equipe no WhatsApp.');
-                  }
+                  } finally { setNotifyingTeam(false); }
                 }}
               >
-                <Send className="size-4 mr-2" /> Notificar equipe no WhatsApp
-              </Button>
+                <Send className="size-4 mr-2" /> {pendingOnly ? 'Lembrar quem não confirmou' : 'Notificar equipe no WhatsApp'}
+              </Button>)}
+              </>
             )}
             {stored?.status === 'published' && (
               <Button

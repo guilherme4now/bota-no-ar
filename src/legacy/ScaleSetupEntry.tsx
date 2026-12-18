@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Clock, LayoutGrid, MessageCircle, PlayCircle, Settings2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { apiFetch } from './lib/api';
 import ScaleSetupWizard from './ScaleSetupWizard';
-import { rebalanceShiftsForWorkload } from '@/lib/scale-operating-engine';
-import type { SetupAnswers, SetupConfig } from '@/lib/scale-setup';
+import type { SetupConfig } from '@/lib/scale-setup';
 
 export interface ScaleSetupEntryProps {
   companyId: string;
@@ -14,6 +13,8 @@ export interface ScaleSetupEntryProps {
   onComplete: () => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  showLauncher?: boolean;
+  onImportTeam?: () => void;
 }
 
 export default function ScaleSetupEntry({
@@ -23,13 +24,11 @@ export default function ScaleSetupEntry({
   onComplete,
   open: controlledOpen,
   onOpenChange,
+  showLauncher = true,
+  onImportTeam,
 }: ScaleSetupEntryProps) {
-  const queryClient = useQueryClient();
   const [internalOpen, setInternalOpen] = useState(false);
   const [preferredMode, setPreferredMode] = useState<'chat' | 'visual'>('chat');
-  const [dismissedInlineChat, setDismissedInlineChat] = useState(false);
-  const [migrating42h, setMigrating42h] = useState(false);
-  const [migrateError, setMigrateError] = useState('');
   const open = controlledOpen ?? internalOpen;
   const setOpen = (v: boolean) => {
     setInternalOpen(v);
@@ -49,57 +48,10 @@ export default function ScaleSetupEntry({
       const res = await apiFetch(`/scale/setup?company_id=${companyId}&unit_id=${unitId}`);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || 'Não foi possível consultar a configuração.');
+      if (!Object.prototype.hasOwnProperty.call(body, 'data') || (body.data !== null && (typeof body.data !== 'object' || !body.data.answers))) throw new Error('Configuração indisponível. Tente novamente.');
       return body.data;
     },
   });
-
-  async function migrateUnitTo42h() {
-    if (!query.data) return;
-    setMigrating42h(true);
-    setMigrateError('');
-    try {
-      const cur = query.data.answers;
-      const rebalanced = rebalanceShiftsForWorkload(cur.shifts, cur.daily_minutes || 528, 504);
-      const nextConfigs: SetupAnswers['employees_config'] = { ...cur.employees_config };
-      for (const [empId, cfg] of Object.entries(nextConfigs)) {
-        if (cfg.regime === '5x2_8h48' || cfg.regime === 'scale_6x1' || cfg.weekly_hours > 42) {
-          nextConfigs[empId] = {
-            ...cfg,
-            regime: '5x2_8h24',
-            daily_hours: 8.4,
-            weekly_hours: 42,
-          };
-        }
-      }
-      const nextAnswers: SetupAnswers = {
-        ...cur,
-        model: cur.model === '6x1' ? '5x2' : cur.model,
-        weekly_minutes: 2520,
-        daily_minutes: 504,
-        shifts: rebalanced.shifts,
-        employees_config: nextConfigs,
-      };
-      const res = await apiFetch('/scale/setup', {
-        method: 'POST',
-        body: JSON.stringify({
-          company_id: companyId,
-          unit_id: unitId,
-          answers: nextAnswers,
-          step: query.data.step ?? 4,
-          version: query.data.version,
-          confirmed: query.data.status === 'completed',
-        }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || 'Não foi possível migrar a unidade para 42h.');
-      await queryClient.invalidateQueries({ queryKey: ['scale-setup', companyId, unitId] });
-      onComplete();
-    } catch (err) {
-      setMigrateError(err instanceof Error ? err.message : 'Erro ao migrar para 42h.');
-    } finally {
-      setMigrating42h(false);
-    }
-  }
 
   if (open) {
     return (
@@ -122,6 +74,8 @@ export default function ScaleSetupEntry({
     );
   }
 
+  if (!showLauncher) return null;
+
   const isCompleted = query.data?.status === 'completed';
   const isDraft = Boolean(query.data && query.data.status !== 'completed');
   const draftStep = Math.min((query.data?.step ?? 0) + 1, 5);
@@ -130,20 +84,28 @@ export default function ScaleSetupEntry({
     query.data && ((query.data.answers.weekly_minutes ?? 0) > 2520 || query.data.answers.model === '6x1'),
   );
 
-  // Para unidade nova ainda sem configuração, abre o Chat guiado da Tina direto na tela
-  // para o usuário configurar em 1 minuto (com botão para alternar para Cards ou fechar).
-  if (isBrandNewUnit && !dismissedInlineChat) {
+  if (isBrandNewUnit) {
     return (
-      <section className="mb-6 rounded-2xl border border-primary/25 bg-card shadow-sm overflow-hidden">
-        <ScaleSetupWizard
-          key={`${unitId}:inline-chat`}
-          companyId={companyId}
-          unitId={unitId}
-          companyName={companyName}
-          initialMode="chat"
-          onClose={() => setDismissedInlineChat(true)}
-          onComplete={onComplete}
-        />
+      <section className="mb-5 rounded-2xl border border-border bg-card p-4 sm:p-6" aria-label="Começar a configurar a escala">
+        <h3 className="text-lg font-semibold text-foreground">Vamos montar sua primeira escala?</h3>
+        <p className="mt-1 text-sm text-muted-foreground">Escolha como prefere começar. Você poderá revisar tudo antes de publicar.</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <button type="button" onClick={() => openWithMode('chat')} className="rounded-xl border border-primary/40 bg-primary/5 p-4 text-left hover:bg-primary/10 focus-visible:outline focus-visible:outline-primary">
+            <MessageCircle className="h-6 w-6 text-primary mb-3" aria-hidden="true" />
+            <strong className="block text-sm text-foreground">Montar com a assistente</strong>
+            <span className="mt-1 block text-xs text-muted-foreground">Responda uma pergunta de cada vez pelo chat guiado.</span>
+          </button>
+          <button type="button" onClick={() => openWithMode('visual')} className="rounded-xl border border-border bg-background p-4 text-left hover:bg-muted focus-visible:outline focus-visible:outline-primary">
+            <LayoutGrid className="h-6 w-6 text-primary mb-3" aria-hidden="true" />
+            <strong className="block text-sm text-foreground">Montar passo a passo</strong>
+            <span className="mt-1 block text-xs text-muted-foreground">Escolha horários, turnos e equipe nos cards.</span>
+          </button>
+          {onImportTeam && <button type="button" onClick={onImportTeam} className="rounded-xl border border-border bg-background p-4 text-left hover:bg-muted focus-visible:outline focus-visible:outline-primary">
+            <Settings2 className="h-6 w-6 text-primary mb-3" aria-hidden="true" />
+            <strong className="block text-sm text-foreground">Já tenho uma equipe</strong>
+            <span className="mt-1 block text-xs text-muted-foreground">Cadastre ou importe os contatos no CRM e depois volte à escala.</span>
+          </button>}
+        </div>
       </section>
     );
   }
@@ -158,12 +120,11 @@ export default function ScaleSetupEntry({
               Nova regra 16/12 (EC 141/2026): esta unidade ainda está em {Math.round(((query.data?.answers.weekly_minutes || 2640) / 60) * 10) / 10}h/sem
             </strong>
             <p className="text-xs text-muted-foreground">
-              Adeque automaticamente turnos e equipe para <strong>5x2 · 42h/sem (8h24/dia)</strong> com 1 clique — depois exporte o resumo para a contadora (prazo eSocial: 15/01/2027).
+              Revise o teto semanal vigente e as regras da sua categoria. Uma jornada acima de 8h por dia requer verificar compensação ou exceção aplicável. Nenhuma jornada será alterada por este aviso.
             </p>
-            {migrateError && <p className="text-xs text-destructive">{migrateError}</p>}
           </div>
-          <Button size="sm" disabled={migrating42h} onClick={() => void migrateUnitTo42h()}>
-            {migrating42h ? 'Adequando…' : 'Adequar para 42h agora'}
+          <Button size="sm" onClick={() => openWithMode('visual')}>
+            Revisar jornada
           </Button>
         </div>
       )}
@@ -203,7 +164,7 @@ export default function ScaleSetupEntry({
             ? `${(query.data?.answers.segment_custom || query.data?.answers.segment || 'geral').toUpperCase()} · ${query.data?.answers.sectors.length} setor(es) · ${query.data?.answers.shifts.length} turno(s) · ${query.data?.answers.employee_ids.length} colaborador(es)`
             : isDraft
             ? 'Configuração em andamento — continue de onde parou.'
-            : 'Configure rapidamente pelo Chat guiado (1 min) ou passo a passo nos Cards.'}
+            : 'Configure pelo chat guiado ou passo a passo nos cards.'}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -220,7 +181,7 @@ export default function ScaleSetupEntry({
         <Button
           size="sm"
           disabled={query.isPending || !!query.error}
-          variant={isCompleted ? 'outline' : 'outline'}
+          variant="outline"
           onClick={() => openWithMode('visual')}
         >
           {isDraft ? <PlayCircle className="h-3.5 w-3.5 mr-1.5" /> : isCompleted ? <Settings2 className="h-3.5 w-3.5 mr-1.5" /> : <LayoutGrid className="h-3.5 w-3.5 mr-1.5" />}

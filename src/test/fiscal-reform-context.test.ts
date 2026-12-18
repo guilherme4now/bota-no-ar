@@ -25,3 +25,10 @@ describe('reforma tributária em modo de consulta', () => {
     expect(reply).toContain('https://www.gov.br/receitafederal');
   });
 });
+
+it('follows a fiscal question without confusing an operational request', () => {
+  const history = [{role:'assistant',content:'Consulta às páginas oficiais: 17/12/2026'}];
+  expect(isFiscalReformQuestion('E o MEI?', history)).toBe(true);
+  expect(isFiscalReformQuestion('Preciso trocar turno do MEI', history)).toBe(false);
+  expect(isFiscalReformQuestion('E o MEI?')).toBe(false);
+});

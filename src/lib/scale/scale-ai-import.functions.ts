@@ -302,7 +302,7 @@ export const saveApprovedCctRules = createServerFn({ method: 'POST' })
 
     // Verify user belongs to this company as manager/admin/owner
     const { data: membership } = await supabaseAdmin
-      .from('company_memberships' as never)
+      .from('company_members')
       .select('role')
       .eq('company_id', data.companyId)
       .eq('user_id', userId)
@@ -312,6 +312,10 @@ export const saveApprovedCctRules = createServerFn({ method: 'POST' })
     const role = (membership as { role?: string } | null)?.role;
     if (!role || !['owner', 'admin', 'manager'].includes(role)) {
       return { ok: false as const, persistedToDb: false, message: 'Apenas gestores autorizados podem aprovar regras da CCT.' };
+    }
+
+    if (!data.rules.length || data.rules.some((rule) => !rule.approved)) {
+      return { ok: false as const, persistedToDb: false, message: 'Selecione somente cláusulas conferidas para salvar.' };
     }
 
     const { error } = await supabaseAdmin
@@ -332,16 +336,16 @@ export const saveApprovedCctRules = createServerFn({ method: 'POST' })
 
     if (error) {
       return {
-        ok: true as const,
+        ok: false as const,
         persistedToDb: false,
-        message: 'Regras aprovadas localmente. Execute a migration 0002_scale_cct_rules.sql no Supabase para sincronizar entre todos os gestores.',
+        message: 'Não foi possível salvar a convenção no banco. Nenhuma regra foi aplicada. Tente novamente ou contate o suporte.',
       };
     }
 
     return {
       ok: true as const,
       persistedToDb: true,
-      message: `${data.rules.length} regra(s) da Convenção Coletiva salva(s) no banco para sua empresa.`,
+      message: `${data.rules.length} cláusula(s) salva(s) para consulta da empresa. Configure as regras aplicáveis à unidade no planejamento; nenhuma escala foi alterada.`,
     };
   });
 

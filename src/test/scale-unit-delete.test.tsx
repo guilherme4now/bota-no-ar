@@ -71,7 +71,7 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
     });
   });
 
-  it('renders clean Próximas decisões panel with Em dia status when no requests or conflicts exist', async () => {
+  it('renders a clear daily overview and indicates the absence of returned pending items', async () => {
     mockApiFetch.mockImplementation((path: string) => {
       if (path.startsWith('/org/units')) return jsonRes({ data: [unitA] });
       if (path.startsWith('/scale/employees')) {
@@ -86,10 +86,24 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
       />,
     );
 
-    expect(await screen.findByText('Próximas decisões')).toBeTruthy();
-    expect(screen.getByText('Em dia')).toBeTruthy();
-    expect(screen.getByText('Sua operação está em dia')).toBeTruthy();
-    expect(screen.getByText('Mantenha os dados da equipe atualizados')).toBeTruthy();
-    expect(screen.getByText('Maria Silva')).toBeTruthy();
+    expect(await screen.findByText('Sua equipe hoje')).toBeTruthy();
+    expect(screen.getByText('Equipe ativa')).toBeTruthy();
+    expect(screen.getByText('Escalados hoje')).toBeTruthy();
+    expect(screen.getByText('Nenhum pedido pendente ou alerta crítico retornado nesta consulta.')).toBeTruthy();
+    expect(screen.getByRole('button', {name:'Gerar primeira escala'})).toBeTruthy();
+  });
+  it('does not report zero when an overview endpoint fails and allows retry', async () => {
+    let failed = true;
+    mockApiFetch.mockImplementation((path: string) => {
+      if(path.startsWith('/org/units')) return jsonRes({data:[unitA]});
+      if(path.startsWith('/scale/conflicts') && failed) return jsonRes({error:'offline'}, false, 503);
+      return jsonRes({data:[]});
+    });
+    render(<ScaleModule activeOrg={{company_id:companyId,role:'manager',companies:{id:companyId,name:'Demo'}}}/>);
+    expect(await screen.findByText('Não foi possível atualizar a visão da equipe. Nenhum indicador foi confirmado.')).toBeTruthy();
+    expect(screen.queryByText('Alertas críticos')).toBeNull();
+    failed = false;
+    fireEvent.click(screen.getByRole('button',{name:'Tentar novamente'}));
+    expect(await screen.findByText('Alertas críticos')).toBeTruthy();
   });
 });

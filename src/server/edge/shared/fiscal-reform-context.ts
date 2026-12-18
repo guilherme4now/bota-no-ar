@@ -6,9 +6,12 @@ export const FISCAL_SOURCES = [
   { name: 'Comitê Gestor do IBS — notícias oficiais', url: 'https://www.cgibs.gov.br/noticias' },
   { name: 'Receita Federal — portal da reforma', url: 'https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/acoes-e-programas/reforma-tributaria-do-consumo/reforma-tributaria/' },
 ] as const;
-export function isFiscalReformQuestion(message: string): boolean {
+export function isFiscalReformQuestion(message: string, history: Array<{ role: string; content: string }> = []): boolean {
   const plain = message.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  return /\b(ibs|cbs|cgibs|reforma tributaria|reforma fiscal|mudanca dos impostos|imposto seletivo|transicao tributaria|lei complementar (214|227))\b/.test(plain) || (/\b(simples nacional|mei)\b/.test(plain) && /\b(imposto|tributo|tributacao|aliquota|nota fiscal|nfse|reforma)\b/.test(plain));
+  const direct = /\b(ibs|cbs|cgibs|reforma tributaria|reforma fiscal|mudanca dos impostos|imposto seletivo|transicao tributaria|lei complementar (214|227))\b/.test(plain) || (/\b(simples nacional|mei)\b/.test(plain) && /\b(imposto|tributo|tributacao|aliquota|nota fiscal|nfse|reforma)\b/.test(plain));
+  if (direct) return true;
+  const previous = history.at(-1);
+  return previous?.role === 'assistant' && /Consulta às páginas oficiais:/.test(previous.content) && /^\s*(?:e\s+(?:o|a|os|as|no|na|para)?\s*)?(?:mei|simples nacional|lucro real|lucro presumido|em\s+20\d{2}|qual (?:a )?aliquota|quando entra em vigor)\b/.test(plain) && !/\b(escala|turno|folga|emitir|cancelar|agendar)\b/.test(plain);
 }
 type Source = { name: string; url: string; text: string };
 type FiscalSnapshot = { sources: Source[]; checkedAt: string };
