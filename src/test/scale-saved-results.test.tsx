@@ -3,7 +3,7 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createScaleDemoContext } from '../lib/scale-demo';
 import { makeAssignment, type StoredPlan } from '../lib/scale-planning';
-import { savedMonthResults } from '../lib/scale-saved-results';
+import { savedMonthResults, SCALE_RESULTS_START } from '../lib/scale-saved-results';
 import { handleScalePlanning } from '../server/edge/shared/scale-planning-api';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import ScaleSavedResults from '../legacy/ScaleSavedResults';
@@ -14,8 +14,8 @@ vi.mock('../legacy/lib/api', () => ({ apiFetch: vi.fn(() => { throw new Error('U
 afterEach(cleanup);
 
 const context = createScaleDemoContext();
-function saved(monday: string, status: StoredPlan['status'], version: number): StoredPlan {
-  const assignments = [makeAssignment(context.employees[0]!.id, context.answers.shifts[0]!, monday, context.timezone)];
+function saved(monday: string, status: StoredPlan['status'], version: number, assignmentDate = monday): StoredPlan {
+  const assignments = [makeAssignment(context.employees[0]!.id, context.answers.shifts[0]!, assignmentDate, context.timezone)];
   return { id: `${monday}-${version}`, period_start: monday, status, assignments, version, setup_version: 1, created_at: `${monday}T12:00:00Z`, summary: { assignments, coverage: [], preferences: [], issues: [], total_minutes: 504, coverage_percent: 100, context } };
 }
 
@@ -30,11 +30,28 @@ describe('Resultados mensais já salvos', () => {
     expect(result.missing).toBe(3);
     expect(result.weeks[1]?.plan?.status).toBe('published');
   });
+  it('recorta a consulta a partir de 16/12 sem excluir a semana de transição nem alterar os registros', () => {
+    const historical = saved('2026-12-07', 'published', 1);
+    const transition = saved('2026-12-14', 'published', 1, '2026-12-16');
+    const plans = [historical, transition];
+    const result = savedMonthResults('2026-12', plans, SCALE_RESULTS_START);
+    expect(result.dates[0]).toBe('2026-12-16');
+    expect(result.dates.at(-1)).toBe('2026-12-31');
+    expect(result.dates).toHaveLength(16);
+    expect(result.weeks.map(w => w.monday)).toEqual(['2026-12-14', '2026-12-21', '2026-12-28']);
+    expect(result.published).toBe(1);
+    expect(result.missing).toBe(2);
+    expect(plans).toHaveLength(2);
+    expect(savedMonthResults('2027-01', [], SCALE_RESULTS_START).dates).toHaveLength(31);
+  });
   it('mostra horários e folgas da versão salva e informa quando ainda não existe escala', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    client.setQueryData(['scale-results', 'company', 'unit', '2026-12'], [saved('2026-12-07', 'published', 2), saved('2026-12-14', 'draft', 1)]);
+    client.setQueryData(['scale-results', 'company', 'unit', '2026-12'], [saved('2026-12-14', 'published', 2, '2026-12-16'), saved('2026-12-21', 'draft', 1)]);
     render(<QueryClientProvider client={client}><ScaleSavedResults companyId="company" unitId="unit" timezone="America/Sao_Paulo" initialMonth="2026-12" onPlan={vi.fn()} /></QueryClientProvider>);
     expect(screen.getByText('Minhas escalas')).toBeTruthy();
+    expect(screen.getByText('16/12/2026 a 31/12/2026 · 16 dias')).toBeTruthy();
+    expect(screen.queryByText(/Semana 14\/12/)).toBeNull();
+    expect(screen.getByLabelText('Mês das escalas salvas').getAttribute('min')).toBe('2026-12');
     expect(screen.getAllByText('08:00–17:24').length).toBe(2);
     expect(screen.getAllByText('Sem escala').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Folga').length).toBeGreaterThan(0);
