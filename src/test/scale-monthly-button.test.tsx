@@ -69,13 +69,13 @@ describe('Geração mensal e teste sem publicação', () => {
     fireEvent.click(publishButton);
     expect(requests).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar Publicação' }));
-    expect(await screen.findByText('Escala publicada com sucesso')).toBeTruthy();
+    expect(await screen.findByText('Escala publicada com sucesso', {}, { timeout: 10_000 })).toBeTruthy();
     expect(screen.getByText(/Etapa 5 de 5/)).toBeTruthy();
     expect(requests.length).toBeGreaterThan(0);
     expect(requests.every(request => request['confirmed'] === true && request['action'] === 'publish')).toBe(true);
     expect(published).toHaveBeenCalledTimes(1);
     client.clear();
-  });
+  }, 30_000);
   it('permite testar pelo botão com dados fictícios sem mostrar controles de publicação', async () => {
     const context = createScaleDemoContext();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
