@@ -560,7 +560,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const currentStep = completion?.kind === 'publish' || stored?.status === 'published' ? 4 : preview ? 3 : !teamReady ? 0 : !coverageReady ? 1 : 2;
   const stalePreview = Boolean(preview && stored?.status !== 'published' && setupVersion !== c.setup_version);
   const strategyNeedsApply = Boolean(strategicReport && (strategicReport.scenarios.find(sc => sc.id === selectedScenarioId) || strategicReport.bestZeroHireScenario).requiresScheduleChange);
-  const blockerCount = preview ? new Set([...preview.issues, ...publicationIssues]).size : 0;
+  const blockingMessages = preview ? [...new Set([...preview.issues, ...publicationIssues, ...(preview.warnings ?? []).filter(w => w.severity === 'block').map(w => w.message)])] : [];
+  const blockerCount = blockingMessages.length;
   const hasCriticalWarning = preview?.warnings?.some(w => w.severity === 'block') ?? false;
   const canPublish = Boolean(preview && !busy && !applyingStrategy && !stalePreview && !strategyNeedsApply && !blockerCount && !hasCriticalWarning && preview.assignments.length > 0);
   void effectiveMode;
@@ -600,7 +601,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       </section>}
       {!preview && !completion && <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><h4 className="font-semibold">{!teamReady ? 'Comece pela sua equipe' : !coverageReady ? 'Defina turnos e cobertura' : 'Tudo pronto para gerar'}</h4>
+          <div><h4 className="font-semibold">{!teamReady ? 'Comece pela sua equipe' : !coverageReady ? 'Defina turnos e cobertura' : 'Escolha o período da escala'}</h4>
           <p className="text-sm text-muted-foreground">{!teamReady ? 'Adicione ou selecione os funcionários ativos da unidade.' : !coverageReady ? 'Vincule os colaboradores aos turnos e informe quantas pessoas são necessárias.' : `${activeEmployees.length} funcionário(s) · ${c.answers.shifts.length} turno(s). Escolha o período abaixo.`}</p></div>
           {!teamReady && onOpenTeam && <Button onClick={onOpenTeam}>Abrir equipe</Button>}
           {!teamReady && onOpenSetup && <Button variant="outline" onClick={onOpenSetup}>Selecionar equipe</Button>}
@@ -628,7 +629,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       )}
 
       {/* O gerador continua acessível sem apagar uma proposta ao navegar. */}
-      <div className={cn('space-y-3', completion?.kind === 'publish' && 'hidden')}>
+      <details className={cn('space-y-3', completion?.kind === 'publish' && 'hidden')} open={!preview}>
+      <summary className="cursor-pointer text-sm font-medium">{preview ? 'Alterar período ou gerar outra proposta' : 'Período e geração'}</summary>
       {/* Seletor de Modo: Mês Inteiro vs Semanal */}
       <div className="flex border border-border rounded-xl p-1 bg-muted/40 w-full sm:max-w-sm">
         <button
@@ -748,7 +750,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </Button>
       </div>
 
-      </div>
+      </details>
       {monthlyProgress && <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4">
         <span className="font-medium">{monthlyProgress}</span>
         <span className="text-sm text-muted-foreground">Você pode cancelar sem salvar nada.</span>
@@ -995,7 +997,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 <Button disabled={!canPublish} onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
               </div>
             </div>
-            {blockerCount > 0 && <details className="text-sm text-destructive"><summary className="cursor-pointer font-medium">Ver {blockerCount} pendência(s)</summary><ul className="list-disc pl-5 mt-2 space-y-1">{[...new Set([...preview.issues, ...publicationIssues])].map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
+            {blockerCount > 0 && <details className="text-sm text-destructive"><summary className="cursor-pointer font-medium">Ver {blockerCount} pendência(s)</summary><ul className="list-disc pl-5 mt-2 space-y-1">{blockingMessages.map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
             {onOpenTeam && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onOpenTeam}>Conferir equipe</Button>}
             {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>}
             {confirmation && <div ref={confirmationAnchor} className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
@@ -1016,6 +1018,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             published={stored?.status === 'published'}
             locked={stored?.status === 'published' || busy}
             onChange={(assignments) => {
+              setCompletion(null);
               const activeCtx = previewContext || c;
               if (monthlyPreview) {
                 const weeklyResults = analyzeMonthlyPlan(monthlyPreview.mondays, assignments, activeCtx);
