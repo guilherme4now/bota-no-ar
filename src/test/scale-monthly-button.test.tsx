@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -5,6 +6,8 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { createScaleDemoContext } from '../lib/scale-demo';
 import { generateMonthlyPlan } from '../lib/scale-monthly';
 import ScalePlanningTab from '../legacy/ScalePlanningTab';
+import ScaleSavedResults from '../legacy/ScaleSavedResults';
+import { type StoredPlan } from '../lib/scale-planning';
 import { apiFetch } from '../legacy/lib/api';
 
 vi.mock('../legacy/lib/api', () => ({ apiFetch: vi.fn(() => { throw new Error('A prévia não deve chamar a API'); }) }));
@@ -77,6 +80,58 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(published).toHaveBeenCalledTimes(1);
     expect(openResults).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/));
     client.clear();
+  }, 30_000);
+  it('percorre geração, confirmação, publicação simulada, abertura do resultado e consulta após remontagem', async () => {
+    const context = createScaleDemoContext();
+    const persisted: StoredPlan[] = [];
+    const calls: string[] = [];
+    const createClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+      calls.push(String(url));
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        if (body.action !== 'publish' || body.confirmed !== true) throw new Error('Publicação sem confirmação');
+        if (persisted.some(plan => plan.period_start === body.period_start)) throw new Error('Publicação duplicada');
+        persisted.push({
+          id: 'test-' + body.period_start, period_start: body.period_start, status: 'published',
+          assignments: body.assignments, version: 1, setup_version: body.setup_version,
+          created_at: body.period_start + 'T12:00:00Z',
+          summary: { assignments: body.assignments, context, coverage: [], preferences: [], issues: [], total_minutes: 0, coverage_percent: 100 },
+        });
+        return Response.json({ data: {} });
+      }
+      return Response.json({ data: { context, plans: persisted.slice() } });
+    });
+    const client = createClient();
+    client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
+    function Journey() {
+      const [month, setMonth] = useState('');
+      return month ? <ScaleSavedResults companyId="company-test" unitId="unit-test" timezone={context.timezone} initialMonth={month} onPlan={() => setMonth('')} />
+        : <ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={() => {}} onOpenResults={setMonth} />;
+    }
+    const view = render(<QueryClientProvider client={client}><Journey /></QueryClientProvider>);
+    const month = (screen.getByLabelText('Escolher mês da escala') as HTMLSelectElement).value;
+    fireEvent.click(screen.getByRole('button', { name: /Gerar Escala 5x2 de/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Publicar Escala' }));
+    expect(persisted).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Publicação' }));
+    expect(await screen.findByRole('heading', { name: 'Minhas escalas' }, { timeout: 15000 })).toBeTruthy();
+    expect(await screen.findAllByText('08:00–17:24')).not.toHaveLength(0);
+    expect(screen.getAllByText('12:00–21:24')).not.toHaveLength(0);
+    expect(screen.getAllByText('Folga')).not.toHaveLength(0);
+    expect(screen.queryByText('Sem escala')).toBeNull();
+    expect(persisted.length).toBeGreaterThanOrEqual(4);
+    expect(calls.some(url => url.includes('result_month=' + month))).toBe(true);
+    expect(calls.some(url => url.includes('/notify-published'))).toBe(false);
+    view.unmount(); client.clear();
+    const freshClient = createClient();
+    render(<QueryClientProvider client={freshClient}><ScaleSavedResults companyId="company-test" unitId="unit-test" timezone={context.timezone} initialMonth={month} onPlan={() => {}} /></QueryClientProvider>);
+    expect(await screen.findAllByText('08:00–17:24')).not.toHaveLength(0);
+    fireEvent.change(screen.getByLabelText('Filtrar funcionário'), { target: { value: context.employees[1]!.id } });
+    expect(screen.queryByText('08:00–17:24')).toBeNull();
+    expect(screen.getAllByText('12:00–21:24')).not.toHaveLength(0);
+    expect(screen.getAllByText('Folga')).not.toHaveLength(0);
+    freshClient.clear();
   }, 30_000);
   it('permite testar pelo botão com dados fictícios sem mostrar controles de publicação', async () => {
     const context = createScaleDemoContext();
