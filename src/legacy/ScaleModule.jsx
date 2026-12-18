@@ -384,7 +384,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
         {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
         {tab === 'versions' && <VersionsTab selectedUnit={selectedUnit} />}
-        {tab === 'whatsapp' && <WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" />}
+        {tab === 'whatsapp' && <div className="space-y-4"><WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" /><RestReminderStatus key={selectedUnit} companyId={companyId} unitId={selectedUnit} /></div>}
       </>}
 
       {showAddShift && <AddShiftModal selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowAddShift(false)} onSaved={() => { setShowAddShift(false); setError(''); refreshData(); }} />}
@@ -1254,3 +1254,27 @@ function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
   </form></Modal>;
 }
 
+
+
+// Status is retrieved from the server, not inferred from a connected WhatsApp.
+function RestReminderStatus({companyId,unitId}) {
+  const [status,setStatus]=useState(null);
+  const [loading,setLoading]=useState(true);
+  const [error,setError]=useState(false);
+  const [revision,setRevision]=useState(0);
+  useEffect(()=>{
+    let current=true;
+    setLoading(true);setError(false);setStatus(null);
+    const query=new URLSearchParams({company_id:companyId,unit_id:unitId});
+    apiFetch('/scale/automation-status?'+query).then(async res=>{
+      const body=await res.json();
+      if(!res.ok||typeof body.data?.reminders_active!=='boolean')throw new Error('status');
+      if(current)setStatus(body.data);
+    }).catch(()=>{if(current)setError(true);}).finally(()=>{if(current)setLoading(false);});
+    return()=>{current=false;};
+  },[companyId,unitId,revision]);
+  return <section className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-3" aria-label="Avisos automáticos de folga">
+    <div className="flex items-start justify-between gap-2"><div><h3 className="font-semibold flex items-center gap-2"><Bell className="size-4 text-primary" aria-hidden="true"/> Avisos de folga</h3><p className="text-sm text-muted-foreground">Lembretes individuais conforme a escala publicada, sem consumir IA.</p></div><Button aria-label="Atualizar situação dos avisos" variant="outline" size="sm" disabled={loading} onClick={()=>setRevision(v=>v+1)}><RefreshCw className="size-4" /></Button></div>
+    {loading?<p role="status" className="text-sm">Conferindo automação…</p>:error?<p role="alert" className="text-sm text-muted-foreground">Não foi possível conferir a automação. Tente atualizar.</p>:status?.reminders_active?<div className="space-y-2"><p role="status" className="text-sm text-primary font-medium">Automação verificada</p><p className="text-sm">O colaborador pode enviar ATIVAR AVISOS DE FOLGA pelo WhatsApp da equipe e pausar quando desejar.</p>{status.consented_count!==null&&<p className="text-xs text-muted-foreground">{status.consented_count} colaborador(es) com consentimento registrado.</p>}</div>:<div className="rounded-lg bg-muted/40 p-3 text-sm space-y-1"><p className="font-medium">Ativação pendente</p><p className="text-muted-foreground">As consultas de turnos e folgas pelo WhatsApp continuam disponíveis quando conectado. Os lembretes automáticos exigem a ativação segura do serviço.</p></div>}
+  </section>;
+}

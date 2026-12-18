@@ -124,6 +124,23 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   const url = new URL(req.url);
   const path = url.pathname.replace(/^.*\/(?:functions\/v1\/)?atentai-api/, "").replace(/\/$/, "") || "/";
   if (path === '/scale/crm') return handleScaleCrm(req, context.client, context.userId);
+  if (path === '/scale/automation-status') {
+    if(req.method!=='GET') return response({error:'Método não permitido'},405);
+    const companyId=url.searchParams.get('company_id') || '';
+    const unitId=url.searchParams.get('unit_id') || '';
+    if(!/^[0-9a-f-]{36}$/i.test(companyId)||!/^[0-9a-f-]{36}$/i.test(unitId)) return response({error:'Escopo inválido'},400);
+    const access=await context.client.rpc('has_company_access',{p_company_id:companyId,p_unit_id:unitId,p_manager_only:true});
+    if(access.error||access.data!==true) return response({error:'Acesso restrito ao gestor'},403);
+    const {getAdminClient}=await import('../evolution-api/common');
+    const {restRemindersEnabled}=await import('../shared/scale-rest-reminders');
+    try {
+      const admin=getAdminClient();
+      const status=await admin.rpc('get_scale_automation_status',{p_company_id:companyId,p_unit_id:unitId,p_actor_id:context.userId});
+      const data=status.data;
+      const ready=!status.error && data?.reminders_ready===true && data?.scheduler_recent===true && data?.channel_ready===true;
+      return response({data:{reminders_active:restRemindersEnabled()&&ready,swap_ready:!status.error&&data?.swap_ready===true,consented_count:!status.error&&Number.isSafeInteger(data?.consented_count)&&data.consented_count>=0?data.consented_count:null}});
+    } catch { return response({data:{reminders_active:false,swap_ready:false,consented_count:null}}); }
+  }
   if (path === '/scale/notify-published') {
     const { supabaseAdmin } = await import('../../../integrations/supabase/client.server');
     return handleNotifyPublishedScale(req, context.client, supabaseAdmin, context.userId);
