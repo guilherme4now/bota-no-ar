@@ -20,6 +20,7 @@ import { detectNfseWhatsappIntent, tryHandleNfseWhatsAppMessage } from '../share
 import { buildStrategicContextBrief } from '../../../lib/scale-strategy';
 import { isSimpleScaleGreeting, scaleEmployeeIntroduction } from '../shared/scale-conversation';
 import { isEmployeeDailyScaleQuestion, replyToEmployeeDailyScaleQuestion } from '../shared/scale-daily-whatsapp';
+import { restConsentCommand, updateRestConsent } from '../shared/scale-rest-reminders';
 import { setupAnswersSchema } from '../../../lib/scale-setup';
 
 const RECENT_WINDOW_SECONDS = 300;
@@ -311,6 +312,14 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
     await send(STOP_MESSAGE);
     log("agent.notifications_paused", { instanceName: instance.instance_name });
     return;
+  }
+
+  if (moduleKey === 'scale' && employee?.id) {
+    const consent = restConsentCommand(text);
+    if (consent) {
+      await send(await updateRestConsent(admin, instance.company_id, employee.id, instance.id, phone, consent));
+      return;
+    }
   }
 
   if (moduleKey === 'scale' && employee?.id) {

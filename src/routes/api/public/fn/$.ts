@@ -10,6 +10,7 @@ const loaders: Record<string, () => Promise<{ handler: Handler }>> = {
   "evolution-api": () => import("@/server/edge/evolution-api/index"),
   "nfse-api": () => import("@/server/edge/nfse-api/index"),
   "platform-integrations": () => import("@/server/edge/platform-integrations/index"),
+  "scale-rest-reminders": () => import("@/server/edge/scale-rest-reminders/index"),
   "run-agent": () => import("@/server/edge/run-agent/index"),
   "whatsapp-webhook": () => import("@/server/edge/whatsapp-webhook/index"),
 };
