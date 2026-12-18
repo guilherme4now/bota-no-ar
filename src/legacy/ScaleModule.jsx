@@ -384,7 +384,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
         {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
         {tab === 'versions' && <VersionsTab selectedUnit={selectedUnit} />}
-        {tab === 'whatsapp' && <div className="space-y-4"><WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" /><RestReminderStatus key={selectedUnit} companyId={companyId} unitId={selectedUnit} /></div>
+        {tab === 'whatsapp' && <div className="space-y-4"><WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" /><RestReminderStatus key={selectedUnit} companyId={companyId} unitId={selectedUnit} /></div>}
       </>}
 
       {showAddShift && <AddShiftModal selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowAddShift(false)} onSaved={() => { setShowAddShift(false); setError(''); refreshData(); }} />}
