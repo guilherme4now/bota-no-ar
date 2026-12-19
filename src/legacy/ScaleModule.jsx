@@ -977,27 +977,39 @@ function EmployeeView({ activeOrg, initialSection }) {
   const [shifts, setShifts] = useState(null);
   const [loading, setLoading] = useState(false);
   const [requests, setRequests] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [actionMessage, setActionMessage] = useState('');
+  const [confirming, setConfirming] = useState(null);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setLoadError('');
+    setShifts(null); setRequests(null);
     try {
+      const company = encodeURIComponent(activeOrg?.company_id || '');
       const [shiftsRes, reqRes] = await Promise.all([
-        apiFetch('/scale/my-shifts'),
-        apiFetch('/scale/requests?unit_id=' + (activeOrg?.unit_id || '')),
+        apiFetch('/scale/my-shifts?company_id=' + company),
+        apiFetch('/scale/my-requests?company_id=' + company),
       ]);
       if (shiftsRes.ok) setShifts((await shiftsRes.json()).data);
       if (reqRes.ok) setRequests((await reqRes.json()).data);
-    } catch { /* ignore */ }
+      if (!shiftsRes.ok || !reqRes.ok) setLoadError('Não foi possível carregar todos os dados da sua escala.');
+    } catch { setLoadError('Não foi possível carregar sua escala. Confira a conexão e tente novamente.'); }
     finally { setLoading(false); }
   }, [activeOrg]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
   async function handleConfirm(shiftId, employeeId, companyId, unitId, response) {
+    if (confirming) return;
+    setConfirming(shiftId); setActionError(''); setActionMessage('');
     try {
-      await apiFetch('/scale/confirmations', { method: 'POST', body: JSON.stringify({ shift_id: shiftId, employee_id: employeeId, company_id: companyId, unit_id: unitId, response }) });
-      loadData();
-    } catch { /* ignore */ }
+      const result = await apiFetch('/scale/confirmations', { method: 'POST', body: JSON.stringify({ shift_id: shiftId, employee_id: employeeId, company_id: companyId, unit_id: unitId, response }) });
+      if (!result.ok) throw new Error('Não foi possível registrar sua resposta.');
+      setActionMessage('Resposta registrada. Uma troca ou mudança de horário depende do gestor.');
+      await loadData();
+    } catch { setActionError('Não foi possível registrar sua resposta. Tente novamente.'); }
+    finally { setConfirming(null); }
   }
 
   return (
@@ -1005,9 +1017,12 @@ function EmployeeView({ activeOrg, initialSection }) {
       <div className="module-header">
         <div><span className="module-kicker">Minha escala</span><h2>Atentai Escala</h2></div>
       </div>
-      <nav className="admin-tabs">{TABS_EMPLOYEE.map((t) => <Button variant="outline" key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>{t.label}</Button>)}</nav>
-      {loading && <p className="loading-text">Carregando...</p>}
+      <nav className="admin-tabs employee-tabs" aria-label="Minha escala">{TABS_EMPLOYEE.map((t) => <Button variant="outline" key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} aria-pressed={tab === t.key} onClick={() => setTab(t.key)}>{t.label}</Button>)}</nav>
+      {loading && <p className="loading-text" role="status">Carregando sua escala…</p>}
 
+      {loadError && <div role="alert" className="auth-error">{loadError} <Button variant="outline" disabled={loading} onClick={loadData}>Tentar novamente</Button></div>}
+      {actionError && <p role="alert" className="auth-error">{actionError}</p>}
+      {actionMessage && <p role="status" className="auth-message">{actionMessage}</p>}
       {tab === 'my-shifts' && (
         <div className="module-content">
           <div className="admin-list">
@@ -1019,12 +1034,12 @@ function EmployeeView({ activeOrg, initialSection }) {
                     <span className="row-title">{formatDate(s.starts_at)} às {formatDate(s.ends_at)}</span>
                     <span className="row-sub">{SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
                   </div>
-                  {s.status === 'pending_confirmation' && !conf && (
+                  {['published', 'pending_confirmation'].includes(s.status) && !conf && (
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <Button variant="outline" className="toggle-btn on" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'available')}>Posso</Button>
-                      <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'unavailable')}>Não posso</Button>
-                      <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'swap')}>Quero propor troca</Button>
-                      <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'talk_manager')}>Falar com gestor</Button>
+                      <Button variant="outline" className="toggle-btn on" disabled={Boolean(confirming)} style={{ fontSize: 13, minHeight: 44, padding: '8px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'available')}>Posso</Button>
+                      <Button variant="outline" className="toggle-btn" disabled={Boolean(confirming)} style={{ fontSize: 13, minHeight: 44, padding: '8px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'unavailable')}>Não posso</Button>
+                      <Button variant="outline" className="toggle-btn" disabled={Boolean(confirming)} style={{ fontSize: 13, minHeight: 44, padding: '8px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'swap')}>Sinalizar troca</Button>
+                      <Button variant="outline" className="toggle-btn" disabled={Boolean(confirming)} style={{ fontSize: 13, minHeight: 44, padding: '8px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'talk_manager')}>Falar com gestor</Button>
                     </div>
                   )}
                   {conf && <span className="scale-conflict-badge warning">Você respondeu: {conf.response === 'available' ? 'Posso' : conf.response === 'unavailable' ? 'Não posso' : conf.response === 'swap' ? 'Quero trocar' : 'Falar com gestor'}</span>}
@@ -1038,19 +1053,19 @@ function EmployeeView({ activeOrg, initialSection }) {
 
       {tab === 'my-availability' && (
         <div className="module-content">
-          <p className="empty-state">Disponibilidade semanal será configurável aqui em breve. Use "Minhas solicitações" para registrar indisponibilidades pontuais.</p>
+          <p className="empty-state">O cadastro de disponibilidade ainda não está disponível aqui. Solicite ajustes ao seu gestor.</p>
         </div>
       )}
 
       {tab === 'my-requests' && (
         <div className="module-content">
           <div className="admin-list">
-            {requests?.filter((r) => r.status === 'pending').map((r) => (
+            {requests?.map((r) => (
               <div key={r.id} className="admin-row">
                 <div><span className="row-title">{r.request_type === 'time_off' ? 'Folga' : r.request_type === 'swap' ? 'Troca' : r.request_type === 'unavailability' ? 'Indisponibilidade' : 'Correção'}</span><span className="row-sub">{r.status === 'pending' ? 'Pendente' : r.status === 'approved' ? 'Aprovada' : 'Rejeitada'}{r.reason ? ` · ${r.reason}` : ''}</span></div>
               </div>
             ))}
-            {(!requests || requests.filter((r) => r.status === 'pending').length === 0) && <p className="empty-state">Nenhuma solicitação pendente.</p>}
+            {requests?.length === 0 && <p className="empty-state">Você ainda não tem solicitações registradas.</p>}
           </div>
         </div>
       )}

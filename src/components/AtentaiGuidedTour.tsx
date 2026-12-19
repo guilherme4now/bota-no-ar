@@ -16,55 +16,55 @@ const TOUR_STEPS: TourStep[] = [
     id: 'sidebar',
     selector: '[data-tour="sidebar-nav"]',
     badge: 'Navegação',
-    title: '1. Escolha seu módulo aqui',
+    title: 'Escolha seu módulo',
     description:
       'No menu lateral você alterna entre Início, Atentai Bolso (finanças), Escala 5x2 (equipe), Atentai Protege e Minha Conta.',
-    tip: 'Dica: clique no botão de menu ao lado do logo para recolher e ganhar mais espaço na tela.',
+    tip: 'No celular, toque no menu no topo para abrir a navegação.',
   },
   {
     id: 'quickstart',
     selector: '[data-tour="home-quickstart"]',
     badge: 'Comece por aqui',
-    title: '2. Configure tudo em 3 passos simples',
+    title: 'Comece pelo que você precisa',
     description:
-      'Não sabe por onde começar? Siga estes 3 cartões em ordem: conecte o WhatsApp, configure seu módulo e teste sua IA.',
-    tip: 'Dica: quando já estiver craque, você pode recolher este guia em 1 clique.',
+      'O guia apresenta a próxima ação do módulo que você escolheu. Na Escala 5x2, as opções mudam conforme seu perfil.',
+    tip: 'Você pode ocultar ou reabrir os primeiros passos a qualquer momento.',
   },
   {
     id: 'chat',
     selector: '[data-tour="home-chat"]',
     badge: 'Assistente IA',
-    title: '3. Prefere só conversar? Peça aqui',
+    title: 'Conheça o assistente do módulo',
     description:
       'Digite ou pergunte como se estivesse no WhatsApp: registrar gasto, pedir dica de investimento ou montar sua escala 5x2.',
-    tip: 'Dica: a IA chama você pelo nome e sempre pede sua confirmação antes de gravar qualquer dado.',
+    tip: 'Revise as informações antes de confirmar qualquer ação.',
   },
   {
     id: 'radar',
     selector: '[data-tour="topbar-radar"]',
     badge: 'Sempre atualizado',
-    title: '4. Radar de Mudanças · Escala 5x2',
+    title: 'Radar de mudanças da Escala 5x2',
     description:
-      'Aqui no topo direito ficam as atualizações de leis da Escala 5x2, CLT e Convenções Coletivas sincronizadas com o sistema.',
+      'Consulte as notícias e orientações disponíveis sobre jornada e convenções coletivas.',
     tip: 'Dica: clique sempre que quiser conferir novidades trabalhistas sem sair do painel.',
   },
   {
     id: 'search',
     selector: '[data-tour="topbar-search"]',
     badge: 'Atalho rápido',
-    title: '5. Busca instantânea de qualquer tela',
+    title: 'Encontre uma área rapidamente',
     description:
       'Precisa ir direto para Férias, Feriados, Lançamentos ou Recarga de Tokens? Digite aqui e pule direto sem procurar em menus.',
-    tip: 'Dica: funciona em qualquer tela do Atentai.',
+    tip: 'A busca mostra os destinos disponíveis para sua conta.',
   },
   {
     id: 'profile',
     selector: '[data-tour="topbar-profile"]',
     badge: 'Sua conta',
-    title: '6. Minha Conta, Planos e Segurança',
+    title: 'Gerencie sua conta',
     description:
-      'Clique no seu perfil para editar seus dados, fazer upgrade de plano no PIX ou Cartão, ativar 2FA e falar com o suporte.',
-    tip: 'Pronto! Você já domina o Atentai. Pode refazer este tour quando quiser pelo botão Guia.',
+      'Abra seu perfil para consultar e atualizar seus dados. Use o menu para acessar sua assinatura e o suporte.',
+    tip: 'Você pode refazer este tour sempre que quiser na página inicial.',
   },
 ];
 
@@ -91,7 +91,7 @@ export function AtentaiGuidedTour({
   const [stepIndex, setStepIndex] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
 
-  // Auto-open once for new users (strictly suppressed while Aline Onboarding Wizard is open)
+  // The inline first-step guide is available immediately; the full tour is opt-in.
   useEffect(() => {
     if (suppressed) {
       setOpen(false);
@@ -100,33 +100,22 @@ export function AtentaiGuidedTour({
     if (forceOpen) {
       setStepIndex(0);
       setOpen(true);
-      return;
     }
-    try {
-      const done = localStorage.getItem(storageKey);
-      if (!done) {
-        const timer = window.setTimeout(() => setOpen(true), 900);
-        return () => window.clearTimeout(timer);
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return undefined;
   }, [forceOpen, suppressed, storageKey]);
 
   const activeStep = TOUR_STEPS[stepIndex] ?? TOUR_STEPS[0];
 
   const measureTarget = useCallback(() => {
     if (!open || !activeStep) return;
-    const el = document.querySelector(activeStep.selector) as HTMLElement | null;
-    if (!el) {
+    const selector = activeStep.id === 'sidebar' && window.matchMedia('(max-width: 800px)').matches ? '.mobile-menu' : activeStep.selector;
+    const el = document.querySelector(selector) as HTMLElement | null;
+    if (!el || getComputedStyle(el).visibility === 'hidden' || getComputedStyle(el).display === 'none') {
       setRect(null);
       return;
     }
-    el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     const update = () => {
       const r = el.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) {
+      if (r.width === 0 || r.height === 0 || r.bottom <= 0 || r.top >= window.innerHeight) {
         setRect(null);
         return;
       }
@@ -226,7 +215,7 @@ export function AtentaiGuidedTour({
       {/* Floating premium tooltip card */}
       <div
         className="fixed z-10 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl transition-all duration-300"
-        style={{ top: cardTop, left: cardLeft, width: cardWidth }}
+        style={{ top: Math.min(cardTop, Math.max(12, vh - 340)), left: cardLeft, width: cardWidth, maxHeight: vh - Math.min(cardTop, Math.max(12, vh - 340)) - 12, overflowY: 'auto' }}
       >
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-2.5 py-0.5 text-[11px] font-bold text-primary">

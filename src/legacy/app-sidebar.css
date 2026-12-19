@@ -41,3 +41,40 @@
   .sidebar.is-collapsed .nav-item span { display: block; }
   .sidebar.is-collapsed .sidebar-news-card { align-items: flex-start; padding: 11px 12px; }
 }
+
+/* Mobile navigation stays reachable and does not cover an interactive page. */
+.sidebar-backdrop, .sidebar .sidebar-close, .admin-mobile-topbar { display: none; }
+.admin-content { padding: 24px; }
+@media (max-width: 800px) {
+  .legacy-app .sidebar, .legacy-app .sidebar.is-collapsed {
+    left: 0;
+    width: min(300px, 86vw);
+    min-height: 0;
+    height: 100dvh;
+    z-index: 41;
+    padding: max(18px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform .22s ease, visibility .22s;
+    overscroll-behavior: contain;
+  }
+  .legacy-app .sidebar.is-open { transform: translateX(0); visibility: visible; }
+  .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 40; border: 0; background: rgb(15 23 20 / .48); }
+  .sidebar .sidebar-close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
+  .sidebar .nav-item { height: 46px; }
+  .sidebar .nav-item span { font-size: 14px; }
+  .legacy-app .topbar { height: auto; min-height: 56px; padding-left: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .legacy-app .mobile-menu { position: static; flex: 0 0 44px; height: 44px; width: 44px; }
+  .legacy-app .topbar > select.org-selector { order: 5; flex: 1 0 100%; width: 100%; max-width: none; min-height: 44px; }
+  .legacy-app .topbar [data-tour="topbar-search"] { flex: 1; min-width: 0; }
+  .legacy-app .topbar .workspace-search-trigger { width: 100%; max-width: none; min-height: 44px; padding-inline: 8px; }
+  .legacy-app .workspace-search-trigger span { overflow: hidden; text-overflow: ellipsis; }
+  .legacy-app .topbar .profile-area { min-width: 44px; min-height: 44px; padding: 4px; }
+  .legacy-app .topbar .topbar-news-pill { min-width: 44px; min-height: 44px; }
+  .personal-profile-topbar { display: none; }
+  .admin-mobile-topbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .legacy-app .admin-content { padding: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .legacy-app .sidebar { transition: none; }
+}

@@ -6,6 +6,7 @@ import { handleScaleCrm, handleScaleEmployeeDelete } from '../shared/scale-crm';
 import { handleScaleSetup } from '../shared/scale-setup';
 import { handleScalePlanning } from '../shared/scale-planning-api';
 import { handleScaleVacations } from '../shared/scale-vacations-api';
+import { readEmployeeScale } from '../shared/scale-employee-self';
 import {
   handleReviewPublishedSwap, handleExecutePublishedSwap,
   handleNotifyPublishedScale,
@@ -1386,13 +1387,11 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
 
   // ============ ESCALA: EMPLOYEE MY SHIFTS ============
 
-  if (req.method === "GET" && path === "/scale/my-shifts") {
-    const { data: employees } = await context.client.from("scale_employees").select("id, company_id, unit_id, display_name").eq("user_id", context.userId);
-    if (!employees || employees.length === 0) return response({ data: [] });
-    const employeeIds = employees.map((e: any) => e.id);
-    const { data, error } = await context.client.from("scale_shifts").select("id, unit_id, employee_id, starts_at, ends_at, break_minutes, status, scale_employees(display_name), scale_shift_confirmations(response, message)").in("employee_id", employeeIds).order("starts_at", { ascending: false }).limit(50);
-    if (error) throw error;
-    return response({ data: data ?? [] });
+  if (req.method === "GET" && ["/scale/my-shifts", "/scale/my-requests"].includes(path)) {
+    const companyId = url.searchParams.get("company_id");
+    if (!companyId) return badRequest("company_id is required");
+    const data = await readEmployeeScale(context.client, context.userId, companyId, path === "/scale/my-requests" ? "requests" : "shifts");
+    return response({ data });
   }
 
   // ============ ESCALA: RULE VERSIONS HISTORY ============
