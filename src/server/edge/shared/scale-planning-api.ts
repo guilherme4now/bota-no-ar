@@ -82,6 +82,13 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   if(body.action==='generate')return Response.json({data:{summary:generatePlan(body.period_start,c,body.variation,body.week_index),context:c,setup_version:c.setup_version}});
   if(body.setup_version!==c.setup_version)throw new Error('A configuração mudou. Gere uma nova prévia.');
   const assignments=body.assignments;if(!assignments)throw new Error('Prévia ausente.');
+  // A stored draft is immutable in scope and week. Never move its identity to
+  // another week via the commit RPC (which does not compare period_start).
+  if(body.plan_id){
+   const stored=await client.from('scale_weekly_plans').select('id,period_start,status,version,deleted_at').eq('id',body.plan_id).eq('company_id',s.company_id).eq('unit_id',s.unit_id).maybeSingle();
+   if(stored.error||!stored.data||stored.data.deleted_at||stored.data.status!=='draft'||stored.data.period_start!==body.period_start||stored.data.version!==body.version)throw new Error('O rascunho não pertence a esta semana ou foi alterado. Reabra o planejamento.');
+  }
+
   if(body.action==='publish'){
    const compatibility=publicationCompatibilityIssues(assignments,body.period_start,c);
    if(compatibility.length)return Response.json({error:'Esta prévia não é compatível com as proteções atuais de publicação.',issues:compatibility},{status:400});

@@ -315,6 +315,8 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
 
     let rpcCommit = true;
     let failNotification = false;
+    let duplicateAcrossUnit = false;
+    let directoryUnavailable = false;
     const calls:Array<{name:string;args:Record<string,unknown>}>=[];
     const client = {
       rpc: async (name:string,args:Record<string,unknown>) => {
@@ -323,8 +325,9 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
       },
       from: (table: string) => {
         let eqId = '';
+        let directory = false;
         const chain: Record<string, unknown> = {
-          select: () => chain,
+          select: (columns: string) => { directory = columns === 'id,phone,active'; return chain; },
           eq: (col: string, val: string) => {
             if (col === 'id') eqId = val;
             return chain;
@@ -349,10 +352,12 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
           },
           then: (resolve: (v: unknown) => void) => {
             if (table === 'scale_employees') {
+              if (directory && directoryUnavailable) return resolve({data:null,error:{message:'directory unavailable'}});
               return resolve({
                 data: [
-                  { id: EMP_A, display_name: 'Douglas', phone: '5511999998888' },
-                  { id: EMP_B, display_name: 'Thaigo', phone: '5511999997777' },
+                  { id: EMP_A, display_name: 'Douglas', phone: '5511999998888', active:true },
+                  { id: EMP_B, display_name: 'Thaigo', phone: '5511999997777', active:true },
+                  ...(directory && duplicateAcrossUnit ? [{id:EMP_NO_PHONE,phone:'551199998888',active:true}] : []),
                 ],
                 error: null,
               });
@@ -402,6 +407,19 @@ describe('Smart day-off swap engine & WhatsApp CRM notifications', () => {
     });
     expect(body.data.notification_pending_count).toBe(0);
     sent.length=0;
+    duplicateAcrossUnit=true;
+    const duplicate=await execute();
+    expect(duplicate.status).toBe(200);
+    expect((await duplicate.json()).data.notification_pending_count).toBe(1);
+    expect(sent.map(s=>s.phone)).toEqual(['5511999997777']);
+    sent.length=0;
+    duplicateAcrossUnit=false;
+    directoryUnavailable=true;
+    const unavailable=await execute();
+    expect(unavailable.status).toBe(200);
+    expect((await unavailable.json()).data.notification_pending_count).toBe(2);
+    expect(sent).toEqual([]);
+    directoryUnavailable=false;
     failNotification=true;
     const partial=await execute();
     expect(partial.status).toBe(200);

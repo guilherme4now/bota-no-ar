@@ -28,7 +28,7 @@ function fixture(){
   rpc:vi.fn(async()=>({data:true,error:null})),
   from:(table:string)=>{
    const result=()=>({data:state[table],error:null});
-   const chain={select:()=>chain,eq:()=>chain,neq:()=>chain,in:()=>chain,gte:()=>chain,lte:()=>chain,is:()=>chain,order:()=>chain,limit:()=>chain,maybeSingle:async()=>result(),single:async()=>result(),then:(resolve:(value:ReturnType<typeof result>)=>void)=>Promise.resolve(result()).then(resolve)};
+   const chain={select:()=>chain,eq:()=>chain,neq:()=>chain,in:()=>chain,gte:()=>chain,lte:()=>chain,is:()=>chain,order:()=>chain,limit:()=>chain,maybeSingle:async()=>table==='scale_weekly_plans'?{data:(state[table] as unknown[])[0]??null,error:null}:result(),single:async()=>result(),then:(resolve:(value:ReturnType<typeof result>)=>void)=>Promise.resolve(result()).then(resolve)};
    return chain;
   },
  } as unknown as SupabaseClient;
@@ -53,11 +53,17 @@ describe('Jornada 5x2: API real com persistência simulada',()=>{
   expect(saved.status).toBe(200);
   expect((await saved.json()).data.id).toBe(PLAN);
   expect(adminRpc).toHaveBeenLastCalledWith('commit_scale_week',expect.objectContaining({p_publish:false,p_setup_version:3,p_actor:EMP}));
+  state['scale_weekly_plans']=[{id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null}];
   const publishPayload={setup_version:3,assignments:rows,plan_id:PLAN,version:1};
   expect((await request('publish',{...publishPayload,setup_version:2})).status).toBe(400);
   expect((await request('publish',{...publishPayload,confirmed:false})).status).toBe(400);
   expect((await request('publish',{...publishPayload,assignments:rows.map((r,i)=>i===0?{...r,break_minutes:0}:r)})).status).toBe(400);
   expect(adminRpc).toHaveBeenCalledTimes(1);
+  state['scale_weekly_plans']=[{id:PLAN,period_start:'2026-12-28',status:'draft',version:1,deleted_at:null}];
+  expect((await request('publish',publishPayload)).status).toBe(400);
+  expect((await request('save',publishPayload)).status).toBe(400);
+  expect(adminRpc).toHaveBeenCalledTimes(1);
+  state['scale_weekly_plans']=[{id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null}];
   adminRpc.mockResolvedValueOnce({data:PLAN,error:null});
   expect((await request('publish',publishPayload)).status).toBe(200);
   expect(adminRpc).toHaveBeenLastCalledWith('commit_scale_week',expect.objectContaining({p_publish:true,p_plan:PLAN,p_version:1,p_assignments:rows}));
@@ -78,6 +84,7 @@ describe('Jornada 5x2: API real com persistência simulada',()=>{
   expect(data.summary.coverage_percent).toBe(100);
   adminRpc.mockResolvedValueOnce({data:PLAN,error:null});
   expect((await request('save',{assignments:rows,setup_version:3})).status).toBe(200);
+  state['scale_weekly_plans']=[{id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null}];
   const publication=await request('publish',{assignments:rows,setup_version:3,plan_id:PLAN,version:1});
   expect(publication.status).toBe(400);
   expect((await publication.json()).error).toContain('proteções atuais');
