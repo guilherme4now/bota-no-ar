@@ -120,6 +120,20 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
     fireEvent.click(screen.getByRole('button',{name:'Tentar novamente'}));
     await waitFor(()=>expect(screen.getAllByText('Nenhum turno registrado')).toHaveLength(7));
   });
+  it('reports a conflict-query failure and retries instead of claiming the schedule is clear', async () => {
+    let failed=true;
+    mockApiFetch.mockImplementation((path:string) => {
+      if(path.startsWith('/org/units'))return jsonRes({data:[unitA]});
+      if(path.startsWith('/scale/conflicts'))return failed?jsonRes({error:'offline'},false,503):jsonRes({data:[],has_rules:true});
+      return jsonRes({data:[]});
+    });
+    render(<ScaleModule activeOrg={{company_id:companyId,role:'manager',companies:{id:companyId,name:'Demo'}}} initialSection="conflicts" />);
+    expect(await screen.findByText('Não foi possível verificar os conflitos.')).toBeTruthy();
+    expect(screen.queryByText(/Nenhum conflito detectado/)).toBeNull();
+    failed=false;
+    fireEvent.click(screen.getByRole('button',{name:'Tentar novamente'}));
+    expect(await screen.findByText(/Nenhum conflito detectado nesta consulta/)).toBeTruthy();
+  });
   it('opens a read-only swap review and never posts a substitution', async () => {
     mockApiFetch.mockImplementation((path: string) => {
       if(path.startsWith('/org/units')) return jsonRes({data:[unitA]});

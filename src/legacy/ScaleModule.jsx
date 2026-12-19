@@ -380,7 +380,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         {tab === 'agenda' && <AgendaTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} companyId={companyId} setShowAddShift={setShowAddShift} onPlan={() => setTab('planning')} />}
         {tab === 'shifts' && <ShiftsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} />}
         {tab === 'rules' && <RulesTab key={selectedUnit + ':' + dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
-        {tab === 'conflicts' && <ConflictsTab selectedUnit={selectedUnit} />}
+        {tab === 'conflicts' && <ConflictsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} />}
         {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
         {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
         {tab === 'versions' && <VersionsTab key={selectedUnit} selectedUnit={selectedUnit} />}
@@ -389,7 +389,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
 
       {showAddShift && <AddShiftModal key={selectedUnit} timezone={unitTimezone} selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowAddShift(false)} onSaved={() => { setShowAddShift(false); setError(''); refreshData(); }} />}
       {showAddEmployee && <AddEmployeeModal companyId={companyId} unitId={selectedUnit} onClose={() => setShowAddEmployee(false)} onSaved={() => { setShowAddEmployee(false); refreshData(); }} />}
-      {showAddRequest && <AddRequestModal companyId={companyId} unitId={selectedUnit} onClose={() => setShowAddRequest(false)} onSaved={() => { setShowAddRequest(false); refreshData(); }} />}
+      {showAddRequest && <AddRequestModal key={selectedUnit} timezone={unitTimezone} companyId={companyId} unitId={selectedUnit} onClose={() => setShowAddRequest(false)} onSaved={() => { setShowAddRequest(false); refreshData(); }} />}
       {showRules && <RulesModal selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowRules(false)} onSaved={() => { setShowRules(false); refreshData(); }} />}
       <Dialog open={Boolean(deleteUnitTarget)} onOpenChange={(open) => { if (!open && !deletingUnit) { setDeleteUnitTarget(null); setDeleteUnitError(''); } }}>
         <DialogContent className="sm:max-w-md">
@@ -667,20 +667,26 @@ function RulesTab({ selectedUnit, companyId, setShowRules }) {
 
 function ConflictsTab({ selectedUnit }) {
   const [conflicts, setConflicts] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setConflicts(null); setError(false);
     try {
       const res = await apiFetch(`/scale/conflicts?unit_id=${selectedUnit}`);
-      if (res.ok) setConflicts(await res.json());
-    } catch { /* ignore */ }
+      if (!res.ok) throw new Error();
+      const result=await res.json();
+      if (!Array.isArray(result?.data)) throw new Error();
+      setConflicts(result);
+    } catch { setError(true); }
     finally { setLoading(false); }
   }, [selectedUnit]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
   if (loading) return <p className="loading-text">Verificando...</p>;
+
+  if (error) return <div role="alert" className="space-y-2"><p>Não foi possível verificar os conflitos.</p><Button variant="outline" onClick={loadData}>Tentar novamente</Button></div>;
 
   return (
     <div className="module-content">
@@ -703,7 +709,7 @@ function ConflictsTab({ selectedUnit }) {
           ))}
         </div>
       ) : conflicts?.data?.length === 0 ? (
-        <p className="empty-state">Nenhum conflito detectado.</p>
+        <p className="empty-state">Nenhum conflito detectado nesta consulta. Revise a semana no planejamento antes de publicar.</p>
       ) : <p className="empty-state">Verificando conflitos...</p>}
     </div>
   );
@@ -1136,7 +1142,7 @@ function AddEmployeeModal({ companyId, unitId, onClose, onSaved }) {
   </form></Modal>;
 }
 
-function AddRequestModal({ companyId, unitId, onClose, onSaved }) {
+function AddRequestModal({ companyId, unitId, timezone, onClose, onSaved }) {
   const [employees, setEmployees] = useState(null);
   const [employeeId, setEmployeeId] = useState('');
   const [requestType, setRequestType] = useState('time_off');
@@ -1158,18 +1164,23 @@ function AddRequestModal({ companyId, unitId, onClose, onSaved }) {
     setLoading(true); setError('');
     try {
       if (!employeeId) throw new Error('Selecione o funcionário');
-      const res = await apiFetch('/scale/requests', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: unitId, requester_employee_id: employeeId, request_type: requestType, requested_starts_at: startsAt || null, requested_ends_at: endsAt || null, reason: reason || null }) });
-      if (!res.ok) throw new Error();
+      const needsPeriod = requestType === 'time_off' || requestType === 'unavailability';
+      if ((needsPeriod || startsAt || endsAt) && (!startsAt || !endsAt)) throw new Error('Informe início e fim da solicitação.');
+      const start = startsAt ? fromZonedTime(startsAt,timezone).toISOString() : null;
+      const end = endsAt ? fromZonedTime(endsAt,timezone).toISOString() : null;
+      if (start && end && Date.parse(end) <= Date.parse(start)) throw new Error('O fim deve ser posterior ao início.');
+      const res = await apiFetch('/scale/requests', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: unitId, requester_employee_id: employeeId, request_type: requestType, requested_starts_at: start, requested_ends_at: end, reason: reason || null }) });
+      if (!res.ok) {const body=await res.json().catch(()=>({})); throw new Error(body.error || 'Não foi possível enviar.');}
       onSaved();
-    } catch { setError('Não foi possível enviar.'); }
+    } catch (err) { setError(err instanceof Error?err.message:'Não foi possível enviar.'); }
     finally { setLoading(false); }
   }
 
   return <Modal title="Nova solicitação" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
-    <label>Funcionário<select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="">Selecione...</option>{employees?.map((emp) => <option key={emp.id} value={emp.id}>{emp.display_name}</option>)}</select></label>
+    <label>Funcionário<select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="">Selecione...</option>{employees?.filter(emp=>emp.active).map((emp) => <option key={emp.id} value={emp.id}>{emp.display_name}</option>)}</select></label>
     <label>Tipo<select value={requestType} onChange={(e) => setRequestType(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="time_off">Folga</option><option value="swap">Troca</option><option value="unavailability">Indisponibilidade</option><option value="correction">Correção</option></select></label>
-    <label>Início (opcional)<input value={startsAt} onChange={(e) => setStartsAt(e.target.value)} type="datetime-local" /></label>
-    <label>Fim (opcional)<input value={endsAt} onChange={(e) => setEndsAt(e.target.value)} type="datetime-local" /></label>
+    <label>Início · {timezone}<input required={requestType==='time_off'||requestType==='unavailability'||!!endsAt} value={startsAt} onChange={(e) => setStartsAt(e.target.value)} type="datetime-local" /></label>
+    <label>Fim · {timezone}<input required={requestType==='time_off'||requestType==='unavailability'||!!startsAt} value={endsAt} onChange={(e) => setEndsAt(e.target.value)} type="datetime-local" /></label>
     <label>Motivo (opcional)<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex: Motivo pessoal" /></label>
     {error && <div className="auth-error">{error}</div>}
     <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Enviando...' : 'Enviar'}</Button>
@@ -1216,7 +1227,7 @@ function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
     <label>Pausa intrajornada mínima (minutos)<input type="number" value={minIntra} onChange={(e) => setMinIntra(e.target.value)} /></label>
     <label>Repouso semanal (minutos)<input type="number" value={weeklyRest} onChange={(e) => setWeeklyRest(e.target.value)} /></label>
     <label>Dia de repouso<select value={restDay} onChange={(e) => setRestDay(e.target.value)} className="admin-select" style={{ height: 40 }}>{REST_DAY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-    <label>Cobertura mínima<input type="number" value={minCoverage} onChange={(e) => setMinCoverage(e.target.value)} min="1" /></label>
+    <label>Cobertura mínima<input type="number" value={minCoverage} onChange={(e) => setMinCoverage(e.target.value)} min="0" /></label>
     <label>Fonte<select value={source} onChange={(e) => setSource(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="lei">Lei</option><option value="acordo_coletivo">Acordo coletivo</option><option value="contrato">Contrato</option><option value="costume">Costume</option></select></label>
     <label>Vigência desde<input required type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></label>
     <label>Vigência até (opcional)<input min={effectiveFrom} type="date" value={effectiveTo} onChange={(e) => setEffectiveTo(e.target.value)} /></label>

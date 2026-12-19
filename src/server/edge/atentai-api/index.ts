@@ -811,6 +811,12 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     const requesterEmployeeId = getString(body.requester_employee_id, "requester_employee_id", 64);
     const requestType = getString(body.request_type, "request_type", 20);
     if (!["time_off", "swap", "unavailability", "correction"].includes(requestType)) return badRequest("Invalid request type");
+    const start=body.requested_starts_at??null,end=body.requested_ends_at??null;
+    const needsPeriod=requestType==="time_off"||requestType==="unavailability";
+    const validInstant=(v:unknown)=>typeof v==="string"&&/(?:Z|[+-]\d{2}:\d{2})$/i.test(v)&&Number.isFinite(Date.parse(v));
+    if(needsPeriod||start!==null||end!==null){
+      if(!validInstant(start)||!validInstant(end)||Date.parse(end)<=Date.parse(start))return badRequest("Informe início e fim válidos, com fuso horário explícito.");
+    }
     const payload = { company_id: companyId, unit_id: unitId, requester_employee_id: requesterEmployeeId, target_shift_id: body.target_shift_id ?? null, request_type: requestType, requested_starts_at: body.requested_starts_at ?? null, requested_ends_at: body.requested_ends_at ?? null, reason: body.reason ?? null };
     const { data, error } = await context.client.from("scale_shift_requests").insert(payload).select("id, company_id, unit_id, requester_employee_id, target_shift_id, request_type, requested_starts_at, requested_ends_at, reason, status, created_at").maybeSingle();
     if (error) throw error;
@@ -1262,16 +1268,18 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   if (req.method === "GET" && path === "/scale/conflicts") {
     const unitId = url.searchParams.get("unit_id");
     if (!unitId) return badRequest("unit_id is required");
-    const { data: shifts } = await context.client.from("scale_shifts").select("id, employee_id, starts_at, ends_at, break_minutes, status, scale_employees(display_name)").eq("unit_id", unitId).order("starts_at");
-    const { data: rules } = await context.client.from("scale_rules").select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, weekly_rest_minutes, rest_day").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
+    const { data: shifts, error:shiftError } = await context.client.from("scale_shifts").select("id, employee_id, starts_at, ends_at, break_minutes, status, scale_employees(display_name)").eq("unit_id", unitId).neq("status","cancelled").order("starts_at");
+    const { data: rules, error:ruleError } = await context.client.from("scale_rules").select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, weekly_rest_minutes, rest_day").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
+    if(shiftError||ruleError||!Array.isArray(shifts)||shifts.length>=1000)return response({error:"Não foi possível verificar todos os turnos e regras."},503);
     const conflicts: Record<string, unknown>[] = [];
-    const shiftList = shifts ?? [];
+    const shiftList = shifts.filter(s=>s.status!=="cancelled");
     const hasRules = !!rules;
     for (let i = 0; i < shiftList.length; i++) {
       const s = shiftList[i] as any;
       const start = new Date(s.starts_at);
       const end = new Date(s.ends_at);
       const durationMin = (end.getTime() - start.getTime()) / 60000;
+      const workedMin = durationMin - s.break_minutes;
       // Overlap with same employee
       for (let j = i + 1; j < shiftList.length; j++) {
         const o = shiftList[j] as any;
@@ -1284,14 +1292,14 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
         // Min rest between shifts
         if (hasRules && rules.min_rest_minutes > 0) {
           const restMin = (oStart.getTime() - end.getTime()) / 60000;
-          if (restMin > 0 && restMin < rules.min_rest_minutes) {
+          if (restMin >= 0 && restMin < rules.min_rest_minutes) {
             conflicts.push({ shift_id: o.id, type: "insufficient_rest", detail: `Intervalo entre jornadas (${Math.round(restMin)}min) menor que o mínimo configurado (${rules.min_rest_minutes}min)`, severity: "warning" });
           }
         }
       }
       // Daily max
-      if (hasRules && rules.daily_max_minutes > 0 && durationMin > rules.daily_max_minutes) {
-        conflicts.push({ shift_id: s.id, type: "daily_max_exceeded", detail: `Jornada diária (${Math.round(durationMin)}min) excede o máximo configurado (${rules.daily_max_minutes}min)`, severity: "warning" });
+      if (hasRules && rules.daily_max_minutes > 0 && workedMin > rules.daily_max_minutes) {
+        conflicts.push({ shift_id: s.id, type: "daily_max_exceeded", detail: `Jornada diária líquida (${Math.round(workedMin)}min) excede o máximo configurado (${rules.daily_max_minutes}min)`, severity: "warning" });
       }
       // Break check
       if (hasRules && rules.min_intrajourney_break_minutes > 0 && durationMin > 360 && s.break_minutes < rules.min_intrajourney_break_minutes) {
@@ -1392,7 +1400,8 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   if (req.method === "GET" && path === "/scale/rule-versions") {
     const unitId = url.searchParams.get("unit_id");
     if (!unitId) return badRequest("unit_id is required");
-    const { data: currentRule } = await context.client.from("scale_rules").select("id").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
+    const { data: currentRule, error:ruleError } = await context.client.from("scale_rules").select("id").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
+    if(ruleError)return response({error:"Não foi possível consultar o histórico de regras."},503);
     if (!currentRule) return response({ data: [] });
     const { data, error } = await context.client.from("scale_rule_versions").select("id, version_number, daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, weekly_rest_minutes, rest_day, min_coverage, source, effective_from, effective_to, notes, archived_at").eq("rule_id", currentRule.id).order("version_number", { ascending: false });
     if (error) throw error;
