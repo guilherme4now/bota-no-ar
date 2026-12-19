@@ -16,6 +16,7 @@ import { scaleOverviewMetrics, readOverviewList } from '@/lib/scale/scale-overvi
 import { reviewSwapCandidates } from '@/lib/scale/swap-review';
 import { addDays, format, parseISO, startOfWeek } from 'date-fns';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
+import { manualShiftIssue } from '@/lib/scale/manual-validation';
 import { validSection } from '@/lib/module-destinations';
 const AgentModule = lazy(() => import('./AgentModule'));
 
@@ -109,7 +110,6 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const [showAddShift, setShowAddShift] = useState(false);
   const [showAddEmployee, setShowAddEmployee] = useState(false);
   const [showAddRequest, setShowAddRequest] = useState(false);
-  const [showPublish, setShowPublish] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [scaleChatPrompt, setScaleChatPrompt] = useState('');
@@ -377,20 +377,19 @@ export default function ScaleModule({ activeOrg, initialSection }) {
             <details className="rounded-xl border border-border bg-card px-4 py-2"><summary className="cursor-pointer py-3 text-sm font-medium"><ShieldCheck className="inline size-4 mr-2 text-primary" aria-hidden="true" /> Legislação, sindicato e atualizações</summary><ScaleLegalUpdatePanel /></details>
           </div>
         )}
-        {tab === 'agenda' && <AgendaTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}
-        {tab === 'shifts' && <ShiftsTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} />}
-        {tab === 'rules' && <RulesTab selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
+        {tab === 'agenda' && <AgendaTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} companyId={companyId} setShowAddShift={setShowAddShift} onPlan={() => setTab('planning')} />}
+        {tab === 'shifts' && <ShiftsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} />}
+        {tab === 'rules' && <RulesTab key={selectedUnit + ':' + dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
         {tab === 'conflicts' && <ConflictsTab selectedUnit={selectedUnit} />}
         {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
         {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
-        {tab === 'versions' && <VersionsTab selectedUnit={selectedUnit} />}
+        {tab === 'versions' && <VersionsTab key={selectedUnit} selectedUnit={selectedUnit} />}
         {tab === 'whatsapp' && <div className="space-y-4"><WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" /><RestReminderStatus key={selectedUnit} companyId={companyId} unitId={selectedUnit} /></div>}
       </>}
 
-      {showAddShift && <AddShiftModal selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowAddShift(false)} onSaved={() => { setShowAddShift(false); setError(''); refreshData(); }} />}
+      {showAddShift && <AddShiftModal key={selectedUnit} timezone={unitTimezone} selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowAddShift(false)} onSaved={() => { setShowAddShift(false); setError(''); refreshData(); }} />}
       {showAddEmployee && <AddEmployeeModal companyId={companyId} unitId={selectedUnit} onClose={() => setShowAddEmployee(false)} onSaved={() => { setShowAddEmployee(false); refreshData(); }} />}
       {showAddRequest && <AddRequestModal companyId={companyId} unitId={selectedUnit} onClose={() => setShowAddRequest(false)} onSaved={() => { setShowAddRequest(false); refreshData(); }} />}
-      {showPublish && <PublishModal unitId={selectedUnit} companyId={companyId} onClose={() => setShowPublish(false)} onSaved={() => { setShowPublish(false); setError(''); refreshData(); }} />}
       {showRules && <RulesModal selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowRules(false)} onSaved={() => { setShowRules(false); refreshData(); }} />}
       <Dialog open={Boolean(deleteUnitTarget)} onOpenChange={(open) => { if (!open && !deletingUnit) { setDeleteUnitTarget(null); setDeleteUnitError(''); } }}>
         <DialogContent className="sm:max-w-md">
@@ -493,7 +492,7 @@ function ScaleOverviewTab({ selectedUnit, timezone, onNavigate, onOpenSetup }) {
   );
 }
 
-function AgendaTab({ selectedUnit, timezone, setShowAddShift, setShowPublish }) {
+function AgendaTab({ selectedUnit, timezone, setShowAddShift, onPlan }) {
   const [shifts, setShifts] = useState(null);
   const [view, setView] = useState('week');
   const [offset, setOffset] = useState(0);
@@ -528,7 +527,7 @@ function AgendaTab({ selectedUnit, timezone, setShowAddShift, setShowPublish }) 
         <div><h3 className="text-lg font-semibold">Agenda da equipe</h3><p className="text-sm text-muted-foreground">Horário da unidade · {timezone}</p></div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" className="min-h-11" onClick={() => setShowAddShift(true)}>+ Turno</Button>
-          <Button className="min-h-11" disabled={loading || !!error} onClick={() => setShowPublish(true)}>Publicar</Button>
+          <Button className="min-h-11" disabled={loading || !!error} onClick={onPlan}>Planejar e publicar</Button>
         </div>
       </div>
       <div className="flex flex-wrap gap-2 items-center">
@@ -563,10 +562,10 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
   const [error, setError] = useState('');
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setError(''); setShifts(null);
     try {
       const res = await apiFetch(`/scale/shifts?unit_id=${selectedUnit}`);
-      if (res.ok) setShifts((await res.json()).data);
+      setShifts(await readOverviewList(res));
     } catch { setError('Erro ao carregar turnos.'); }
     finally { setLoading(false); }
   }, [selectedUnit]);
@@ -587,8 +586,8 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button size="sm" type="button" onClick={() => setShowAddShift(true)}>+ Novo turno</Button>
       </div>
-      {error && <p className="auth-error" role="alert">{error}</p>}
-      {loading && <p className="loading-text">Carregando...</p>}
+      {error && <div role="alert" className="space-y-2"><p className="auth-error">{error}</p><Button variant="outline" onClick={loadData}>Tentar novamente</Button></div>}
+      {loading && <p className="loading-text" role="status">Carregando...</p>}
       <div className="admin-list">
         {shifts?.map((s) => (
           <div key={s.id} className="admin-row">
@@ -608,24 +607,27 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
 function RulesTab({ selectedUnit, companyId, setShowRules }) {
   const [rules, setRules] = useState(null);
   const [versions, setVersions] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setError(''); setRules(null); setVersions(null);
     try {
       const [rulesRes, verRes] = await Promise.all([
         apiFetch(`/scale/rules?unit_id=${selectedUnit}`),
         apiFetch(`/scale/rule-versions?unit_id=${selectedUnit}`),
       ]);
-      if (rulesRes.ok) setRules((await rulesRes.json()).data);
-      if (verRes.ok) setVersions((await verRes.json()).data);
-    } catch { /* ignore */ }
+      if (!rulesRes.ok || !verRes.ok) throw new Error();
+      setRules((await rulesRes.json()).data);
+      setVersions((await verRes.json()).data);
+    } catch { setError('Não foi possível consultar as regras e o histórico.'); }
     finally { setLoading(false); }
   }, [selectedUnit]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
   if (loading) return <p className="loading-text">Carregando...</p>;
+  if(error)return <div role="alert" className="space-y-2"><p>{error}</p><Button variant="outline" onClick={loadData}>Tentar novamente</Button></div>;
   if (!rules) return <div className="space-y-3"><p className="empty-state">Regras da jornada incompletas — revisão necessária.</p><Button size="sm" type="button" onClick={() => setShowRules(true)}>Configurar regras</Button></div>;
 
   return (
@@ -633,7 +635,7 @@ function RulesTab({ selectedUnit, companyId, setShowRules }) {
       <div className="bolso-section space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="section-h3 m-0">Regras atuais (versão {rules.version_number})</h3>
-          <Button variant="outline" size="sm" type="button" onClick={() => setShowRules(true)}>Editar regras</Button>
+          <span className="text-xs text-muted-foreground">Edição com histórico requer atualização segura</span>
         </div>
         <div className="admin-list">
           <div className="admin-row"><div><span className="row-title">Jornada diária máxima</span><span className="row-sub">{formatDuration(rules.daily_max_minutes)}</span></div></div>
@@ -945,15 +947,6 @@ function VersionsTab({ selectedUnit }) {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  async function handleCancel(id) {
-    const reason = prompt('Motivo do cancelamento?');
-    if (!reason) return;
-    try {
-      await apiFetch('/scale/versions/cancel', { method: 'POST', body: JSON.stringify({ version_id: id, reason }) });
-      loadData();
-    } catch { /* ignore */ }
-  }
-
   return (
     <div className="module-content">
       {loading && <p className="loading-text">Carregando...</p>}
@@ -964,7 +957,7 @@ function VersionsTab({ selectedUnit }) {
               <span className="row-title">{v.version_label}</span>
               <span className="row-sub">{formatDateShort(v.period_start)} a {formatDateShort(v.period_end)} · Publicada em {new Date(v.published_at).toLocaleString('pt-BR')}{v.cancelled_at ? ` · Cancelada: ${v.cancel_reason}` : ''}</span>
             </div>
-            {!v.cancelled_at && <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleCancel(v.id)}>Cancelar versão</Button>}
+            {!v.cancelled_at && <span className="text-xs text-muted-foreground">Cancelamento integral ainda indisponível</span>}
           </div>
         ))}
         {versions?.length === 0 && <p className="empty-state">Nenhuma versão publicada ainda.</p>}
@@ -1073,7 +1066,7 @@ function Modal({ title, children, onClose }) {
 
 function IconTrash() { return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6" /></svg>; }
 
-function AddShiftModal({ selectedUnit, companyId, onClose, onSaved }) {
+function AddShiftModal({ selectedUnit, companyId, timezone, onClose, onSaved }) {
   const [employees, setEmployees] = useState(null);
   const [employeeId, setEmployeeId] = useState('');
   const [startsAt, setStartsAt] = useState('');
@@ -1083,31 +1076,39 @@ function AddShiftModal({ selectedUnit, companyId, onClose, onSaved }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let current = true;
     (async () => {
-      const res = await apiFetch(`/scale/employees?unit_id=${selectedUnit}`);
-      if (res.ok) setEmployees((await res.json()).data);
+      try {
+        const rows = await readOverviewList(await apiFetch(`/scale/employees?unit_id=${selectedUnit}`));
+        if (current) setEmployees(rows.filter(emp => emp.active === true));
+      } catch { if(current) setError('Não foi possível carregar os funcionários ativos. Feche e tente novamente.'); }
     })();
+    return () => { current = false; };
   }, [selectedUnit]);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setLoading(true); setError('');
     try {
-      if (!employeeId || !startsAt || !endsAt) throw new Error('Preencha todos os campos');
-      const res = await apiFetch('/scale/shifts', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: selectedUnit, employee_id: employeeId, starts_at: startsAt, ends_at: endsAt, break_minutes: Number(breakMinutes) }) });
-      if (!res.ok) throw new Error();
+      if (!employees?.some(emp => emp.id === employeeId) || !startsAt || !endsAt) throw new Error('Selecione um funcionário ativo e informe início e fim.');
+      const start = fromZonedTime(startsAt, timezone).toISOString(), end = fromZonedTime(endsAt, timezone).toISOString();
+      const issue = manualShiftIssue(start, end, Number(breakMinutes));
+      if (issue) throw new Error(issue);
+      const res = await apiFetch('/scale/shifts', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: selectedUnit, employee_id: employeeId, starts_at: start, ends_at: end, break_minutes: Number(breakMinutes) }) });
+      if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'Não foi possível criar o turno.'); }
       onSaved();
-    } catch { setError('Não foi possível criar o turno. Verifique conflitos de horário.'); }
+    } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível criar o turno.'); }
     finally { setLoading(false); }
   }
 
   return <Modal title="Novo turno" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
+    <p className="text-sm text-muted-foreground">Rascunho avulso · horário da unidade ({timezone}). Este rascunho não será publicado. Para editar e publicar uma escala semanal, use Planejar escala.</p>
     <label>Funcionário<select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="">Selecione...</option>{employees?.map((emp) => <option key={emp.id} value={emp.id}>{emp.display_name}</option>)}</select></label>
     <label>Início<input value={startsAt} onChange={(e) => setStartsAt(e.target.value)} type="datetime-local" /></label>
     <label>Fim<input value={endsAt} onChange={(e) => setEndsAt(e.target.value)} type="datetime-local" /></label>
     <label>Pausa (minutos)<input value={breakMinutes} onChange={(e) => setBreakMinutes(e.target.value)} type="number" min="0" max="1440" /></label>
     {error && <div className="auth-error">{error}</div>}
-    <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar'}</Button>
+    <Button variant="outline" className="auth-submit" disabled={loading || !employees?.length}>{loading ? 'Salvando...' : 'Salvar'}</Button>
   </form></Modal>;
 }
 
@@ -1175,35 +1176,6 @@ function AddRequestModal({ companyId, unitId, onClose, onSaved }) {
   </form></Modal>;
 }
 
-function PublishModal({ unitId, companyId, onClose, onSaved }) {
-  const [start, setStart] = useState('');
-  const [end, setEnd] = useState('');
-  const [label, setLabel] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setLoading(true); setError('');
-    try {
-      if (!start || !end) throw new Error('Informe o período');
-      if (end < start) throw new Error('A data final não pode ser anterior à inicial.');
-      const res = await apiFetch('/scale/versions/publish', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: unitId, period_start: start, period_end: end, version_label: label || undefined }) });
-      if (!res.ok) throw new Error();
-      onSaved();
-    } catch { setError('Não foi possível publicar. Verifique as regras e conflitos antes.'); }
-    finally { setLoading(false); }
-  }
-
-  return <Modal title="Publicar escala" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
-    <label>Início do período<input value={start} onChange={(e) => setStart(e.target.value)} type="date" /></label>
-    <label>Fim do período<input value={end} min={start} onChange={(e) => setEnd(e.target.value)} type="date" /></label>
-    <label>Rótulo (opcional)<input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex: Escala novembro" /></label>
-    {error && <div className="auth-error">{error}</div>}
-    <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Publicando...' : 'Publicar'}</Button>
-  </form></Modal>;
-}
-
 function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
   const [dailyMax, setDailyMax] = useState(504);
   const [weeklyMax, setWeeklyMax] = useState(2520);
@@ -1231,9 +1203,9 @@ function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
         source, effective_from: effectiveFrom, effective_to: effectiveTo || null,
         notes: notes || undefined,
       }) });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {const body=await res.json().catch(()=>({})); throw new Error(body.error || 'Não foi possível salvar as regras.');}
       onSaved();
-    } catch { setError('Não foi possível salvar as regras.'); }
+    } catch (err) { setError(err instanceof Error?err.message:'Não foi possível salvar as regras.'); }
     finally { setLoading(false); }
   }
 
@@ -1246,8 +1218,8 @@ function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
     <label>Dia de repouso<select value={restDay} onChange={(e) => setRestDay(e.target.value)} className="admin-select" style={{ height: 40 }}>{REST_DAY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
     <label>Cobertura mínima<input type="number" value={minCoverage} onChange={(e) => setMinCoverage(e.target.value)} min="1" /></label>
     <label>Fonte<select value={source} onChange={(e) => setSource(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="lei">Lei</option><option value="acordo_coletivo">Acordo coletivo</option><option value="contrato">Contrato</option><option value="costume">Costume</option></select></label>
-    <label>Vigência desde<input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></label>
-    <label>Vigência até (opcional)<input type="date" value={effectiveTo} onChange={(e) => setEffectiveTo(e.target.value)} /></label>
+    <label>Vigência desde<input required type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></label>
+    <label>Vigência até (opcional)<input min={effectiveFrom} type="date" value={effectiveTo} onChange={(e) => setEffectiveTo(e.target.value)} /></label>
     <label>Observações (opcional)<input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Ex: Baseado no acordo coletivo 2026" /></label>
     {error && <div className="auth-error">{error}</div>}
     <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar regras'}</Button>

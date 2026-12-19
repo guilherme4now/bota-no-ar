@@ -466,8 +466,8 @@ export async function buildSmartSwapAdviceForAgent(
       },
     };
 
-    const proposals = findSmartDayOffSwaps(targetAssignment, assignments, context);
-    const blocked = findEligibleSubstitutes(targetAssignment, assignments, context);
+    const proposals = findSmartDayOffSwaps(targetAssignment, assignments, context, true);
+    const blocked = findEligibleSubstitutes(targetAssignment, assignments, context, true);
     const targetName = employees.find((e) => e.id === targetAssignment.employee_id)?.display_name || 'Colaborador';
     const summary = formatSmartSwapSummary(proposals, blocked);
 
