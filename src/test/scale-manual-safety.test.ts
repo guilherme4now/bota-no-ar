@@ -1,0 +1,97 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const mock = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), getUser: vi.fn() }));
+vi.mock("../server/edge/_shim", () => ({
+  Deno: { env: { get: () => "test" } },
+  createClient: () => ({ from: mock.from, rpc: mock.rpc, auth: { getUser: mock.getUser } }),
+}));
+import { handler } from "../server/edge/atentai-api/index";
+import { ruleInputSchema } from "../lib/scale/rule-input";
+import { manualShiftIssue } from "../lib/scale/manual-validation";
+
+const payload = {
+  company_id: "company",
+  unit_id: "unit",
+  employee_id: "employee",
+  starts_at: "2026-12-21T11:00:00Z",
+  ends_at: "2026-12-21T20:00:00Z",
+  break_minutes: 60,
+};
+const rule = {
+  company_id: "company",
+  unit_id: "unit",
+  daily_max_minutes: 480,
+  weekly_max_minutes: 2400,
+  min_rest_minutes: 660,
+  min_intrajourney_break_minutes: 60,
+  weekly_rest_minutes: 1440,
+  rest_day: "sabado_domingo",
+  min_coverage: 0,
+  source: "contrato",
+  effective_from: "2026-12-21",
+  effective_to: null,
+};
+const post = (path: string, body: object) =>
+  handler(
+    new Request("https://test.invalid/atentai-api" + path, {
+      method: "POST",
+      headers: { Authorization: "Bearer test" },
+      body: JSON.stringify(body),
+    }),
+  );
+beforeEach(() => {
+  vi.resetAllMocks();
+  mock.getUser.mockResolvedValue({ data: { user: { id: "manager" } }, error: null });
+  mock.rpc.mockResolvedValue({ data: true, error: null });
+});
+describe("Proteções da API de escala", () => {
+  it.each(["/scale/publications", "/scale/versions/publish", "/scale/versions/cancel"])(
+    "bloqueia caminho legado sem gravar: %s",
+    async (path) => {
+      expect((await post(path, {})).status).toBe(409);
+      expect(mock.from).not.toHaveBeenCalled();
+      expect(mock.rpc).not.toHaveBeenCalled();
+    },
+  );
+  it("recusa pausa inválida antes de qualquer escrita", async () => {
+    expect((await post("/scale/shifts", { ...payload, break_minutes: 540 })).status).toBe(400);
+    expect(mock.from).not.toHaveBeenCalled();
+  });
+  it("recusa funcionário inativo ou de outra unidade", async () => {
+    const chain = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+    };
+    mock.from.mockReturnValue(chain);
+    expect((await post("/scale/shifts", payload)).status).toBe(400);
+    expect(chain.eq).toHaveBeenCalledWith("active", true);
+    expect(chain.eq).toHaveBeenCalledWith("unit_id", "unit");
+  });
+  it("recusa usuário sem permissão antes de consultar dados", async () => {
+    mock.rpc.mockResolvedValue({ data: false });
+    expect((await post("/scale/shifts", payload)).status).toBe(403);
+    expect(mock.from).not.toHaveBeenCalled();
+  });
+  it("aceita o identificador sábado/domingo, fim nulo e cobertura zero na validação", () => {
+    expect(ruleInputSchema.parse(rule).min_coverage).toBe(0);
+    expect(ruleInputSchema.safeParse({ ...rule, effective_to: "2026-12-20" }).success).toBe(false);
+    expect(ruleInputSchema.safeParse({ ...rule, daily_max_minutes: -1 }).success).toBe(false);
+  });
+  it("preserva regra atual quando falta a transação de versão", async () => {
+    const chain = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: { id: "current" }, error: null }),
+      update: vi.fn(),
+      insert: vi.fn(),
+    };
+    mock.from.mockReturnValue(chain);
+    expect((await post("/scale/rules", rule)).status).toBe(409);
+    expect(chain.update).not.toHaveBeenCalled();
+    expect(chain.insert).not.toHaveBeenCalled();
+  });
+  it("valida turno que cruza meia-noite sem confundir duração e pausa", () => {
+    expect(manualShiftIssue("2026-12-21T23:00:00Z", "2026-12-22T07:00:00Z", 60)).toBeNull();
+    expect(manualShiftIssue(payload.ends_at, payload.starts_at, 60)).not.toBeNull();
+  });
+});

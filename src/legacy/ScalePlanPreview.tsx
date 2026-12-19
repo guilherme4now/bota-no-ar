@@ -1227,9 +1227,9 @@ export default function ScalePlanPreview({
               const target =
                 scheduledOnDate.find((a) => a.employee_id === coverEmpId) || scheduledOnDate[0] || null;
               const targetShift = target ? c.answers.shifts.find((s) => s.id === target.shift_id) : null;
-              const substitutes = target ? findEligibleSubstitutes(target, summary.assignments, c) : [];
+              const substitutes = target ? findEligibleSubstitutes(target, summary.assignments, c, true) : [];
               const smartSwaps = target
-                ? findSmartDayOffSwaps(target, summary.assignments, c).filter((p) => p.kind === 'day_off_swap')
+                ? findSmartDayOffSwaps(target, summary.assignments, c, true).filter((p) => p.kind === 'day_off_swap')
                 : [];
               return (
                 <div className="space-y-3">
@@ -1284,7 +1284,7 @@ export default function ScalePlanPreview({
                   {target && targetShift && smartSwaps.length > 0 && (
                     <div className="space-y-2">
                       <span className="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        Trocas inteligentes de folga (0h extras · 100% CLT):
+                        Trocas de folga sem horas extras na simulação:
                       </span>
                       <div className="divide-y divide-border rounded-xl border border-emerald-500/30 bg-emerald-500/5 max-h-48 overflow-y-auto">
                         {smartSwaps.map((prop) => (
