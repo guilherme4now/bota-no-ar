@@ -124,10 +124,24 @@ export function analyzePlan(assignments:PlanAssignment[],monday:string,c:Plannin
  for(const e of employees){const rows=assignments.filter(a=>a.employee_id===e.id).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));const days=new Set(rows.map(a=>a.date));const limits=employeeEffectiveLimits(e.id,dates,c,weekIndex);const required=limits.requiredWorkdays;const maxWeekly=limits.maxWeeklyMinutes;const maxStreak=limits.maxStreak;
   if(limits.flexibleWorkdays){if(days.size>required||rows.length!==days.size)issues.push(`${e.display_name}: o modelo permite no máximo ${required} dia(s) de trabalho nesta semana.`);}
   else if(days.size!==required||rows.length!==required)issues.push(`${e.display_name}: o modelo exige ${required} dia(s) de trabalho nesta semana, considerando férias, ausências aprovadas, datas fechadas e o regime do colaborador.`);
-  const workedWeekly=rows.reduce((n,a)=>n+netMinutes(a),0);
+  // Standalone live shifts cannot be silently merged into this weekly snapshot.
+  // Count their hours for diagnostic purposes, but require reconciliation before publishing.
+  const existing=c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled');
+  const existingWeek=existing.filter(s=>dates.includes(formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')));
+  if(existingWeek.length)issues.push(`${e.display_name}: há turno existente nesta semana. Resolva os turnos avulsos antes de confirmar o planejamento.`);
+  const workedWeekly=[...rows,...existingWeek].reduce((n,a)=>n+netMinutes(a),0);
   if(workedWeekly>maxWeekly)issues.push(`${e.display_name}: está escalado(a) para ${formatPlanHM(workedWeekly)}, mas sua jornada é de ${formatPlanHM(maxWeekly)} (carga semanal excedida).`);
   for(let i=1;i<rows.length;i++){const prev=rows[i-1];if(prev&&(Date.parse(rows[i]?.starts_at || prev.ends_at)-Date.parse(prev.ends_at))/60000<limits.minRestMinutes)issues.push(`${e.display_name}: descanso entre jornadas insuficiente.`);}
-  const history=[...rows,...c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled')].sort((a,b)=>a.starts_at.localeCompare(b.starts_at));let consecutive=0;let last='';let intersectsWeek=false;for(const s of history){const d=formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd');if(d===last)continue;const adjacent=last&&d===format(addDays(parseISO(last),1),'yyyy-MM-dd');consecutive=adjacent?consecutive+1:1;intersectsWeek=Boolean(adjacent&&intersectsWeek)||dates.includes(d);if(consecutive>maxStreak&&intersectsWeek)issues.push(`${e.display_name}: sequência superior a ${maxStreak} dias consecutivos.`);last=d;}
+  const history=[...rows,...existing].sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at));
+  const proposed=new Set<ExistingShift|PlanAssignment>(rows);
+  for(let i=1;i<history.length;i++){
+   const previous=history[i-1]!,current=history[i]!;
+   if(!proposed.has(previous)&&!proposed.has(current))continue;
+   const prevDate=formatInTimeZone(previous.starts_at,c.timezone,'yyyy-MM-dd'),currDate=formatInTimeZone(current.starts_at,c.timezone,'yyyy-MM-dd');
+   const dayDiff=Math.round((Date.parse(currDate+'T12:00:00Z')-Date.parse(prevDate+'T12:00:00Z'))/86400000);
+   if(dayDiff>=2&&(Date.parse(current.starts_at)-Date.parse(previous.ends_at))/60000<2100)issues.push(`${e.display_name}: descanso de 35h após folga insuficiente.`);
+  }
+let consecutive=0;let last='';let intersectsWeek=false;for(const s of history){const d=formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd');if(d===last)continue;const adjacent=last&&d===format(addDays(parseISO(last),1),'yyyy-MM-dd');consecutive=adjacent?consecutive+1:1;intersectsWeek=Boolean(adjacent&&intersectsWeek)||dates.includes(d);if(consecutive>maxStreak&&intersectsWeek)issues.push(`${e.display_name}: sequência superior a ${maxStreak} dias consecutivos.`);last=d;}
   const off=dates.map((d,i)=>days.has(d)||vacationOnDate(c.vacations||[],e.id,d)||approvedFullDayOff(c,e.id,d)?-1:i).filter(i=>i>=0);const p=c.answers.preferences[e.id];const requested=p&&(!p.start||(!p.end?false:p.start<=(dates[6]||monday)&&p.end>=(dates[0]||monday)))?p.days:[];preferences.push({employee_id:e.id,requested,off,met:!requested.length||(p?.mode==='pair'?requested.every(d=>off.includes(d)):requested.some(d=>off.includes(d)))});
   if(fixedRestDays(c.answers,e.id).some(d=>days.has(dates[d]||'')))issues.push(`${e.display_name}: folga fixa aprovada não respeitada.`);
   // Require at least one configured continuous weekly rest inside/between the local week boundaries.

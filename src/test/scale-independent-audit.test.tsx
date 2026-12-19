@@ -254,3 +254,38 @@ describe("Ausência e revisão de substituição", () => {
     ).toBe(true);
   });
 });
+
+describe("Auditoria de turnos existentes e descanso", () => {
+  it.each(["draft", "published"])("não aceita sexto dia avulso (%s) fora da contagem da proposta", (status) => {
+    const c = fixture();
+    const proposed = [...rows(c, emp, [0, 2, 3, 4, 5]), ...rows(c, other, [0, 1, 2, 3, 4])];
+    c.existing = [{ ...rows(c, emp, [6])[0]!, status }];
+    const result = analyzePlan(proposed, monday, c);
+    expect(result.issues.some(i => i.includes("turno existente"))).toBe(true);
+    expect(result.issues.some(i => i.includes("carga semanal excedida"))).toBe(true);
+  });
+  it("ignora turno avulso cancelado", () => {
+    const c = fixture();
+    c.existing = [{ ...rows(c, emp, [6])[0]!, status: "cancelled" }];
+    expect(analyzePlan([...rows(c, emp, [0, 2, 3, 4, 5]), ...rows(c, other, [0, 1, 2, 3, 4])], monday, c).issues).toEqual([]);
+  });
+  it("rejeita edição com folga intermediária de apenas 32 horas", () => {
+    const c = fixture();
+    const late = { ...c.answers.shifts[0]!, id: "44444444-4444-4444-8444-444444444444", start: "15:00", end: "00:00" };
+    c.answers.shifts.push(late);
+    c.answers.employee_shifts[emp]!.push(late.id);
+    c.answers.coverage.push(...weekDates(monday).map((_, day) => ({ day, shift_id: late.id, minimum: 0, ideal: 0 })));
+    const proposed = [makeAssignment(emp, late, monday, c.timezone), ...rows(c, emp, [2, 3, 4, 5]), ...rows(c, other, [0, 1, 2, 3, 4])];
+    expect(analyzePlan(proposed, monday, c).issues.some(i => i.includes("35h"))).toBe(true);
+  });
+  it("rejeita descanso inferior a 35h na virada para semana seguinte", () => {
+    const c = fixture();
+    const late = { ...c.answers.shifts[0]!, id: "44444444-4444-4444-8444-444444444444", start: "15:00", end: "00:00" };
+    c.answers.shifts.push(late);
+    c.answers.employee_shifts[emp]!.push(late.id);
+    c.answers.coverage.push(...weekDates(monday).map((_, day) => ({ day, shift_id: late.id, minimum: 0, ideal: 0 })));
+    const proposed = [...rows(c, emp, [0, 1, 2, 3]), makeAssignment(emp, late, weekDates(monday)[5]!, c.timezone), ...rows(c, other, [0, 1, 2, 3, 4])];
+    c.existing = [{ ...makeAssignment(emp, c.answers.shifts[0]!, "2026-12-28", c.timezone), status: "published" }];
+    expect(analyzePlan(proposed, monday, c).issues.some(i => i.includes("35h"))).toBe(true);
+  });
+});
