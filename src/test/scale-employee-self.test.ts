@@ -27,6 +27,7 @@ describe("Employee personal scale", () => {
     expect(mock.first.eq).toHaveBeenCalledWith("user_id", "user-a");
     expect(mock.first.eq).toHaveBeenCalledWith("company_id", "company-a");
     expect(mock.second.eq).toHaveBeenCalledWith("company_id", "company-a");
+    expect(mock.second.select).toHaveBeenCalledWith(expect.stringContaining("company_units!scale_shifts_unit_id_fkey(timezone)"));
     expect(mock.second.in).toHaveBeenCalledWith("employee_id", ["employee-a"]);
     expect(mock.second.in).toHaveBeenCalledWith("status", ["published", "pending_confirmation"]);
   });

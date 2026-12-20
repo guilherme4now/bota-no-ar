@@ -295,11 +295,11 @@ export default function ScalePlanPreview({
         </div>
 
         <div className="p-4 sm:p-5">
-          <span className="text-xs text-muted-foreground font-medium">Conformidade CLT</span>
+          <span className="text-xs text-muted-foreground font-medium">Verificação de regras</span>
           <div className="flex items-center gap-1.5 mt-2">
             {unionAudit.isCompliant && displayIssues.length === 0 ? (
               <span className="inline-flex items-center gap-1.5 text-primary font-semibold text-sm">
-                <ShieldCheck className="size-4 shrink-0" /> Sem conflitos
+                <ShieldCheck className="size-4 shrink-0" /> Sem alertas detectados
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-destructive font-semibold text-sm">
@@ -307,6 +307,7 @@ export default function ScalePlanPreview({
               </span>
             )}
           </div>
+          <small className="block text-[11px] text-muted-foreground mt-1">Não certifica conformidade trabalhista. Revise com o RH.</small>
           <button
             type="button"
             className="text-xs text-primary hover:underline block mt-1.5 text-left font-medium"
@@ -387,7 +388,7 @@ export default function ScalePlanPreview({
               Auditoria de Jornada e CLT (Escala 5x2)
             </h4>
             <span className="text-xs text-muted-foreground font-mono">
-              Score de Conformidade: {unionAudit.score}%
+              Resultado das verificações: {unionAudit.score}%
             </span>
           </div>
 

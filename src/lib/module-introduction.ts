@@ -1,4 +1,11 @@
 export type IntroModule='wallet'|'scale'|'protege';
+/** The scale introduction is an implementation guide for managers, not employees. */
+export function resolveIntroModule(view: string, role?: string | null): IntroModule | null {
+  if (view === 'bolso' || view === 'wallet') return 'wallet';
+  if (view === 'protege') return 'protege';
+  if (view === 'scale' && ['owner', 'admin', 'manager'].includes(role ?? '')) return 'scale';
+  return null;
+}
 export const introductionSteps=['welcome','preview','connect'] as const;
 export function canOpenIntroductionConnection(step:number,previewSeen:boolean):boolean {return step===2&&previewSeen;}
 export function shouldAutoOpenIntroduction(autoOpen:boolean,closed:boolean,loaded:boolean,completed:boolean):boolean {return autoOpen&&!closed&&loaded&&!completed;}

@@ -6,6 +6,7 @@ import ModuleIntroduction from './ModuleIntroduction';
 import WorkspaceCheckIn from './WorkspaceCheckIn';
 import WorkspaceSnapshot from './WorkspaceSnapshot';
 import { moduleAreas } from '@/lib/module-destinations';
+import { resolveIntroModule } from '@/lib/module-introduction';
 const AgentModule = lazy(() => import('./AgentModule'));
 const CONTEXTS = {
   wallet: { label: 'Atentai no Bolso', icon: Wallet, view: 'bolso', prompt: 'Me ajude a organizar meus gastos e assinaturas.' },
@@ -136,6 +137,7 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
   const current = available.includes(context) ? context : available[0];
   const displayName = profile?.display_name || profile?.email?.split('@')[0] || 'você';
   const manager = ['owner', 'admin', 'manager'].includes(activeMembership?.role);
+  const showIntroduction = Boolean(resolveIntroModule(current, activeMembership?.role));
   const [showAll, setShowAll] = useState(false);
   const guideKey = `atentai:quickstart:open:${userId || 'guest'}`;
   const [showGuide, setShowGuide] = useState(() => {
@@ -345,7 +347,7 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
               >
                 {showAll ? 'Recolher outros módulos' : 'Ver resumo dos outros módulos'}
               </Button>
-              {current !== 'nfse' && (
+              {showIntroduction && (
                 <ModuleIntroduction
                   key={`${userId}-${current}-${activeMembership?.company_id}`}
                   userId={userId}
@@ -371,7 +373,7 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
               </div>
             )}
           </section>
-        ) : current !== 'nfse' ? (
+        ) : showIntroduction ? (
           <ModuleIntroduction
             key={`${userId}-${current}-${activeMembership?.company_id}`}
             userId={userId}

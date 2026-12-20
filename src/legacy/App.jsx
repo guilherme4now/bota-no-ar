@@ -13,6 +13,7 @@ import AppSidebar from './AppSidebar';
 import HomeDashboard from './HomeDashboard';
 import WorkspaceSearch from './WorkspaceSearch';
 import { workspaceAreas } from '@/lib/module-destinations';
+import { resolveIntroModule } from '@/lib/module-introduction';
 import PasswordUpdateScreen from './PasswordUpdateScreen';
 import TokenBalanceModule, { LowBalanceAlert, useTokenBalance } from './TokenBalanceModule';
 
@@ -428,7 +429,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   if (profile?.is_platform_admin) { navItems.push({ label: 'Plataforma', icon: 'shield', view: 'platform-admin' }); }
   const canPublishNews = Boolean(profile?.is_platform_admin || (activeMembership && ['owner', 'admin'].includes(activeMembership.role)));
   const activeView = navItems.some((item) => item.view === view) ? view : 'home';
-  const introModule = activeView === 'bolso' ? 'wallet' : activeView === 'scale' ? 'scale' : activeView === 'protege' ? 'protege' : null;
+  const introModule = resolveIntroModule(activeView, activeMembership?.role);
 
   function handleNav(viewName, section) {
     setView(viewName);
@@ -445,6 +446,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   const mobileMenu = <button className="mobile-menu" onClick={() => setSidebarOpen((open) => !open)} aria-label={sidebarOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={sidebarOpen} aria-controls="workspace-sidebar"><Icon name="menu" size={22} /></button>;
   const [tourForceOpen, setTourForceOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  useEffect(() => { if (!introModule) setOnboardingOpen(false); }, [introModule]);
   const { balance: tokenBalance, loading: tokenLoading, reload: reloadTokens } = useTokenBalance();
 
   if (loadingProfile) return <div className="loading-screen"><Brand compact /><p>Carregando seu perfil...</p></div>;

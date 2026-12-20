@@ -19,7 +19,7 @@ export async function readEmployeeScale(
       .eq("company_id", companyId).in("requester_employee_id", employeeIds)
       .order("created_at", { ascending: false })
     : await client.from("scale_shifts")
-      .select("id, company_id, unit_id, employee_id, starts_at, ends_at, break_minutes, status, scale_employees(display_name), scale_shift_confirmations(response, message)")
+      .select("id, company_id, unit_id, employee_id, starts_at, ends_at, break_minutes, status, company_units!scale_shifts_unit_id_fkey(timezone), scale_employees(display_name), scale_shift_confirmations(response, message)")
       .eq("company_id", companyId).in("employee_id", employeeIds)
       .in("status", ["published", "pending_confirmation"])
       .order("starts_at", { ascending: false }).limit(50);

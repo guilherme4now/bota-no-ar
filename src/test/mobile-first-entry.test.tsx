@@ -4,7 +4,7 @@ import AppSidebar from "@/legacy/AppSidebar";
 import HomeDashboard from "@/legacy/HomeDashboard";
 
 vi.mock("@/legacy/WorkspaceSnapshot", () => ({ default: () => <div>Resumo</div> }));
-vi.mock("@/legacy/ModuleIntroduction", () => ({ default: () => null }));
+vi.mock("@/legacy/ModuleIntroduction", () => ({ default: () => <div>Apresentação do módulo</div> }));
 vi.mock("@/legacy/WorkspaceCheckIn", () => ({ default: () => null }));
 vi.mock("@/legacy/AgentModule", () => ({ default: () => <div>Assistente</div> }));
 
@@ -24,6 +24,7 @@ describe("First access", () => {
     const navigate = vi.fn();
     render(<HomeDashboard {...props} onNavigate={navigate} />);
     const guide = screen.getByRole("region", { name: "Primeiros passos" });
+    expect(screen.getByText("Apresentação do módulo")).toBeInTheDocument();
     fireEvent.click(within(guide).getByRole("button", { name: "Planejar minha escala" }));
     expect(navigate).toHaveBeenCalledWith("scale", "planning");
     fireEvent.click(within(guide).getByRole("button", { name: "Cadastrar equipe" }));
@@ -34,6 +35,7 @@ describe("First access", () => {
     const navigate = vi.fn();
     render(<HomeDashboard {...props} activeMembership={{ company_id: "org-1", role: "employee" }} onNavigate={navigate} />);
     const guide = screen.getByRole("region", { name: "Primeiros passos" });
+    expect(screen.queryByText("Apresentação do módulo")).toBeNull();
     expect(within(guide).queryByRole("button", { name: "Configurar WhatsApp" })).toBeNull();
     fireEvent.click(within(guide).getByRole("button", { name: "Ver meus turnos" }));
     expect(navigate).toHaveBeenCalledWith("scale", "my-shifts");

@@ -17,12 +17,9 @@ import { reviewSwapCandidates } from '@/lib/scale/swap-review';
 import { addDays, format, parseISO, startOfWeek } from 'date-fns';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { manualShiftIssue } from '@/lib/scale/manual-validation';
+import { formatUnitShift, resolveShiftTimezone } from '@/lib/scale/shift-display';
 import { validSection } from '@/lib/module-destinations';
 const AgentModule = lazy(() => import('./AgentModule'));
-
-function formatDate(dateStr) {
-  return new Date(dateStr).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-}
 
 function formatDateShort(dateStr) {
   if (!dateStr) return '—';
@@ -378,7 +375,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
           </div>
         )}
         {tab === 'agenda' && <AgendaTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} companyId={companyId} setShowAddShift={setShowAddShift} onPlan={() => setTab('planning')} />}
-        {tab === 'shifts' && <ShiftsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} />}
+        {tab === 'shifts' && <ShiftsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={selectedUnitObj?.timezone} companyId={companyId} setShowAddShift={setShowAddShift} />}
         {tab === 'rules' && <RulesTab key={selectedUnit + ':' + dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
         {tab === 'conflicts' && <ConflictsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} />}
         {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
@@ -556,7 +553,7 @@ function AgendaTab({ selectedUnit, timezone, setShowAddShift, onPlan }) {
   );
 }
 
-function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
+function ShiftsTab({ selectedUnit, companyId, timezone, setShowAddShift }) {
   const [shifts, setShifts] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -593,7 +590,7 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
           <div key={s.id} className="admin-row">
             <div>
               <span className="row-title">{s.scale_employees?.display_name || 'Funcionário'}</span>
-              <span className="row-sub">{formatDate(s.starts_at)} às {formatDate(s.ends_at)} · {SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
+              <span className="row-sub">{formatUnitShift(s.starts_at, timezone)} às {formatUnitShift(s.ends_at, timezone)} · {resolveShiftTimezone(timezone).label} · {SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
             </div>
             {s.status === 'draft' && <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDelete(s.id)} title="Excluir"><IconTrash /></Button>}
           </div>
@@ -1031,8 +1028,8 @@ function EmployeeView({ activeOrg, initialSection }) {
               return (
                 <div key={s.id} className="admin-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}>
                   <div>
-                    <span className="row-title">{formatDate(s.starts_at)} às {formatDate(s.ends_at)}</span>
-                    <span className="row-sub">{SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
+                    <span className="row-title">{formatUnitShift(s.starts_at, s.company_units?.timezone)} às {formatUnitShift(s.ends_at, s.company_units?.timezone)}</span>
+                    <span className="row-sub">{resolveShiftTimezone(s.company_units?.timezone).label} · {SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
                   </div>
                   {['published', 'pending_confirmation'].includes(s.status) && !conf && (
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1144,15 +1141,18 @@ function AddEmployeeModal({ companyId, unitId, onClose, onSaved }) {
     try {
       if (!name.trim()) throw new Error('Informe o nome');
       const res = await apiFetch('/scale/employees', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: unitId, display_name: name.trim() }) });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        if (res.status === 403) throw new Error('Você não tem permissão para cadastrar nesta unidade. Consulte o administrador da organização.');
+        throw new Error('Não foi possível cadastrar. Tente novamente.');
+      }
       onSaved();
-    } catch { setError('Não foi possível cadastrar.'); }
+    } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível cadastrar.'); }
     finally { setLoading(false); }
   }
 
   return <Modal title="Novo funcionário" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
     <label>Nome<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome do colaborador" /></label>
-    {error && <div className="auth-error">{error}</div>}
+    {error && <div className="auth-error" role="alert">{error}</div>}
     <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar'}</Button>
   </form></Modal>;
 }

@@ -7,6 +7,7 @@ import { handleScaleSetup } from '../shared/scale-setup';
 import { handleScalePlanning } from '../shared/scale-planning-api';
 import { handleScaleVacations } from '../shared/scale-vacations-api';
 import { readEmployeeScale } from '../shared/scale-employee-self';
+import { createScaleEmployee } from '../shared/scale-employee-create';
 import {
   handleReviewPublishedSwap, handleExecutePublishedSwap,
   handleNotifyPublishedScale,
@@ -733,9 +734,8 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     const companyId = getString(body.company_id, "company_id", 64);
     const unitId = getString(body.unit_id, "unit_id", 64);
     const displayName = getString(body.display_name, "display_name", 160);
-    const { data, error } = await context.client.from("scale_employees").insert({ company_id: companyId, unit_id: unitId, display_name: displayName }).select("id, company_id, unit_id, user_id, display_name, active, created_at").maybeSingle();
-    if (error) throw error;
-    return response({ data }, 201);
+    const result = await createScaleEmployee(context.client, companyId, unitId, displayName);
+    return response(result.body, result.status);
   }
 
   if (req.method === "DELETE" && path === "/scale/shifts") {
