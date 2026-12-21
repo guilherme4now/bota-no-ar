@@ -14,6 +14,7 @@ import HomeDashboard from './HomeDashboard';
 import WorkspaceSearch from './WorkspaceSearch';
 import { workspaceAreas } from '@/lib/module-destinations';
 import { resolveIntroModule } from '@/lib/module-introduction';
+import { validOnboardingPlan, readOnboardingDraft, writeOnboardingDraft, clearOnboardingDraft, rememberOnboardingView, takeOnboardingView } from '@/lib/onboarding-draft';
 import PasswordUpdateScreen from './PasswordUpdateScreen';
 import TokenBalanceModule, { LowBalanceAlert, useTokenBalance } from './TokenBalanceModule';
 
@@ -219,7 +220,7 @@ function AuthPanel({ mode, onModeChange, onClose, plan }) {
         if (resetError) throw resetError;
         setMessage('Se esse e-mail estiver cadastrado, você receberá as instruções de recuperação.');
       } else if (isSignup) {
-        const { data, error: signupError } = await supabase.auth.signUp({ email: email.trim(), password });
+        const { data, error: signupError } = await supabase.auth.signUp({ email: email.trim(), password, options: { data: { onboarding_plan: validOnboardingPlan(plan) } } });
         if (signupError) throw signupError;
         setMessage(data.session ? 'Conta criada.' : 'Conta criada. Verifique seu e-mail para continuar.');
       } else {
@@ -243,21 +244,11 @@ function AuthPanel({ mode, onModeChange, onClose, plan }) {
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}><DialogContent className="entry-dialog"><DialogHeader><span className="intro-kicker">{isRecovery ? 'Recupere seu acesso' : isSignup ? (plan === 'wallet' ? 'Comece com o Bolso' : plan === 'scale' ? 'Comece com a Escala' : plan === 'protege' ? 'Comece com o Protege' : 'Comece pelo Atentai') : 'Bem-vindo de volta'}</span><DialogTitle>{isRecovery ? 'Redefina sua senha.' : isSignup ? 'Crie sua conta.' : 'Entre na sua conta.'}</DialogTitle><DialogDescription>{isRecovery ? 'Enviaremos instruções de recuperação para o seu e-mail.' : isSignup ? 'Depois do cadastro, conheça seu assistente antes de conectar o WhatsApp.' : 'Acesse sua área privada com segurança.'}</DialogDescription></DialogHeader><form onSubmit={handleSubmit} className="auth-form"><label>E-mail<input type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="voce@empresa.com" /></label>{!isRecovery && <div className="auth-password-field"><label htmlFor="entry-password">Senha</label><div className="auth-password-input"><input id="entry-password" type={showPassword ? 'text' : 'password'} autoComplete={isSignup ? 'new-password' : 'current-password'} required minLength={isSignup ? 6 : undefined} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSignup ? 'Mínimo de 6 caracteres' : 'Sua senha'} /><button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}>{showPassword ? <EyeOff size={20} /> : <Eye size={20} />}</button></div></div>}{error && <div className="auth-error" role="alert">{error}</div>}{message && <div className="auth-message" role="status">{message}</div>}<Button type="submit" size="lg" disabled={loading}>{loading ? 'Aguarde...' : isRecovery ? 'Enviar instruções' : isSignup ? 'Criar conta' : 'Entrar'}</Button></form><div className="auth-links">{!isRecovery && !isSignup && <Button variant="link" onClick={() => onModeChange('recovery')}>Esqueci minha senha</Button>}{isRecovery && <Button variant="link" onClick={() => onModeChange('login')}>Voltar para entrar</Button>}{!isRecovery && <Button variant="link" onClick={() => onModeChange(isSignup ? 'login' : 'signup')}>{isSignup ? 'Já tenho uma conta' : 'Criar uma conta'}</Button>}</div></DialogContent></Dialog>;
 }
 
-const ONBOARDING_DRAFT_KEY = 'atentai-onboarding-draft';
-
-function readOnboardingDraft() {
-  try { return JSON.parse(sessionStorage.getItem(ONBOARDING_DRAFT_KEY)) || {}; } catch { return {}; }
-}
-
-function clearOnboardingDraft() {
-  sessionStorage.removeItem(ONBOARDING_DRAFT_KEY);
-  sessionStorage.removeItem('atentai-selected-plan');
-}
-
-function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAccept }) {
-  const [draft] = useState(readOnboardingDraft);
-  const [selectedPlan, setSelectedPlan] = useState(initialPlan || sessionStorage.getItem('atentai-selected-plan') || draft.plan || null);
-  const [mode, setMode] = useState(initialPlan || sessionStorage.getItem('atentai-selected-plan') || draft.plan ? 'setup' : 'choose');
+export function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAccept, onSignOut }) {
+  const userId = session.user.id;
+  const [draft] = useState(() => readOnboardingDraft(sessionStorage, userId, initialPlan));
+  const [selectedPlan, setSelectedPlan] = useState(draft.plan);
+  const [mode, setMode] = useState(draft.plan ? 'setup' : 'choose');
   const [displayName, setDisplayName] = useState(draft.displayName || '');
   const [companyName, setCompanyName] = useState(draft.companyName || '');
   const [unitName, setUnitName] = useState(draft.unitName || '');
@@ -267,9 +258,9 @@ function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAcce
   const plan = selectedPlan;
 
   useEffect(() => {
-    sessionStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify({ plan, displayName, companyName, unitName }));
-  }, [plan, displayName, companyName, unitName]);
-  const planLabel = plan === 'wallet' ? 'Atentai no Bolso' : plan === 'scale' ? 'Atentai Escala' : plan === 'combo' ? 'Combo Bolso + Escala' : plan === 'protege' ? 'Atentai Protege' : null;
+    writeOnboardingDraft(sessionStorage, userId, { plan, displayName, companyName, unitName });
+  }, [userId, plan, displayName, companyName, unitName]);
+  const planLabel = plan === 'wallet' ? 'Atentai no Bolso' : plan === 'scale' ? 'Atentai Escala' : (plan === 'combo' || plan === 'combo_total') ? 'Combo Bolso + Escala' : plan === 'protege' ? 'Atentai Protege' : null;
 
   async function createOrg(name, unit) {
     const res = await apiFetch('/scale/companies', { method: 'POST', body: JSON.stringify({ company_name: name, unit_name: unit }) });
@@ -296,7 +287,7 @@ function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAcce
     setLoading(true); setError('');
     try {
       if (plan === 'protege') {
-        clearOnboardingDraft();
+        clearOnboardingDraft(sessionStorage, userId);
         window.location.assign('/protege');
         return;
       }
@@ -306,14 +297,14 @@ function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAcce
         await setModule(companyId, 'scale', false);
         const profileRes = await apiFetch('/bolso/profile', { method: 'POST', body: JSON.stringify({ display_name: displayName.trim() || 'Eu', onboarding_completed: true, onboarding_step: 'done' }) });
         if (!profileRes.ok) throw new Error('Não conseguimos salvar seu nome. Tente novamente.');
-        clearOnboardingDraft();
+        clearOnboardingDraft(sessionStorage, userId);
         onCreated('bolso');
       } else {
         if (!companyName.trim() || !unitName.trim()) throw new Error('Preencha os campos.');
         const companyId = await createOrg(companyName.trim(), unitName.trim());
         await setModule(companyId, 'scale', true);
         await setModule(companyId, 'wallet', plan === 'combo' || plan === 'combo_total');
-        clearOnboardingDraft();
+        clearOnboardingDraft(sessionStorage, userId);
         onCreated(plan === 'scale' ? 'scale' : 'home');
       }
     } catch (err) { setError(err.message || 'Não foi possível configurar sua conta. Tente novamente.'); }
@@ -327,12 +318,15 @@ function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAcce
       if (inviteToken.trim().length < 32) throw new Error('Token inválido.');
       const res = await apiFetch('/org/invites/accept', { method: 'POST', body: JSON.stringify({ token: inviteToken.trim() }) });
       if (!res.ok) throw new Error();
+      clearOnboardingDraft(sessionStorage, userId);
       onInviteAccept();
     } catch { setError('Convite inválido, expirado ou já utilizado.'); }
     finally { setLoading(false); }
   }
 
-  return <div className="loading-screen" style={{ minHeight: '100vh', alignItems: 'flex-start', paddingTop: '60px' }}><div className="auth-card" style={{ width: 'min(100%, 460px)' }}><span className="auth-symbol"><Icon name="spark" size={24} /></span><div className="auth-heading"><span>Bem-vindo ao Atentai</span><h2>{planLabel ? `Você escolheu o ${planLabel}` : 'Configure seu acesso'}</h2><p>{planLabel ? 'Vamos preparar tudo para você começar agora.' : 'Escolha como deseja começar ou entre com um convite.'}</p></div>{mode === 'setup' && plan === 'protege' && <Button onClick={handleSetup} disabled={loading}>Conhecer o Protege</Button>}{mode === 'setup' && plan === 'wallet' && <form onSubmit={(e) => { e.preventDefault(); handleSetup(); }} className="auth-form"><label>Como você quer ser chamado?<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Seu nome" autoFocus /></label>{error && <div className="auth-error">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Preparando...' : 'Começar a usar o Bolso'}</button></form>}{mode === 'setup' && (plan === 'scale' || plan === 'combo') && <form onSubmit={(e) => { e.preventDefault(); handleSetup(); }} className="auth-form"><label>Nome da organização<input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Minha Empresa" autoFocus /></label><label>Nome da primeira unidade<input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="Matriz" /></label>{error && <div className="auth-error">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Criando...' : 'Criar e começar'}</button></form>}{mode === 'choose' && <div className="onboarding-choices"><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('wallet'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="wallet" size={22} /></span><div className="plan-choice-text"><strong>Atentai no Bolso</strong><span>Controle financeiro pessoal com alertas no WhatsApp</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('scale'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="calendar" size={22} /></span><div className="plan-choice-text"><strong>Atentai Escala</strong><span>Gestão de equipe e turnos 5x2 + bônus de reforma tributária</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('protege'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="shield" size={22} /></span><div className="plan-choice-text"><strong>Atentai Protege</strong><span>Prevenção de golpes e patrimônio pessoal</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => setMode('accept')}><span className="plan-choice-icon"><Icon name="mail" size={22} /></span><div className="plan-choice-text"><strong>Tenho um convite</strong><span>Entre na organização de alguém</span></div><Icon name="arrow" size={18} /></button></div>}{mode === 'accept' && <form onSubmit={handleAcceptInvite} className="auth-form"><label>Código do convite<input value={inviteToken} onChange={(e) => setInviteToken(e.target.value)} placeholder="Cole o código recebido" /></label>{error && <div className="auth-error">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Aguarde...' : 'Aceitar convite'}</button><div className="auth-links"><button type="button" onClick={() => setMode('choose')}>Voltar</button></div></form>}</div></div>;
+  function chooseAgain() { setSelectedPlan(null); setMode('choose'); setError(''); setInviteToken(''); }
+
+  return <div className="loading-screen" style={{ minHeight: '100vh', alignItems: 'flex-start', paddingTop: 'clamp(20px, 6vw, 60px)' }}><div className="auth-card" style={{ width: 'min(100%, 460px)' }}><span className="auth-symbol"><Icon name="spark" size={24} /></span><div className="auth-heading"><span>Bem-vindo ao Atentai</span><h2>{planLabel ? `Você escolheu o ${planLabel}` : 'Configure seu acesso'}</h2><p>{planLabel ? 'Vamos preparar tudo para você começar agora.' : 'Escolha como deseja começar ou entre com um convite.'}</p></div>{mode === 'setup' && plan === 'protege' && <Button onClick={handleSetup} disabled={loading}>Conhecer o Protege</Button>}{mode === 'setup' && plan === 'wallet' && <form onSubmit={(e) => { e.preventDefault(); handleSetup(); }} className="auth-form"><label>Como você quer ser chamado?<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Seu nome" autoFocus /></label>{error && <div className="auth-error" role="alert">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Preparando...' : 'Começar a usar o Bolso'}</button></form>}{mode === 'setup' && (plan === 'scale' || plan === 'combo' || plan === 'combo_total') && <form onSubmit={(e) => { e.preventDefault(); handleSetup(); }} className="auth-form"><label>Nome da organização<input required maxLength={150} autoComplete="organization" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Minha Empresa" autoFocus /></label><label>Nome da primeira unidade<input required maxLength={150} value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="Matriz" /></label>{error && <div className="auth-error" role="alert">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Criando...' : 'Criar e começar'}</button></form>}{mode === 'choose' && <div className="onboarding-choices"><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('wallet'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="wallet" size={22} /></span><div className="plan-choice-text"><strong>Atentai no Bolso</strong><span>Controle financeiro pessoal com alertas no WhatsApp</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('scale'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="calendar" size={22} /></span><div className="plan-choice-text"><strong>Atentai Escala</strong><span>Gestão de equipe e turnos 5x2 + bônus de reforma tributária</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan('protege'); setMode('setup'); }}><span className="plan-choice-icon"><Icon name="shield" size={22} /></span><div className="plan-choice-text"><strong>Atentai Protege</strong><span>Prevenção de golpes e patrimônio pessoal</span></div><Icon name="arrow" size={18} /></button><button className="plan-choice-card" disabled={loading} onClick={() => { setSelectedPlan(null); setError(''); setMode('accept'); }}><span className="plan-choice-icon"><Icon name="mail" size={22} /></span><div className="plan-choice-text"><strong>Tenho um convite</strong><span>Entre na organização de alguém</span></div><Icon name="arrow" size={18} /></button></div>}{mode === 'accept' && <form onSubmit={handleAcceptInvite} className="auth-form"><label>Código do convite<input required autoComplete="off" autoCapitalize="none" spellCheck={false} value={inviteToken} onChange={(e) => setInviteToken(e.target.value)} placeholder="Cole o código recebido" /></label>{error && <div className="auth-error" role="alert">{error}</div>}<button className="auth-submit" disabled={loading}>{loading ? 'Aguarde...' : 'Aceitar convite'}</button></form>}{mode !== 'choose' && <div className="auth-links"><Button type="button" variant="link" disabled={loading} onClick={chooseAgain}>Escolher outro módulo ou usar convite</Button></div>}<div className="auth-links"><Button type="button" variant="link" disabled={loading} onClick={onSignOut}>Sair desta conta</Button></div></div></div>;
 }
 
 function LegacyInlineCompanyAdminPanelRemoved() { return null; }
@@ -356,7 +350,7 @@ function readCachedMe(userId) {
 
 function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   const navigate = useNavigate();
-  const [view, setView] = useState(() => { const stored = sessionStorage.getItem('atentai-post-onboarding-view'); if (stored) { sessionStorage.removeItem('atentai-post-onboarding-view'); return stored; } return viewFromHash() || 'home'; });
+  const [view, setView] = useState(() => takeOnboardingView(sessionStorage, session.user.id) || viewFromHash() || 'home');
   const [sectionTarget, setSectionTarget] = useState(() => window.location.hash.replace(/^#\/?/, '').split('/')[1]);
   useEffect(() => {
     const onHashChange = () => { const next = viewFromHash(); if (next) { setView(next); setSectionTarget(window.location.hash.replace(/^#\/?/, '').split('/')[1]); } };
@@ -453,7 +447,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
 
   if (profileError) return <div className="loading-screen"><Brand compact /><p>Não foi possível carregar sua conta agora.</p><button className="auth-submit" onClick={() => setReloadKey((key) => key + 1)}>Tentar novamente</button></div>;
 
-  if (profile && profile.memberships.length === 0 && !profile.is_platform_admin && activeView !== 'protege' && activeView !== 'profile') return <Onboarding session={session} pendingPlan={pendingPlan} onCreated={(targetView) => { if (targetView) sessionStorage.setItem('atentai-post-onboarding-view', targetView); window.location.reload(); }} onInviteAccept={() => { window.location.reload(); }} />;
+  if (profile && profile.memberships.length === 0 && !profile.is_platform_admin && activeView !== 'protege' && activeView !== 'profile') return <Onboarding session={session} pendingPlan={pendingPlan} onSignOut={onSignOut} onCreated={(targetView) => { if (targetView) rememberOnboardingView(sessionStorage, session.user.id, targetView); window.location.reload(); }} onInviteAccept={() => { window.location.reload(); }} />;
 
   if (activeView === 'company-admin' && activeMembership) return <div className="app-shell"><AppSidebar navItems={navItems} view={activeView} isOpen={sidebarOpen} onClose={closeSidebar} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content admin-content"><header className="admin-mobile-topbar">{mobileMenu}<strong>{activeView === 'company-admin' ? 'Organização' : 'Plataforma'}</strong></header><ModuleErrorBoundary resetKey={activeView} onGoHome={() => handleNav('home')}><Suspense fallback={<p className="loading-text">Carregando organização…</p>}><CompanyAdminPanel session={session} activeOrg={activeMembership} onSwitchView={() => handleNav('home')} /></Suspense></ModuleErrorBoundary><Suspense fallback={null}><FloatingSupportCopilot activeView={activeView} onNavigate={handleNav} onStartTour={() => { setView('home'); setTourForceOpen(true); }} /></Suspense></main></div>;
 
@@ -474,6 +468,7 @@ function App() {
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
       if (event === 'PASSWORD_RECOVERY') setRecovering(true);
+      if (event === 'SIGNED_OUT') { setPendingPlan(null); setAuthMode(null); setRecovering(false); }
       setSession(nextSession);
     });
     return () => { mounted = false; listener.subscription.unsubscribe(); };
@@ -483,7 +478,7 @@ function App() {
     try {
       for (let i = sessionStorage.length - 1; i >= 0; i--) {
         const k = sessionStorage.key(i);
-        if (k && k.startsWith('atentai:me:')) sessionStorage.removeItem(k);
+        if (k && (k.startsWith('atentai:me:') || k.startsWith('atentai:onboarding:') || k.startsWith('atentai:post-onboarding:') || ['atentai-onboarding-draft', 'atentai-selected-plan', 'atentai-post-onboarding-view'].includes(k))) sessionStorage.removeItem(k);
       }
     } catch { /* ignore */ }
     await supabase.auth.signOut();
@@ -493,7 +488,7 @@ function App() {
   if (window.location.pathname === '/termos') return <TermsPage />;
   if (session === undefined) return <div className="loading-screen"><Brand compact /><p>Preparando seu espaço...</p></div>;
   if (session && recovering) return <PasswordUpdateScreen onDone={() => setRecovering(false)} />;
-  return <>{session ? <Suspense fallback={<div className="loading-screen"><Brand compact /><p>Carregando...</p></div>}><PrivateDashboard session={session} onSignOut={handleSignOut} pendingPlan={pendingPlan} /></Suspense> : <><PublicSite onAuth={(mode, p) => { setAuthMode(mode); setPendingPlan(p || null); if (p) sessionStorage.setItem('atentai-selected-plan', p); }} />{authMode && <AuthPanel mode={authMode} onModeChange={setAuthMode} onClose={() => setAuthMode(null)} plan={pendingPlan} />}</>}</>;
+  return <>{session ? <Suspense fallback={<div className="loading-screen"><Brand compact /><p>Carregando...</p></div>}><PrivateDashboard key={session.user.id} session={session} onSignOut={handleSignOut} pendingPlan={validOnboardingPlan(session.user.user_metadata?.onboarding_plan)} /></Suspense> : <><PublicSite onAuth={(mode, p) => { setAuthMode(mode); setPendingPlan(validOnboardingPlan(p)); }} />{authMode && <AuthPanel mode={authMode} onModeChange={setAuthMode} onClose={() => setAuthMode(null)} plan={pendingPlan} />}</>}</>;
 }
 
 export default App;
