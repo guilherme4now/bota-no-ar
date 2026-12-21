@@ -38,6 +38,14 @@ export interface ScalePlanningTabProps {
   active?: boolean;
 }
 
+// A date picker selects a calendar day, not necessarily a Monday. Keep the
+// published-plan identity canonical without altering the strict server contract.
+function mondayForDate(value: string): string | null {
+  const date = parseISO(value);
+  if (Number.isNaN(date.getTime()) || format(date, 'yyyy-MM-dd') !== value) return null;
+  return format(startOfWeek(date, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+}
+
 export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpenSetup, onOpenTeam, onOpenAgenda, onOpenResults, active = true }: ScalePlanningTabProps) {
   const qc = useQueryClient();
   const queryKey = ['scale-planning', companyId, unitId];
@@ -506,7 +514,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     const ans = query.data.context.answers;
     if (ans.planning_mode) setPlanningMode(ans.planning_mode);
     if (ans.planning_month && monthOptions.some(option => option.value === ans.planning_month)) setSelectedMonth(ans.planning_month);
-    if (ans.planning_week) setMonday(ans.planning_week);
+    const configuredMonday = mondayForDate(ans.planning_week || '');
+    if (configuredMonday) setMonday(configuredMonday);
     setSyncedSetup(true);
   }, [query.data, syncedSetup]);
 
@@ -706,7 +715,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3 p-4 border border-border rounded-xl bg-card">
         {planningMode === 'month' ? (
           <>
-            <label className="flex-1 min-w-56 text-sm">
+            <label className="flex-1 min-w-0 sm:min-w-56 text-sm">
               <span className="font-medium text-foreground block mb-1">Mês da Escala</span>
               <select
                 className="admin-select w-full"
@@ -742,17 +751,22 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           </>
         ) : (
           <>
-            <label className="flex-1 min-w-44 text-sm">
+            <label className="flex-1 min-w-0 sm:min-w-44 text-sm">
               <span className="font-medium text-foreground block mb-1">Semana começando em</span>
               <input
                 aria-label="Semana começando em"
                 type="date"
                 className="w-full"
                 value={monday}
-                disabled={busy}
+                disabled={busy || applyingStrategy}
+                aria-describedby="scale-week-help"
                 onChange={(e) => {
+                  const next = mondayForDate(e.target.value);
+                  if (!next || next === monday) return;
                   setCompletion(null);
-                  setMonday(e.target.value);
+                  setError('');
+                  setDemo(null);
+                  setMonday(next);
                   setConfirmation(null);
                   setPreview(null);
                   setMonthlyPreview(null);
@@ -761,6 +775,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   setSelectedScenarioId(null);
                 }}
               />
+              <span id="scale-week-help" className="mt-1 block text-xs text-muted-foreground">
+                Escolha qualquer dia. A semana vai de {format(parseISO(monday), 'dd/MM')} a {format(addDays(parseISO(monday), 6), 'dd/MM/yyyy')} (segunda a domingo).
+              </span>
             </label>
             {selectedWeekPlans.length === 1 && <Button variant="outline" type="button" disabled={busy || applyingStrategy} onClick={() => openStoredPlan(selectedWeekPlans[0]!)}>{selectedWeekPlans[0]?.status === 'published' ? 'Abrir escala publicada' : 'Retomar rascunho salvo'}</Button>}
             {selectedWeekPlans.length > 1 && <p role="alert" className="text-sm text-destructive">Há escalas duplicadas nesta semana. Resolva a duplicidade antes de continuar.</p>}

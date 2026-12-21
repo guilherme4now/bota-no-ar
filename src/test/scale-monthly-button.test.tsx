@@ -97,6 +97,23 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
     client.clear();
   }, 30_000);
+  it('normaliza qualquer dia para segunda, preserva a semana ao limpar e não envia data inválida', async () => {
+    const context = createScaleDemoContext();
+    context.answers.planning_mode = 'week';
+    context.answers.planning_week = '2026-12-23';
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
+    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={vi.fn()} /></QueryClientProvider>);
+    const date = await screen.findByLabelText('Semana começando em') as HTMLInputElement;
+    expect(date.value).toBe('2026-12-21');
+    fireEvent.change(date, { target: { value: '2027-01-01' } });
+    expect(date.value).toBe('2026-12-28');
+    expect(screen.getByText(/28\/12 a 03\/01\/2027/)).toBeTruthy();
+    fireEvent.change(date, { target: { value: '' } });
+    expect(date.value).toBe('2026-12-28');
+    expect(apiFetch).not.toHaveBeenCalled();
+    client.clear();
+  });
   it('permite testar pelo botão com dados fictícios sem mostrar controles de publicação', async () => {
     const context = createScaleDemoContext();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });

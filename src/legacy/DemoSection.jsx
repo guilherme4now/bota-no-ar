@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from 'react';
-import { Button } from '@/components/ui/button';
 import { ShieldCheck } from 'lucide-react';
 import PublicProtege from './PublicProtege';
 
@@ -530,7 +529,7 @@ function NfseDemo({ onAuth, reducedMotion }) {
 }
 
 function DemoSection({ onAuth }) {
-  const [activeDemo, setActiveDemo] = useState('wallet');
+  const [activeDemo, setActiveDemo] = useState('scale');
   const [reducedMotion, setReducedMotion] = useState(false);
 
   useEffect(() => {
@@ -548,31 +547,37 @@ function DemoSection({ onAuth }) {
         <h2>Escolha um módulo e acompanhe uma conversa realista.</h2>
         <p>É uma demonstração interativa — nenhuma mensagem é enviada.</p>
       </div>
-      <div className="demo-selector" role="tablist" aria-label="Módulos">
-        <button role="tab" aria-selected={activeDemo === 'wallet'} className={`demo-tab ${activeDemo === 'wallet' ? 'active' : ''}`} onClick={() => setActiveDemo('wallet')}>
-          <DemoIcon name="wallet" size={18} />
-          <span className="demo-tab-label">Atentai no Bolso</span>
-          <small>Organize seus gastos conversando.</small>
-        </button>
-        <button role="tab" aria-selected={activeDemo === 'scale'} className={`demo-tab ${activeDemo === 'scale' ? 'active' : ''}`} onClick={() => setActiveDemo('scale')}>
-          <DemoIcon name="calendar" size={18} />
-          <span className="demo-tab-label">Atentai Escala 5x2</span>
-          <small>Monte e ajuste a escala com sua equipe.</small>
-        </button>
-        <Button role="tab" variant="outline" aria-selected={activeDemo === 'protege'} className={`demo-tab ${activeDemo === 'protege' ? 'active' : ''}`} onClick={() => setActiveDemo('protege')}><ShieldCheck size={18}/><span className="demo-tab-label">Atentai Protege</span><small>Golpes, bens e seguros em um só lugar.</small></Button>
-        <button role="tab" aria-selected={activeDemo === 'nfse'} className={`demo-tab ${activeDemo === 'nfse' ? 'active' : ''}`} onClick={() => setActiveDemo('nfse')}>
-          <DemoIcon name="document" size={18} />
-          <span className="demo-tab-label">Emita NF · Em breve</span>
-          <small>Emita NF através do WhatsApp.</small>
-        </button>
+      <div className="demo-selector" role="tablist" aria-label="Módulos" onKeyDown={(event) => {
+        const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
+        const index = tabs.indexOf(event.target);
+        if (index < 0) return;
+        const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
+      }}>
+        {[
+          { key: 'scale', icon: 'calendar', label: 'Atentai Escala 5x2', description: 'Monte e ajuste a escala com sua equipe.' },
+          { key: 'wallet', icon: 'wallet', label: 'Atentai no Bolso', description: 'Organize seus gastos conversando.' },
+          { key: 'protege', label: 'Atentai Protege', description: 'Golpes, bens e seguros em um só lugar.' },
+          { key: 'nfse', icon: 'document', label: 'Emita NF · Em breve', description: 'Emita NF através do WhatsApp.' },
+        ].map(({ key, icon, label, description }) => (
+          <button key={key} type="button" id={`demo-tab-${key}`} role="tab" aria-selected={activeDemo === key} aria-controls={`demo-panel-${key}`} tabIndex={activeDemo === key ? 0 : -1} className={`demo-tab ${activeDemo === key ? 'active' : ''}`} onClick={() => setActiveDemo(key)}>
+            {icon ? <DemoIcon name={icon} size={18} /> : <ShieldCheck size={18} />}
+            <span className="demo-tab-label">{label}</span>
+            <small>{description}</small>
+          </button>
+        ))}
       </div>
       <div className="demo-badge-line">
         <span className="demo-badge"><DemoIcon name="spark" size={12} /> Demonstração fictícia — nenhuma mensagem é enviada</span>
       </div>
-      {activeDemo === 'wallet' && <WalletDemo onAuth={onAuth} reducedMotion={reducedMotion} />}
-      {activeDemo === 'scale' && <ScaleDemo onAuth={onAuth} reducedMotion={reducedMotion} />}
-      {activeDemo === 'protege' && <PublicProtege onAuth={onAuth}/>}
-      {activeDemo === 'nfse' && <NfseDemo onAuth={onAuth} reducedMotion={reducedMotion} />}
+      {['scale', 'wallet', 'protege', 'nfse'].map(key => (
+        <div key={key} id={`demo-panel-${key}`} role="tabpanel" aria-labelledby={`demo-tab-${key}`} hidden={activeDemo !== key} tabIndex={activeDemo === key ? 0 : -1}>
+          {activeDemo === key && (key === 'wallet' ? <WalletDemo onAuth={onAuth} reducedMotion={reducedMotion} /> : key === 'scale' ? <ScaleDemo onAuth={onAuth} reducedMotion={reducedMotion} /> : key === 'protege' ? <PublicProtege onAuth={onAuth} /> : <NfseDemo onAuth={onAuth} reducedMotion={reducedMotion} />)}
+        </div>
+      ))}
     </section>
   );
 }

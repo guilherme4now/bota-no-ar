@@ -159,7 +159,7 @@ function PublicSite({ onAuth }) {
             <p>Planeje escalas 5x2, acompanhe seus gastos e cuide da sua proteção em um só lugar. Conecte o WhatsApp quando o serviço estiver configurado.</p>
             <div className="public-actions">
               <button className="primary-cta" onClick={() => onAuth('signup')}>Criar minha conta <Icon name="arrow" size={18} /></button>
-              <a className="secondary-cta" href="#modulos">Ver demonstração</a>
+              <a className="secondary-cta" href="#modulos">Ver demonstração da escala</a>
             </div>
           </div>
           <div className="public-scale-preview" aria-label="Exemplo ilustrativo de escala 5x2">
@@ -177,7 +177,7 @@ function PublicSite({ onAuth }) {
         <section className="wa2" aria-labelledby="wa-title"><div className="wa2-head"><span className="wa2-tag">WhatsApp-first</span><h2 id="wa-title">Mais praticidade<br/><em>nas conversas da equipe.</em></h2><p>Use o painel para configurar o serviço e conectar o WhatsApp. Consulte e gerencie suas informações conforme as funcionalidades habilitadas.</p></div><ol className="wa2-list"><li><span>01</span><strong>Painel online</strong><p>Gastos, saldos e escalas com uma mensagem.</p></li><li><span>02</span><strong>Alertas no tempo certo</strong><p>Orçamento, turnos e pendências no celular.</p></li><li><span>03</span><strong>Assistente digital</strong><p>Respostas e orientações quando o serviço estiver conectado e disponível.</p></li><li><span>04</span><strong>Equipe sincronizada</strong><p>Confirmações e pedidos de troca pelo chat; aprovação no painel.</p></li></ol><div className="wa2-cta"><button className="primary-cta" onClick={() => onAuth('signup')}>Testar grátis <Icon name="arrow" size={17} /></button><span>Configuração em minutos · Sem cartão</span></div></section>
         <section className="stats-strip"><div className="stat-item"><span className="stat-number">9 regimes</span><span className="stat-label">opções de jornada para configurar</span></div><div className="stat-divider" /><div className="stat-item"><span className="stat-number">WhatsApp</span><span className="stat-label">recursos após conexão</span></div><div className="stat-divider" /><div className="stat-item"><span className="stat-number">27</span><span className="stat-label">estados do Brasil</span></div></section>
 
-        <section className="public-section" id="modulos"><Suspense fallback={null}><DemoSection onAuth={onAuth} /></Suspense></section>
+        <Suspense fallback={<section id="modulos" className="public-section" role="status">Carregando demonstrações…</section>}><DemoSection onAuth={onAuth} /></Suspense>
 
         <section className="public-section public-protege-availability" id="nf-whatsapp" aria-labelledby="nf-soon-title"><div><span className="section-label">Em breve</span><h2 id="nf-soon-title">Emita NF através do WhatsApp</h2><p>Envie uma mensagem no WhatsApp e emita sua NFS-e Nacional em segundos, com envio automático do PDF para o seu cliente — sem abrir portais complexos.</p></div><Button variant="outline" onClick={() => onAuth('signup')}>Criar conta para receber novidade <Icon name="document" size={18} /></Button></section>
 
