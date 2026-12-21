@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeAssignment } from '../lib/scale-planning';
-import { buildAccountingSummaryCsv } from '../lib/scale-holidays';
+import { buildAccountingSummaryCsv, buildScaleAssignmentsCsv } from '../lib/scale-holidays';
 import {
   auditUnionCompliance,
   calculateOvertime,
@@ -14,6 +14,15 @@ const shiftEarly = { id: '33333333-3333-4333-8333-333333333333', name: 'Abertura
 const shiftNightExt = { id: '33333333-3333-4333-8333-333333333334', name: 'Noite 06h', sector: 'Portaria', start: '22:00', end: '06:00', pause: 60 };
 
 describe('Accounting / DP Labor Law Audit (CLT + Súmulas TST)', () => {
+  it('exports employee and shift input as text, not executable spreadsheet formulas', () => {
+    const assignment = makeAssignment(emp1, shiftDay, '2026-12-21', 'America/Sao_Paulo');
+    const csv = buildScaleAssignmentsCsv([assignment], new Map([[emp1, ' =1+1']]), { shiftNames: new Map([[shiftDay.id, '@SUM(1;2)']]) });
+    expect(csv).toContain(";'=1+1;'@SUM(1 2);");
+    const accounting = buildAccountingSummaryCsv([{
+      employeeName: '+1+1', sector: '-1+1', regime: '5x2', workedDays: 1, offDays: 0, vacationDays: 0, sundaysWorked: 0, holidaysWorked: 0, regularMinutes: 480, rawNightMinutes: 0, reducedNightMinutes: 0, nightExtensionRawMinutes: 0, overtime50Minutes: 0, overtime100Minutes: 0, totalWorkedMinutes: 480,
+    }], '=1+1');
+    expect(accounting).toContain("'=1+1;'+1+1;'-1+1;5x2;");
+  });
   it('pays worked holiday without compensatory_off as 100% overtime (Lei 605/49 Art. 9º / Súmula 146 TST)', () => {
     const holidayDate = '2026-11-20'; // Consciência Negra (sexta)
     const a = makeAssignment(emp1, shiftDay, holidayDate, 'America/Sao_Paulo');

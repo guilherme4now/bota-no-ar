@@ -207,7 +207,11 @@ export default function ScaleModule({ activeOrg, initialSection }) {
             <select
               aria-label="Selecionar empresa ou unidade"
               value={selectedUnit}
-              onChange={(e) => setSelectedUnit(e.target.value)}
+              onChange={(e) => {
+                setShowAddShift(false); setShowAddEmployee(false); setShowAddRequest(false); setShowRules(false);
+                setSetupOpen(false); setScaleChatPrompt(''); setResultMonth(undefined); setError('');
+                setSelectedUnit(e.target.value);
+              }}
               className="admin-select w-full sm:w-auto min-h-9"
             >
               <option value="">Selecione a empresa/unidade...</option>
@@ -326,7 +330,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
           </div>
         )}
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
-        {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule activeOrg={activeOrg} unitId={selectedUnit} scaleOnly compact initialContext="escala" initialInput={scaleChatPrompt} /></Suspense>}
+        {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule key={`${companyId}:${selectedUnit}`} activeOrg={activeOrg} unitId={selectedUnit} scaleOnly compact initialContext="escala" initialInput={scaleChatPrompt} /></Suspense>}
         {(tab === 'planning' || visitedPlanningUnit === selectedUnit) && <div hidden={tab !== 'planning'}><ScalePlanningTab active={tab === 'planning'} key={`${companyId}:${selectedUnit}`} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} onOpenTeam={() => setTab('crm')} onOpenAgenda={() => setTab('agenda')} onOpenResults={(month) => { setResultMonth(month); setTab('results'); }} /></div>}
         {tab === 'results' && <ScaleSavedResults key={`${companyId}:${selectedUnit}:${resultMonth || 'current'}`} companyId={companyId} unitId={selectedUnit} timezone={unitTimezone} initialMonth={resultMonth} onPlan={() => setTab('planning')} />}
         {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}

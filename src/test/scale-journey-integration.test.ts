@@ -72,6 +72,28 @@ describe('Jornada 5x2: API real com persistência simulada',()=>{
   expect((await request('publish',publishPayload)).status).toBe(400);
   expect(adminRpc).toHaveBeenCalledTimes(2);
  });
+ it('blocks new drafts and publication without the identity of an existing proposal, and refuses duplicates',async()=>{
+  const {request,state}=fixture();
+  const generated=await request('generate');
+  const {data}=await generated.json();
+  const payload={setup_version:3,assignments:data.summary.assignments};
+  const draft={id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null};
+  state['scale_weekly_plans']=[draft];
+  for(const action of ['save','publish']){
+   const res=await request(action,payload);
+   expect(res.status).toBe(400);
+   expect((await res.json()).error).toContain('Já existe uma proposta');
+  }
+  expect(adminRpc).not.toHaveBeenCalled();
+  state['scale_weekly_plans']=[draft,{...draft,id:OTHER}];
+  const duplicate=await request('save',{...payload,plan_id:PLAN,version:1});
+  expect(duplicate.status).toBe(400);
+  expect((await duplicate.json()).error).toContain('duplicidade');
+  expect(adminRpc).not.toHaveBeenCalled();
+  state['scale_weekly_plans']=[{...draft,status:'published'}];
+  expect((await request('save',payload)).status).toBe(400);
+  expect(adminRpc).not.toHaveBeenCalled();
+ });
  it('regera com ausência aprovada, mantém cobertura, permite rascunho e bloqueia contrato incompatível',async()=>{
   const {request,state}=fixture();
   state['scale_shift_requests']=[{requester_employee_id:EMP,request_type:'time_off',requested_starts_at:'2026-12-21T03:00:00Z',requested_ends_at:'2026-12-22T03:00:00Z'}];

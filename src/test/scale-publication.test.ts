@@ -22,6 +22,11 @@ describe('Unchanged publication contract and monthly recovery', () => {
     const steps = monthlyCommitSteps(['2026-11-23'], [row], [{ ...published(), status: 'draft' }]);
     expect(steps[0]).toMatchObject({ planId: 'saved', version: 2, skip: false });
   });
+  it('refuses ambiguous drafts or mixed active published/draft records before any monthly write', () => {
+    const draft = { ...published(), status: 'draft' as const };
+    expect(() => monthlyCommitSteps(['2026-11-23'], [row], [draft, { ...draft, id: 'other' }])).toThrow('duplicidade');
+    expect(() => monthlyCommitSteps(['2026-11-23'], [row], [published(), { ...draft, id: 'other' }])).toThrow('duplicidade');
+  });
   it('does not offer a four-day preview as publishable when the current unit contract requires five', () => {
     const context: PlanningContext = { answers: setupAnswersSchema.parse({ employee_ids: [employee] }), employees: [{ id: employee, display_name: 'Teste', active: true }], existing: [], availability: [], absences: [], timezone: 'America/Sao_Paulo', setup_version: 1, rules: { daily: 480, weekly: 2400, rest: 660, pause: 60, weeklyRest: 1440, restDay: 'flexible' } };
     expect(publicationCompatibilityIssues([row], '2026-11-23', context)[0]).toContain('aceita 5 dia(s)');

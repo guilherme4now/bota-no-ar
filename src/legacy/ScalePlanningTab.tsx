@@ -81,6 +81,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     summary: { total_employees: number; confirmed_count: number; pending_count: number; issue_count: number; no_phone_count: number };
     employees: Array<{ employee_id: string; display_name: string; has_phone: boolean; total_shifts: number; confirmed_shifts: number; status: 'confirmed' | 'issue' | 'no_phone' | 'pending'; last_message: string | null }>;
   } | null>(null);
+  useEffect(() => { setConfirmations(null); setNotifyNotice(''); }, [monday, selectedMonth, planningMode]);
   const [loadingConfirmations, setLoadingConfirmations] = useState(false);
   const [confirmation, setConfirmation] = useState<'save' | 'publish' | null>(null);
   useEffect(() => { if (active && confirmation) confirmationAnchor.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); }, [confirmation, active]);
@@ -107,6 +108,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     const sortedDates = Array.from(byDate.keys()).sort();
     const lines = [
       `Escala 5x2 — ${planningMode === 'month' ? currentMonthLabel : `Semana ${monday}`}`,
+      publishedView ? 'ESCALA PUBLICADA' : 'PRÉVIA NÃO PUBLICADA — sujeita a alterações; não utilizar como escala oficial.',
       '',
       ...sortedDates.flatMap((d) => [
         d.split('-').reverse().join('/'),
@@ -355,7 +357,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       setPreview(data.summary);
       setPreviewContext(data.context);
       setSetupVersion(data.setup_version);
-      setStored(null);
+      // Recalculation after explicitly reopening a draft preserves its identity/version.
+      setStored(current => current?.status === 'draft' && current.period_start === monday ? current : null);
       setVariation((variation + 1) % 20);
     } catch (e) {
       const baseContext = query.data?.context;
@@ -449,7 +452,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       if (planningMode === 'month' && monthlyPreview) {
         const latest = await query.refetch();
         if (!latest.data || latest.error) throw new Error('Não foi possível conferir o histórico antes de confirmar. Tente novamente.');
-        const steps = monthlyCommitSteps(monthlyPreview.mondays, preview.assignments, latest.data.plans);
+        const historyRes = await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}&result_month=${selectedMonth}`);
+        const history = await historyRes.json().catch(() => ({}));
+        if (!historyRes.ok || !Array.isArray(history.data?.plans)) throw new Error('Não foi possível conferir as escalas do mês. Nenhuma semana foi confirmada nesta tentativa.');
+        const steps = monthlyCommitSteps(monthlyPreview.mondays, preview.assignments, history.data.plans);
         if (confirmation === 'publish') {
           const problems = steps.filter(step => !step.skip).flatMap(step => publicationCompatibilityIssues(step.assignments, step.monday, latest.data.context));
           if (problems.length) throw new Error(problems.join(' '));
@@ -548,6 +554,24 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   }
 
   const { context: c, plans } = query.data;
+  function openStoredPlan(p: StoredPlan) {
+    setDemo(null);
+    setCompletion(null);
+    setError('');
+    setNotifyNotice('');
+    setConfirmations(null);
+    setStrategicReport(null);
+    setSelectedScenarioId(null);
+    setMonday(p.period_start);
+    setPlanningMode('week');
+    setMonthlyPreview(null);
+    setStored(p);
+    setPreview(p.summary);
+    setPreviewContext(p.summary.context || c);
+    setSetupVersion(p.setup_version);
+    setConfirmation(null);
+  }
+  const selectedWeekPlans = plans.filter(p => p.period_start === monday);
   const activeCtx = previewContext || c;
   const ruleConflicts = detectRuleConflicts(c.answers, c.rules);
   const publicationIssues = preview ? (monthlyPreview
@@ -653,6 +677,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             setCompletion(null);
             if (planningMode === 'month') return;
             setPlanningMode('month');
+            setStrategicReport(null);
+            setSelectedScenarioId(null);
             setDemo(null);
             setMonthlyPreview(null);
             setConfirmation(null);
@@ -672,6 +698,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             setCompletion(null);
             if (planningMode === 'week') return;
             setPlanningMode('week');
+            setStrategicReport(null);
+            setSelectedScenarioId(null);
             setDemo(null);
             setMonthlyPreview(null);
             setConfirmation(null);
@@ -734,6 +762,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 onChange={(e) => {
                   setCompletion(null);
                   setMonday(e.target.value);
+                  setConfirmation(null);
                   setPreview(null);
                   setMonthlyPreview(null);
                   setStored(null);
@@ -742,7 +771,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 }}
               />
             </label>
-            <Button disabled={busy || applyingStrategy || !teamReady || !coverageReady} onClick={() => void generateWeek()}>
+            {selectedWeekPlans.length === 1 && <Button variant="outline" type="button" disabled={busy || applyingStrategy} onClick={() => openStoredPlan(selectedWeekPlans[0]!)}>{selectedWeekPlans[0]?.status === 'published' ? 'Abrir escala publicada' : 'Retomar rascunho salvo'}</Button>}
+            {selectedWeekPlans.length > 1 && <p role="alert" className="text-sm text-destructive">Há escalas duplicadas nesta semana. Resolva a duplicidade antes de continuar.</p>}
+            <Button disabled={busy || applyingStrategy || !teamReady || !coverageReady || selectedWeekPlans.length > 0 && !(selectedWeekPlans.length === 1 && stored?.status === 'draft' && stored.id === selectedWeekPlans[0]?.id)} onClick={() => void generateWeek()}>
               <WandSparkles className="size-4 mr-2" />
               {busy ? 'Gerando…' : preview ? 'Gerar outra sugestão' : 'Gerar Sugestão Semanal'}
             </Button>
@@ -1131,7 +1162,11 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                       `/scale/confirmations-summary?company_id=${companyId}&unit_id=${unitId}&period_start=${pStart}&period_end=${pEnd}`,
                     );
                     const body = await res.json().catch(() => ({}));
-                    if (res.ok && body.data) setConfirmations(body.data);
+                    if (!res.ok || !body.data) throw new Error(body.error || 'Não foi possível consultar as confirmações.');
+                    setConfirmations(body.data);
+                  } catch (err) {
+                    setConfirmations(null);
+                    setError(err instanceof Error ? err.message : 'Não foi possível consultar as confirmações.');
                   } finally {
                     setLoadingConfirmations(false);
                   }
@@ -1182,7 +1217,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 const rowsToExport = planningMode === 'month' && monthlyPreview
                   ? preview.assignments.filter((a) => monthlyPreview.dates.includes(a.date))
                   : preview.assignments;
-                exportScaleAssignmentsCsv(rowsToExport, map, 'atentai-escala-5x2', {
+                exportScaleAssignmentsCsv(rowsToExport, map, publishedView ? 'atentai-escala-5x2-publicada' : 'atentai-escala-5x2-previa-nao-publicada', {
                   shiftNames: shiftMap,
                   timezone: activeCtx.timezone,
                 });
@@ -1243,7 +1278,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   };
                 });
                 const label = planningMode === 'month' ? currentMonthLabel : `Semana ${monday.split('-').reverse().join('/')}`;
-                exportAccountingSummaryCsv(summaryRows, label);
+                exportAccountingSummaryCsv(summaryRows, `${label} — ${publishedView ? 'Publicada' : 'Prévia não publicada'}`, publishedView ? 'atentai-resumo-contabil-5x2-publicada' : 'atentai-resumo-contabil-5x2-previa');
               }}
             >
               <Download className="size-4 mr-2" /> Resumo Contábil (CSV)
@@ -1284,18 +1319,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 size="sm"
                 disabled={busy || applyingStrategy}
                 onClick={() => {
-                  setDemo(null);
-                  setCompletion(null);
-                  setStrategicReport(null);
-                  setSelectedScenarioId(null);
-                  setMonday(p.period_start);
-                  setPlanningMode('week');
-                  setMonthlyPreview(null);
-                  setStored(p);
-                  setPreview(p.summary);
-                  setPreviewContext(p.summary.context || c);
-                  setSetupVersion(p.setup_version);
-                  setConfirmation(null);
+                  openStoredPlan(p);
                 }}
               >
                 Abrir
