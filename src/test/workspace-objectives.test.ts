@@ -1,9 +1,21 @@
 import { describe, it, expect } from "vitest";
-import { workspaceAreas, validSection } from "../lib/module-destinations";
+import { workspaceAreas, validSection, workspaceViewFromLocation } from "../lib/module-destinations";
 import { searchWorkspace } from "../lib/workspace-search";
 import { walletSnapshot, scaleSnapshot } from "../lib/workspace-snapshot";
 
 describe("Direct module destinations", () => {
+  it("preserves the NFS-e destination after refresh and leaves unrelated hashes invalid", () => {
+    expect(workspaceViewFromLocation('/', '#/nfse/invoices')).toBe('nfse');
+    expect(workspaceViewFromLocation('/', '#/nfse/config')).toBe('nfse');
+    expect(workspaceViewFromLocation('/protege', '#/protege/central')).toBe('protege');
+    expect(workspaceViewFromLocation('/', '#/unknown')).toBeNull();
+  });
+  it("finds the included tax reform guidance only for the scale manager", () => {
+    const items = [{ view: 'scale', label: 'Escala' }];
+    expect(searchWorkspace(workspaceAreas(items, true), 'reforma tributária').some(item => item.section === 'fiscal')).toBe(true);
+    expect(searchWorkspace(workspaceAreas(items, false), 'reforma tributária')).toEqual([]);
+    expect(searchWorkspace(workspaceAreas([{ view: 'bolso', label: 'Bolso' }], true), 'reforma tributária')).toEqual([]);
+  });
   it("search resolves férias directly to its area", () => {
     const items = workspaceAreas([{ view: "scale", label: "Escala" }], true);
     expect(

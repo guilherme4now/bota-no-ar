@@ -1,0 +1,115 @@
+// Application-level integration: the real request handler, solver and review run;
+// Supabase is a test double. This does not certify the database transaction.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { setupAnswersSchema } from '../lib/scale-setup';
+import { handleScalePlanning } from '../server/edge/shared/scale-planning-api';
+import type { PlanAssignment } from '../lib/scale-planning';
+
+const adminRpc = vi.hoisted(() => vi.fn());
+vi.mock('../integrations/supabase/client.server', () => ({ supabaseAdmin: { rpc: adminRpc } }));
+const COMPANY='11111111-1111-4111-8111-111111111111', UNIT='22222222-2222-4222-8222-222222222222', EMP='33333333-3333-4333-8333-333333333333', OTHER='44444444-4444-4444-8444-444444444444', SHIFT='55555555-5555-4555-8555-555555555555', PLAN='66666666-6666-4666-8666-666666666666';
+const monday='2026-12-21';
+const answers=setupAnswersSchema.parse({
+ model:'5x2', sectors:['Operação'], operating_days:[0,1,2,3,4],
+ daily_minutes:480,weekly_minutes:2400,rest_mode:'fixed', fixed_rest_days:{[EMP]:[5,6],[OTHER]:[5,6]},
+ shifts:[{id:SHIFT,name:'Dia',sector:'Operação',start:'08:00',end:'17:00',pause:60}],
+ employee_ids:[EMP,OTHER],employee_shifts:{[EMP]:[SHIFT],[OTHER]:[SHIFT]},
+ coverage:[0,1,2,3,4].map(day=>({day,shift_id:SHIFT,minimum:1,ideal:2})),
+});
+function fixture(){
+ const state:Record<string,unknown> = {
+  scale_setup_configs:{status:'completed',answers,version:3},
+  company_units:{timezone:'America/Sao_Paulo'},
+  scale_employees:[{id:EMP,display_name:'Ana',active:true},{id:OTHER,display_name:'Bruno',active:true}],
+  scale_employee_availability:[], scale_shift_requests:[],scale_rules:null,scale_shifts:[],scale_vacations:[],scale_weekly_plans:[],
+ };
+ const client={
+  rpc:vi.fn(async()=>({data:true,error:null})),
+  from:(table:string)=>{
+   const result=()=>({data:state[table],error:null});
+   const chain={select:()=>chain,eq:()=>chain,neq:()=>chain,in:()=>chain,gte:()=>chain,lte:()=>chain,is:()=>chain,order:()=>chain,limit:()=>chain,maybeSingle:async()=>table==='scale_weekly_plans'?{data:(state[table] as unknown[])[0]??null,error:null}:result(),single:async()=>result(),then:(resolve:(value:ReturnType<typeof result>)=>void)=>Promise.resolve(result()).then(resolve)};
+   return chain;
+  },
+ } as unknown as SupabaseClient;
+ const request=(action:string,extra:Record<string,unknown>={})=>handleScalePlanning(new Request('https://test.invalid/scale/planning',{method:'POST',body:JSON.stringify({company_id:COMPANY,unit_id:UNIT,period_start:monday,action,confirmed:true,...extra})}),client,EMP);
+ return {state,request};
+}
+
+describe('Jornada 5x2: API real com persistência simulada',()=>{
+ beforeEach(()=>adminRpc.mockReset());
+ it('gera, salva, impede adulteração e publicação obsoleta, publica e rejeita retry já publicado',async()=>{
+  const {request,state}=fixture();
+  const generation=await request('generate');
+  expect(generation.status).toBe(200);
+  const {data}=await generation.json();
+  const rows:PlanAssignment[]=data.summary.assignments;
+  expect(rows).toHaveLength(10);
+  expect(data.summary.issues).toEqual([]);
+  expect(data.summary.total_minutes).toBe(4800);
+  expect(data.summary.coverage_percent).toBe(100);
+  adminRpc.mockResolvedValueOnce({data:PLAN,error:null});
+  const saved=await request('save',{setup_version:3,assignments:rows});
+  expect(saved.status).toBe(200);
+  expect((await saved.json()).data.id).toBe(PLAN);
+  expect(adminRpc).toHaveBeenLastCalledWith('commit_scale_week',expect.objectContaining({p_publish:false,p_setup_version:3,p_actor:EMP}));
+  state['scale_weekly_plans']=[{id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null}];
+  const publishPayload={setup_version:3,assignments:rows,plan_id:PLAN,version:1};
+  expect((await request('publish',{...publishPayload,setup_version:2})).status).toBe(400);
+  expect((await request('publish',{...publishPayload,confirmed:false})).status).toBe(400);
+  expect((await request('publish',{...publishPayload,assignments:rows.map((r,i)=>i===0?{...r,break_minutes:0}:r)})).status).toBe(400);
+  expect(adminRpc).toHaveBeenCalledTimes(1);
+  state['scale_weekly_plans']=[{id:PLAN,period_start:'2026-12-28',status:'draft',version:1,deleted_at:null}];
+  expect((await request('publish',publishPayload)).status).toBe(400);
+  expect((await request('save',publishPayload)).status).toBe(400);
+  expect(adminRpc).toHaveBeenCalledTimes(1);
+  state['scale_weekly_plans']=[{id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null}];
+  adminRpc.mockResolvedValueOnce({data:PLAN,error:null});
+  expect((await request('publish',publishPayload)).status).toBe(200);
+  expect(adminRpc).toHaveBeenLastCalledWith('commit_scale_week',expect.objectContaining({p_publish:true,p_plan:PLAN,p_version:1,p_assignments:rows}));
+  // Simulate the published rows now returned by the DB: duplicate publish cannot reach RPC.
+  state['scale_shifts']=rows.map(row=>({...row,status:'published'}));
+  expect((await request('publish',publishPayload)).status).toBe(400);
+  expect(adminRpc).toHaveBeenCalledTimes(2);
+ });
+ it('blocks new drafts and publication without the identity of an existing proposal, and refuses duplicates',async()=>{
+  const {request,state}=fixture();
+  const generated=await request('generate');
+  const {data}=await generated.json();
+  const payload={setup_version:3,assignments:data.summary.assignments};
+  const draft={id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null};
+  state['scale_weekly_plans']=[draft];
+  for(const action of ['save','publish']){
+   const res=await request(action,payload);
+   expect(res.status).toBe(400);
+   expect((await res.json()).error).toContain('Já existe uma proposta');
+  }
+  expect(adminRpc).not.toHaveBeenCalled();
+  state['scale_weekly_plans']=[draft,{...draft,id:OTHER}];
+  const duplicate=await request('save',{...payload,plan_id:PLAN,version:1});
+  expect(duplicate.status).toBe(400);
+  expect((await duplicate.json()).error).toContain('duplicidade');
+  expect(adminRpc).not.toHaveBeenCalled();
+  state['scale_weekly_plans']=[{...draft,status:'published'}];
+  expect((await request('save',payload)).status).toBe(400);
+  expect(adminRpc).not.toHaveBeenCalled();
+ });
+ it('regera com ausência aprovada, mantém cobertura, permite rascunho e bloqueia contrato incompatível',async()=>{
+  const {request,state}=fixture();
+  state['scale_shift_requests']=[{requester_employee_id:EMP,request_type:'time_off',requested_starts_at:'2026-12-21T03:00:00Z',requested_ends_at:'2026-12-22T03:00:00Z'}];
+  const generated=await request('generate');
+  expect(generated.status).toBe(200);
+  const {data}=await generated.json();
+  const rows:PlanAssignment[]=data.summary.assignments;
+  expect(rows.filter(row=>row.employee_id===EMP)).toHaveLength(4);
+  expect(rows.some(row=>row.employee_id===EMP&&row.date===monday)).toBe(false);
+  expect(data.summary.coverage_percent).toBe(100);
+  adminRpc.mockResolvedValueOnce({data:PLAN,error:null});
+  expect((await request('save',{assignments:rows,setup_version:3})).status).toBe(200);
+  state['scale_weekly_plans']=[{id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null}];
+  const publication=await request('publish',{assignments:rows,setup_version:3,plan_id:PLAN,version:1});
+  expect(publication.status).toBe(400);
+  expect((await publication.json()).error).toContain('proteções atuais');
+  expect(adminRpc).toHaveBeenCalledTimes(1);
+ });
+});

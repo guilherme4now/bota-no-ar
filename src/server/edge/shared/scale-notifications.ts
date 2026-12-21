@@ -98,6 +98,16 @@ export function formatEmployeeScaleWhatsAppMessage(params: {
   return lines.join('\n');
 }
 
+// Fail closed when the company-wide directory cannot establish a unique active owner.
+function uniqueEmployeePhone(phone: string, employeeId: string, directory: Array<{id:string;phone:string|null;active?:boolean}>): boolean {
+  const comparable = phone.slice(0,4) + phone.slice(-8);
+  const matches = directory.filter(row => {
+    if(row.active===false)return false;
+    try { const n = row.phone ? normalizeEmployeePhone(row.phone) : null; return n && n.slice(0,4) + n.slice(-8) === comparable; } catch { return false; }
+  });
+  return matches.length===1 && matches[0]?.id===employeeId;
+}
+
 export async function handleNotifyPublishedScale(
   req: Request,
   client: SupabaseClient,
@@ -239,11 +249,7 @@ export async function handleNotifyPublishedScale(
         continue;
       }
 
-      const comparable = normalizedPhone.slice(0,4) + normalizedPhone.slice(-8);
-      const matches = (phoneDirectory.data || []).filter(row => {
-        try { const n = row.phone ? normalizeEmployeePhone(row.phone) : null; return n && n.slice(0,4) + n.slice(-8) === comparable; } catch { return false; }
-      });
-      if (matches.length !== 1 || matches[0]?.id !== emp.id) { ambiguousPhone.push(emp.display_name); continue; }
+      if (!uniqueEmployeePhone(normalizedPhone,emp.id,phoneDirectory.data)) { ambiguousPhone.push(emp.display_name); continue; }
       const text = formatEmployeeScaleWhatsAppMessage({
         reminder: pendingOnly,
         employeeName: emp.display_name,
@@ -466,8 +472,8 @@ export async function buildSmartSwapAdviceForAgent(
       },
     };
 
-    const proposals = findSmartDayOffSwaps(targetAssignment, assignments, context);
-    const blocked = findEligibleSubstitutes(targetAssignment, assignments, context);
+    const proposals = findSmartDayOffSwaps(targetAssignment, assignments, context, true);
+    const blocked = findEligibleSubstitutes(targetAssignment, assignments, context, true);
     const targetName = employees.find((e) => e.id === targetAssignment.employee_id)?.display_name || 'Colaborador';
     const summary = formatSmartSwapSummary(proposals, blocked);
 
@@ -804,7 +810,7 @@ export async function handleExecutePublishedSwap(
 
     let notifiedCount = 0;
     if (notifyWhatsApp) try {
-      const [unitRes, instanceRes, empsRes] = await Promise.all([
+      const [unitRes, instanceRes, empsRes, phoneDirectory] = await Promise.all([
         adminClient.from('company_units').select('name,timezone').eq('id', unitId).maybeSingle(),
         adminClient
           .from('whatsapp_instances')
@@ -816,13 +822,14 @@ export async function handleExecutePublishedSwap(
           .maybeSingle(),
         adminClient
           .from('scale_employees')
-          .select('id,display_name,phone')
+          .select('id,display_name,phone,active,scale_crm_records(notes,deleted_at)')
           .eq('company_id', companyId)
           .eq('unit_id', unitId)
           .in('id', [originalEmployeeId, substituteEmployeeId]),
+        adminClient.from('scale_employees').select('id,phone,active').eq('company_id',companyId).eq('active',true).limit(1000),
       ]);
 
-      if (!unitRes.error && !instanceRes.error && !empsRes.error && instanceRes.data?.instance_name && empsRes.data?.length) {
+      if (!unitRes.error && !instanceRes.error && !empsRes.error && !phoneDirectory.error && Array.isArray(phoneDirectory.data) && phoneDirectory.data.length<1000 && instanceRes.data?.instance_name && empsRes.data?.length) {
         const tz = unitRes.data?.timezone || 'America/Sao_Paulo';
         const targetDay = formatInTimeZone(parseISO(targetShift.starts_at), tz, 'dd/MM (HH:mm)');
         const compDay = compShift ? formatInTimeZone(parseISO(compShift.starts_at), tz, 'dd/MM (HH:mm)') : null;
@@ -836,29 +843,28 @@ export async function handleExecutePublishedSwap(
             return evolutionFetch(config, 'POST', `/message/sendText/${encodeName(instanceName)}`, { number: phone, text });
           });
 
-        const notices: Array<{ phone: string | null; text: string }> = [
+        const notices: Array<{ employeeId:string; phone: string | null; text: string }> = [
           {
-            phone: empA?.phone ?? null,
+            employeeId:originalEmployeeId,
+            phone: empA?.active && !isArchivedCrmRecord(Array.isArray(empA.scale_crm_records)?empA.scale_crm_records[0]:empA.scale_crm_records) ? empA.phone : null,
             text: compDay
               ? `Olá, ${empA?.display_name || 'colaborador'}! Sua troca de folga foi aprovada pelo gestor: ${empB?.display_name || 'um colega'} cobrirá seu turno de ${targetDay} e você assumirá o turno de ${compDay}. Peça ao gestor para reenviar sua escala atualizada para confirmar.`
               : `Olá, ${empA?.display_name || 'colaborador'}! Sua substituição no turno de ${targetDay} foi aprovada pelo gestor. Peça ao gestor para reenviar sua escala atualizada para confirmar.`,
           },
           {
-            phone: empB?.phone ?? null,
+            employeeId:substituteEmployeeId,
+            phone: empB?.active && !isArchivedCrmRecord(Array.isArray(empB.scale_crm_records)?empB.scale_crm_records[0]:empB.scale_crm_records) ? empB.phone : null,
             text: compDay
               ? `Olá, ${empB?.display_name || 'colaborador'}! O gestor aprovou a troca de folga: você assumirá o turno de ${targetDay} e folgará no turno de ${compDay}. Peça ao gestor para reenviar sua escala atualizada para confirmar.`
               : `Olá, ${empB?.display_name || 'colaborador'}! O gestor escalou você para cobrir o turno de ${targetDay}. Peça ao gestor para reenviar sua escala atualizada para confirmar.`,
           },
         ];
 
-        const normalized = notices.map(n=>normalizeEmployeePhone(n.phone || ''));
-        const sharedPhone = normalized[0] && normalized[0] === normalized[1];
         for (const n of notices) {
-          if (sharedPhone) continue;
           if (!n.phone) continue;
           try {
             const norm = normalizeEmployeePhone(n.phone);
-            if (!norm) continue;
+            if (!norm || !uniqueEmployeePhone(norm,n.employeeId,phoneDirectory.data)) continue;
             await sender(instanceRes.data.instance_name, norm, n.text);
             notifiedCount++;
           } catch {

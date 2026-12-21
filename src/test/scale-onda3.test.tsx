@@ -128,7 +128,7 @@ describe('Onda 3 — Shift x Weekday coverage matrix & manager-grade schedule gr
     ];
     const summary = analyzePlan(assignments, '2026-11-23', ctx);
 
-    render(
+    const { rerender } = render(
       <ScalePlanPreview
         summary={summary}
         context={ctx}
@@ -165,5 +165,26 @@ describe('Onda 3 — Shift x Weekday coverage matrix & manager-grade schedule gr
     expect(copiedText).toContain('Olá Carlos Porteiro!');
     expect(copiedText).toContain('Portaria Noite (22:36–05:00)');
     expect(copiedText).toContain('Folga');
+    expect(copiedText).toContain('PRÉVIA NÃO PUBLICADA');
+
+    const absenceContext = {...ctx, absences: [{
+      requester_employee_id: emp1, request_type: 'time_off',
+      requested_starts_at: '2026-11-23T03:00:00Z', requested_ends_at: '2026-11-24T03:00:00Z',
+    }]};
+    const withAbsence = analyzePlan(assignments.slice(1), '2026-11-23', absenceContext);
+    rerender(<ScalePlanPreview summary={withAbsence} context={absenceContext} monday="2026-11-23" locked={false} published={false} onChange={vi.fn()} />);
+    expect(screen.getAllByText(/4T · 2F · 1 ausência/).length).toBeGreaterThan(0);
+    const dayFields = screen.getAllByLabelText('Carlos Porteiro em 2026-11-23');
+    expect(dayFields.every(el => (el as HTMLSelectElement).disabled)).toBe(true);
+    fireEvent.click(screen.getAllByLabelText('Copiar escala de Carlos Porteiro')[0]!);
+    expect(writeText.mock.calls[1]?.[0]).toContain('23/11: Ausência aprovada');
+
+    rerender(<ScalePlanPreview summary={summary} context={ctx} monday="2026-11-23" datesOverride={['2026-11-24', '2026-11-25']} isMonthly monthLabel="Novembro de 2026" locked={true} published={true} onChange={vi.fn()} />);
+    expect(screen.getAllByText(/2T · 0F · 16h/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByLabelText('Copiar escala de Carlos Porteiro')[0]!);
+    const publishedCopy = String(writeText.mock.calls[2]?.[0] ?? '');
+    expect(publishedCopy).toContain('ESCALA PUBLICADA');
+    expect(publishedCopy).not.toContain('23/11');
+
   });
 });

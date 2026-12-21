@@ -11,6 +11,9 @@ export function publicationCompatibilityIssues(assignments: PlanAssignment[], mo
     if (rows.length !== required || new Set(rows.map(row => row.date)).size !== required) {
       issues.push(`${employee.display_name}: a publicação atual aceita ${required} dia(s) nesta semana. O regime ou a exceção desta prévia exige atualização das proteções de publicação.`);
     }
+    if (rows.some(row=>netMinutes(row)+row.break_minutes>360&&row.break_minutes<context.rules.pause)) {
+      issues.push(`${employee.display_name}: a pausa desta prévia não é compatível com a proteção atual de publicação. Revise a jornada ou a regra com RH.`);
+    }
     if (rows.some(row => netMinutes(row) > context.answers.daily_minutes) || rows.reduce((sum, row) => sum + netMinutes(row), 0) > context.answers.weekly_minutes) {
       issues.push(`${employee.display_name}: a jornada individual ultrapassa o limite da unidade aceito pela publicação atual.`);
     }
@@ -37,7 +40,8 @@ export function monthlyCommitSteps(mondays: string[], assignments: PlanAssignmen
     const dates = new Set(weekDates(monday));
     const rows = assignments.filter(row => dates.has(row.date));
     const matches = plans.filter(plan => plan.period_start === monday);
-    const stored = matches.find(plan => plan.status === 'published') ?? matches[0];
+    if (matches.length > 1) throw new Error(`A semana de ${monday} possui mais de uma escala ativa. Resolva a duplicidade antes de confirmar o mês.`);
+    const stored = matches[0];
     if (stored?.status === 'published' && fingerprint(stored.assignments) !== fingerprint(rows)) {
       throw new Error(`A semana de ${monday} já está publicada com outros turnos. Revise-a antes de confirmar o mês.`);
     }

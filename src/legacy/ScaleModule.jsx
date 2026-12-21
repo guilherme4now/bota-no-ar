@@ -16,12 +16,10 @@ import { scaleOverviewMetrics, readOverviewList } from '@/lib/scale/scale-overvi
 import { reviewSwapCandidates } from '@/lib/scale/swap-review';
 import { addDays, format, parseISO, startOfWeek } from 'date-fns';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
+import { manualShiftIssue } from '@/lib/scale/manual-validation';
+import { formatUnitShift, resolveShiftTimezone } from '@/lib/scale/shift-display';
 import { validSection } from '@/lib/module-destinations';
 const AgentModule = lazy(() => import('./AgentModule'));
-
-function formatDate(dateStr) {
-  return new Date(dateStr).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-}
 
 function formatDateShort(dateStr) {
   if (!dateStr) return '—';
@@ -48,13 +46,14 @@ const TABS_MANAGER = [
   { key: 'planning', label: 'Planejar escala' },
   { key: 'crm', label: 'Equipe & Férias' },
   { key: 'chat', label: 'Assistente & WhatsApp' },
+  { key: 'fiscal', label: 'Reforma tributária' },
 ];
 
 const ALL_MANAGER_SECTIONS = [
   { key: 'overview' }, { key: 'planning' }, { key: 'results' }, { key: 'agenda' }, { key: 'shifts' },
   { key: 'conflicts' }, { key: 'rules' }, { key: 'versions' },
   { key: 'crm' }, { key: 'employees' }, { key: 'vacations' }, { key: 'requests' },
-  { key: 'chat' }, { key: 'whatsapp' },
+  { key: 'chat' }, { key: 'whatsapp' }, { key: 'fiscal' },
 ];
 
 const PLANNING_PRIMARY_SUBTABS = [
@@ -82,6 +81,7 @@ const ASSISTANT_SUBTABS = [
 ];
 
 function groupForTab(tab) {
+  if (tab === 'fiscal') return 'fiscal';
   if (['planning', 'results', 'agenda', 'shifts', 'conflicts', 'rules', 'versions'].includes(tab)) return 'planning';
   if (['crm', 'employees', 'vacations', 'requests'].includes(tab)) return 'crm';
   if (['chat', 'whatsapp'].includes(tab)) return 'chat';
@@ -109,7 +109,6 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const [showAddShift, setShowAddShift] = useState(false);
   const [showAddEmployee, setShowAddEmployee] = useState(false);
   const [showAddRequest, setShowAddRequest] = useState(false);
-  const [showPublish, setShowPublish] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [scaleChatPrompt, setScaleChatPrompt] = useState('');
@@ -210,7 +209,11 @@ export default function ScaleModule({ activeOrg, initialSection }) {
             <select
               aria-label="Selecionar empresa ou unidade"
               value={selectedUnit}
-              onChange={(e) => setSelectedUnit(e.target.value)}
+              onChange={(e) => {
+                setShowAddShift(false); setShowAddEmployee(false); setShowAddRequest(false); setShowRules(false);
+                setSetupOpen(false); setScaleChatPrompt(''); setResultMonth(undefined); setError('');
+                setSelectedUnit(e.target.value);
+              }}
               className="admin-select w-full sm:w-auto min-h-9"
             >
               <option value="">Selecione a empresa/unidade...</option>
@@ -329,7 +332,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
           </div>
         )}
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
-        {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule activeOrg={activeOrg} unitId={selectedUnit} scaleOnly compact initialContext="escala" initialInput={scaleChatPrompt} /></Suspense>}
+        {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule key={`${companyId}:${selectedUnit}`} activeOrg={activeOrg} unitId={selectedUnit} scaleOnly compact initialContext="escala" initialInput={scaleChatPrompt} /></Suspense>}
         {(tab === 'planning' || visitedPlanningUnit === selectedUnit) && <div hidden={tab !== 'planning'}><ScalePlanningTab active={tab === 'planning'} key={`${companyId}:${selectedUnit}`} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} onOpenTeam={() => setTab('crm')} onOpenAgenda={() => setTab('agenda')} onOpenResults={(month) => { setResultMonth(month); setTab('results'); }} /></div>}
         {tab === 'results' && <ScaleSavedResults key={`${companyId}:${selectedUnit}:${resultMonth || 'current'}`} companyId={companyId} unitId={selectedUnit} timezone={unitTimezone} initialMonth={resultMonth} onPlan={() => setTab('planning')} />}
         {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
@@ -365,32 +368,37 @@ export default function ScaleModule({ activeOrg, initialSection }) {
                 ].map(([label, prompt]) => <Button type="button" key={label} variant="outline" className="min-h-10 h-auto whitespace-normal text-left" onClick={() => askAssistant(prompt)}>{label}</Button>)}
               </div>
             </form>
-            <section className="rounded-2xl border border-border bg-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
-              <div className="flex-1 space-y-1">
-                <p className="text-xs font-medium text-primary">Bônus incluso no seu plano</p>
-                <h3 className="text-base font-semibold">Reforma tributária, sem complicação</h3>
-                <p className="text-sm text-muted-foreground">Tire dúvidas sobre IBS, CBS, Simples Nacional e a transição. O assistente consulta fontes oficiais e informa a data da consulta. Sem assinatura adicional; uso de IA conforme seu saldo.</p>
-                <p className="text-xs text-muted-foreground">Também pelo WhatsApp conectado da Escala: envie “Reforma tributária”.</p>
-              </div>
-              <Button variant="outline" className="min-h-11 h-auto whitespace-normal" onClick={() => askAssistant('Reforma tributária: quais mudanças preciso acompanhar na minha empresa? Consulte fontes oficiais, indique a data da informação e pergunte meu regime tributário se necessário.')}>Consultar reforma tributária</Button>
+            <section className="rounded-2xl border border-border bg-card p-4 flex flex-wrap items-center gap-3">
+              <div className="flex-1 min-w-0"><h3 className="text-base font-semibold">Reforma tributária</h3><p className="text-sm text-muted-foreground">Orientação inclusa no plano Escala, com uso de IA conforme saldo.</p></div>
+              <Button variant="outline" className="min-h-11" onClick={() => setTab('fiscal')}>Abrir orientação tributária</Button>
             </section>
             <details className="rounded-xl border border-border bg-card px-4 py-2"><summary className="cursor-pointer py-3 text-sm font-medium"><ShieldCheck className="inline size-4 mr-2 text-primary" aria-hidden="true" /> Legislação, sindicato e atualizações</summary><ScaleLegalUpdatePanel /></details>
           </div>
         )}
-        {tab === 'agenda' && <AgendaTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} companyId={companyId} setShowAddShift={setShowAddShift} setShowPublish={setShowPublish} />}
-        {tab === 'shifts' && <ShiftsTab key={dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowAddShift={setShowAddShift} />}
-        {tab === 'rules' && <RulesTab selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
-        {tab === 'conflicts' && <ConflictsTab selectedUnit={selectedUnit} />}
+        {tab === 'fiscal' && (
+            <section aria-label="Reforma tributária" className="rounded-2xl border border-border bg-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="flex-1 space-y-1">
+                <p className="text-xs font-medium text-primary">Bônus incluso no seu plano</p>
+                <h3 className="text-base font-semibold">Reforma tributária, sem complicação</h3>
+                <p className="text-sm text-muted-foreground">Tire dúvidas sobre IBS, CBS, Simples Nacional e a transição. Solicite fontes oficiais e a data de atualização; confirme as orientações com sua contabilidade antes de tomar decisões. Sem assinatura adicional; uso de IA conforme seu saldo.</p>
+                <p className="text-xs text-muted-foreground">Também pelo WhatsApp conectado da Escala: envie “Reforma tributária”.</p>
+              </div>
+              <Button variant="outline" className="min-h-11 h-auto whitespace-normal" onClick={() => askAssistant('Reforma tributária: quais mudanças preciso acompanhar na minha empresa? Consulte fontes oficiais, indique a data da informação e pergunte meu regime tributário se necessário.')}>Consultar reforma tributária</Button>
+            </section>
+        )}
+        {tab === 'agenda' && <AgendaTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} companyId={companyId} setShowAddShift={setShowAddShift} onPlan={() => setTab('planning')} />}
+        {tab === 'shifts' && <ShiftsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={selectedUnitObj?.timezone} companyId={companyId} setShowAddShift={setShowAddShift} />}
+        {tab === 'rules' && <RulesTab key={selectedUnit + ':' + dataVersion} selectedUnit={selectedUnit} companyId={companyId} setShowRules={setShowRules} />}
+        {tab === 'conflicts' && <ConflictsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} />}
         {tab === 'requests' && <RequestsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} companyId={companyId} timezone={unitTimezone} setShowAddRequest={setShowAddRequest} onPlan={() => setTab('planning')} onAsk={askAssistant} />}
         {tab === 'employees' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
-        {tab === 'versions' && <VersionsTab selectedUnit={selectedUnit} />}
+        {tab === 'versions' && <VersionsTab key={selectedUnit} selectedUnit={selectedUnit} />}
         {tab === 'whatsapp' && <div className="space-y-4"><WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="scale" /><RestReminderStatus key={selectedUnit} companyId={companyId} unitId={selectedUnit} /></div>}
       </>}
 
-      {showAddShift && <AddShiftModal selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowAddShift(false)} onSaved={() => { setShowAddShift(false); setError(''); refreshData(); }} />}
+      {showAddShift && <AddShiftModal key={selectedUnit} timezone={unitTimezone} selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowAddShift(false)} onSaved={() => { setShowAddShift(false); setError(''); refreshData(); }} />}
       {showAddEmployee && <AddEmployeeModal companyId={companyId} unitId={selectedUnit} onClose={() => setShowAddEmployee(false)} onSaved={() => { setShowAddEmployee(false); refreshData(); }} />}
-      {showAddRequest && <AddRequestModal companyId={companyId} unitId={selectedUnit} onClose={() => setShowAddRequest(false)} onSaved={() => { setShowAddRequest(false); refreshData(); }} />}
-      {showPublish && <PublishModal unitId={selectedUnit} companyId={companyId} onClose={() => setShowPublish(false)} onSaved={() => { setShowPublish(false); setError(''); refreshData(); }} />}
+      {showAddRequest && <AddRequestModal key={selectedUnit} timezone={unitTimezone} companyId={companyId} unitId={selectedUnit} onClose={() => setShowAddRequest(false)} onSaved={() => { setShowAddRequest(false); refreshData(); }} />}
       {showRules && <RulesModal selectedUnit={selectedUnit} companyId={companyId} onClose={() => setShowRules(false)} onSaved={() => { setShowRules(false); refreshData(); }} />}
       <Dialog open={Boolean(deleteUnitTarget)} onOpenChange={(open) => { if (!open && !deletingUnit) { setDeleteUnitTarget(null); setDeleteUnitError(''); } }}>
         <DialogContent className="sm:max-w-md">
@@ -493,7 +501,7 @@ function ScaleOverviewTab({ selectedUnit, timezone, onNavigate, onOpenSetup }) {
   );
 }
 
-function AgendaTab({ selectedUnit, timezone, setShowAddShift, setShowPublish }) {
+function AgendaTab({ selectedUnit, timezone, setShowAddShift, onPlan }) {
   const [shifts, setShifts] = useState(null);
   const [view, setView] = useState('week');
   const [offset, setOffset] = useState(0);
@@ -528,7 +536,7 @@ function AgendaTab({ selectedUnit, timezone, setShowAddShift, setShowPublish }) 
         <div><h3 className="text-lg font-semibold">Agenda da equipe</h3><p className="text-sm text-muted-foreground">Horário da unidade · {timezone}</p></div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" className="min-h-11" onClick={() => setShowAddShift(true)}>+ Turno</Button>
-          <Button className="min-h-11" disabled={loading || !!error} onClick={() => setShowPublish(true)}>Publicar</Button>
+          <Button className="min-h-11" disabled={loading || !!error} onClick={onPlan}>Planejar e publicar</Button>
         </div>
       </div>
       <div className="flex flex-wrap gap-2 items-center">
@@ -557,16 +565,16 @@ function AgendaTab({ selectedUnit, timezone, setShowAddShift, setShowPublish }) 
   );
 }
 
-function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
+function ShiftsTab({ selectedUnit, companyId, timezone, setShowAddShift }) {
   const [shifts, setShifts] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setError(''); setShifts(null);
     try {
       const res = await apiFetch(`/scale/shifts?unit_id=${selectedUnit}`);
-      if (res.ok) setShifts((await res.json()).data);
+      setShifts(await readOverviewList(res));
     } catch { setError('Erro ao carregar turnos.'); }
     finally { setLoading(false); }
   }, [selectedUnit]);
@@ -587,14 +595,14 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button size="sm" type="button" onClick={() => setShowAddShift(true)}>+ Novo turno</Button>
       </div>
-      {error && <p className="auth-error" role="alert">{error}</p>}
-      {loading && <p className="loading-text">Carregando...</p>}
+      {error && <div role="alert" className="space-y-2"><p className="auth-error">{error}</p><Button variant="outline" onClick={loadData}>Tentar novamente</Button></div>}
+      {loading && <p className="loading-text" role="status">Carregando...</p>}
       <div className="admin-list">
         {shifts?.map((s) => (
           <div key={s.id} className="admin-row">
             <div>
               <span className="row-title">{s.scale_employees?.display_name || 'Funcionário'}</span>
-              <span className="row-sub">{formatDate(s.starts_at)} às {formatDate(s.ends_at)} · {SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
+              <span className="row-sub">{formatUnitShift(s.starts_at, timezone)} às {formatUnitShift(s.ends_at, timezone)} · {resolveShiftTimezone(timezone).label} · {SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
             </div>
             {s.status === 'draft' && <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => handleDelete(s.id)} title="Excluir"><IconTrash /></Button>}
           </div>
@@ -608,24 +616,27 @@ function ShiftsTab({ selectedUnit, companyId, setShowAddShift }) {
 function RulesTab({ selectedUnit, companyId, setShowRules }) {
   const [rules, setRules] = useState(null);
   const [versions, setVersions] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setError(''); setRules(null); setVersions(null);
     try {
       const [rulesRes, verRes] = await Promise.all([
         apiFetch(`/scale/rules?unit_id=${selectedUnit}`),
         apiFetch(`/scale/rule-versions?unit_id=${selectedUnit}`),
       ]);
-      if (rulesRes.ok) setRules((await rulesRes.json()).data);
-      if (verRes.ok) setVersions((await verRes.json()).data);
-    } catch { /* ignore */ }
+      if (!rulesRes.ok || !verRes.ok) throw new Error();
+      setRules((await rulesRes.json()).data);
+      setVersions((await verRes.json()).data);
+    } catch { setError('Não foi possível consultar as regras e o histórico.'); }
     finally { setLoading(false); }
   }, [selectedUnit]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
   if (loading) return <p className="loading-text">Carregando...</p>;
+  if(error)return <div role="alert" className="space-y-2"><p>{error}</p><Button variant="outline" onClick={loadData}>Tentar novamente</Button></div>;
   if (!rules) return <div className="space-y-3"><p className="empty-state">Regras da jornada incompletas — revisão necessária.</p><Button size="sm" type="button" onClick={() => setShowRules(true)}>Configurar regras</Button></div>;
 
   return (
@@ -633,7 +644,7 @@ function RulesTab({ selectedUnit, companyId, setShowRules }) {
       <div className="bolso-section space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="section-h3 m-0">Regras atuais (versão {rules.version_number})</h3>
-          <Button variant="outline" size="sm" type="button" onClick={() => setShowRules(true)}>Editar regras</Button>
+          <span className="text-xs text-muted-foreground">Edição com histórico requer atualização segura</span>
         </div>
         <div className="admin-list">
           <div className="admin-row"><div><span className="row-title">Jornada diária máxima</span><span className="row-sub">{formatDuration(rules.daily_max_minutes)}</span></div></div>
@@ -665,20 +676,26 @@ function RulesTab({ selectedUnit, companyId, setShowRules }) {
 
 function ConflictsTab({ selectedUnit }) {
   const [conflicts, setConflicts] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setConflicts(null); setError(false);
     try {
       const res = await apiFetch(`/scale/conflicts?unit_id=${selectedUnit}`);
-      if (res.ok) setConflicts(await res.json());
-    } catch { /* ignore */ }
+      if (!res.ok) throw new Error();
+      const result=await res.json();
+      if (!Array.isArray(result?.data)) throw new Error();
+      setConflicts(result);
+    } catch { setError(true); }
     finally { setLoading(false); }
   }, [selectedUnit]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
   if (loading) return <p className="loading-text">Verificando...</p>;
+
+  if (error) return <div role="alert" className="space-y-2"><p>Não foi possível verificar os conflitos.</p><Button variant="outline" onClick={loadData}>Tentar novamente</Button></div>;
 
   return (
     <div className="module-content">
@@ -701,7 +718,7 @@ function ConflictsTab({ selectedUnit }) {
           ))}
         </div>
       ) : conflicts?.data?.length === 0 ? (
-        <p className="empty-state">Nenhum conflito detectado.</p>
+        <p className="empty-state">Nenhum conflito detectado nesta consulta. Revise a semana no planejamento antes de publicar.</p>
       ) : <p className="empty-state">Verificando conflitos...</p>}
     </div>
   );
@@ -945,15 +962,6 @@ function VersionsTab({ selectedUnit }) {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  async function handleCancel(id) {
-    const reason = prompt('Motivo do cancelamento?');
-    if (!reason) return;
-    try {
-      await apiFetch('/scale/versions/cancel', { method: 'POST', body: JSON.stringify({ version_id: id, reason }) });
-      loadData();
-    } catch { /* ignore */ }
-  }
-
   return (
     <div className="module-content">
       {loading && <p className="loading-text">Carregando...</p>}
@@ -964,7 +972,7 @@ function VersionsTab({ selectedUnit }) {
               <span className="row-title">{v.version_label}</span>
               <span className="row-sub">{formatDateShort(v.period_start)} a {formatDateShort(v.period_end)} · Publicada em {new Date(v.published_at).toLocaleString('pt-BR')}{v.cancelled_at ? ` · Cancelada: ${v.cancel_reason}` : ''}</span>
             </div>
-            {!v.cancelled_at && <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleCancel(v.id)}>Cancelar versão</Button>}
+            {!v.cancelled_at && <span className="text-xs text-muted-foreground">Cancelamento integral ainda indisponível</span>}
           </div>
         ))}
         {versions?.length === 0 && <p className="empty-state">Nenhuma versão publicada ainda.</p>}
@@ -978,27 +986,39 @@ function EmployeeView({ activeOrg, initialSection }) {
   const [shifts, setShifts] = useState(null);
   const [loading, setLoading] = useState(false);
   const [requests, setRequests] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [actionMessage, setActionMessage] = useState('');
+  const [confirming, setConfirming] = useState(null);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setLoadError('');
+    setShifts(null); setRequests(null);
     try {
+      const company = encodeURIComponent(activeOrg?.company_id || '');
       const [shiftsRes, reqRes] = await Promise.all([
-        apiFetch('/scale/my-shifts'),
-        apiFetch('/scale/requests?unit_id=' + (activeOrg?.unit_id || '')),
+        apiFetch('/scale/my-shifts?company_id=' + company),
+        apiFetch('/scale/my-requests?company_id=' + company),
       ]);
       if (shiftsRes.ok) setShifts((await shiftsRes.json()).data);
       if (reqRes.ok) setRequests((await reqRes.json()).data);
-    } catch { /* ignore */ }
+      if (!shiftsRes.ok || !reqRes.ok) setLoadError('Não foi possível carregar todos os dados da sua escala.');
+    } catch { setLoadError('Não foi possível carregar sua escala. Confira a conexão e tente novamente.'); }
     finally { setLoading(false); }
   }, [activeOrg]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
   async function handleConfirm(shiftId, employeeId, companyId, unitId, response) {
+    if (confirming) return;
+    setConfirming(shiftId); setActionError(''); setActionMessage('');
     try {
-      await apiFetch('/scale/confirmations', { method: 'POST', body: JSON.stringify({ shift_id: shiftId, employee_id: employeeId, company_id: companyId, unit_id: unitId, response }) });
-      loadData();
-    } catch { /* ignore */ }
+      const result = await apiFetch('/scale/confirmations', { method: 'POST', body: JSON.stringify({ shift_id: shiftId, employee_id: employeeId, company_id: companyId, unit_id: unitId, response }) });
+      if (!result.ok) throw new Error('Não foi possível registrar sua resposta.');
+      setActionMessage('Resposta registrada. Uma troca ou mudança de horário depende do gestor.');
+      await loadData();
+    } catch { setActionError('Não foi possível registrar sua resposta. Tente novamente.'); }
+    finally { setConfirming(null); }
   }
 
   return (
@@ -1006,9 +1026,12 @@ function EmployeeView({ activeOrg, initialSection }) {
       <div className="module-header">
         <div><span className="module-kicker">Minha escala</span><h2>Atentai Escala</h2></div>
       </div>
-      <nav className="admin-tabs">{TABS_EMPLOYEE.map((t) => <Button variant="outline" key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>{t.label}</Button>)}</nav>
-      {loading && <p className="loading-text">Carregando...</p>}
+      <nav className="admin-tabs employee-tabs" aria-label="Minha escala">{TABS_EMPLOYEE.map((t) => <Button variant="outline" key={t.key} className={`admin-tab ${tab === t.key ? 'active' : ''}`} aria-pressed={tab === t.key} onClick={() => setTab(t.key)}>{t.label}</Button>)}</nav>
+      {loading && <p className="loading-text" role="status">Carregando sua escala…</p>}
 
+      {loadError && <div role="alert" className="auth-error">{loadError} <Button variant="outline" disabled={loading} onClick={loadData}>Tentar novamente</Button></div>}
+      {actionError && <p role="alert" className="auth-error">{actionError}</p>}
+      {actionMessage && <p role="status" className="auth-message">{actionMessage}</p>}
       {tab === 'my-shifts' && (
         <div className="module-content">
           <div className="admin-list">
@@ -1017,15 +1040,15 @@ function EmployeeView({ activeOrg, initialSection }) {
               return (
                 <div key={s.id} className="admin-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}>
                   <div>
-                    <span className="row-title">{formatDate(s.starts_at)} às {formatDate(s.ends_at)}</span>
-                    <span className="row-sub">{SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
+                    <span className="row-title">{formatUnitShift(s.starts_at, s.company_units?.timezone)} às {formatUnitShift(s.ends_at, s.company_units?.timezone)}</span>
+                    <span className="row-sub">{resolveShiftTimezone(s.company_units?.timezone).label} · {SHIFT_STATUS[s.status] || s.status}{s.break_minutes > 0 ? ` · Pausa ${s.break_minutes}min` : ''}</span>
                   </div>
-                  {s.status === 'pending_confirmation' && !conf && (
+                  {['published', 'pending_confirmation'].includes(s.status) && !conf && (
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <Button variant="outline" className="toggle-btn on" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'available')}>Posso</Button>
-                      <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'unavailable')}>Não posso</Button>
-                      <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'swap')}>Quero propor troca</Button>
-                      <Button variant="outline" className="toggle-btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'talk_manager')}>Falar com gestor</Button>
+                      <Button variant="outline" className="toggle-btn on" disabled={Boolean(confirming)} style={{ fontSize: 13, minHeight: 44, padding: '8px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'available')}>Posso</Button>
+                      <Button variant="outline" className="toggle-btn" disabled={Boolean(confirming)} style={{ fontSize: 13, minHeight: 44, padding: '8px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'unavailable')}>Não posso</Button>
+                      <Button variant="outline" className="toggle-btn" disabled={Boolean(confirming)} style={{ fontSize: 13, minHeight: 44, padding: '8px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'swap')}>Sinalizar troca</Button>
+                      <Button variant="outline" className="toggle-btn" disabled={Boolean(confirming)} style={{ fontSize: 13, minHeight: 44, padding: '8px 12px' }} onClick={() => handleConfirm(s.id, s.employee_id, s.company_id || activeOrg?.company_id, s.unit_id, 'talk_manager')}>Falar com gestor</Button>
                     </div>
                   )}
                   {conf && <span className="scale-conflict-badge warning">Você respondeu: {conf.response === 'available' ? 'Posso' : conf.response === 'unavailable' ? 'Não posso' : conf.response === 'swap' ? 'Quero trocar' : 'Falar com gestor'}</span>}
@@ -1039,19 +1062,19 @@ function EmployeeView({ activeOrg, initialSection }) {
 
       {tab === 'my-availability' && (
         <div className="module-content">
-          <p className="empty-state">Disponibilidade semanal será configurável aqui em breve. Use "Minhas solicitações" para registrar indisponibilidades pontuais.</p>
+          <p className="empty-state">O cadastro de disponibilidade ainda não está disponível aqui. Solicite ajustes ao seu gestor.</p>
         </div>
       )}
 
       {tab === 'my-requests' && (
         <div className="module-content">
           <div className="admin-list">
-            {requests?.filter((r) => r.status === 'pending').map((r) => (
+            {requests?.map((r) => (
               <div key={r.id} className="admin-row">
                 <div><span className="row-title">{r.request_type === 'time_off' ? 'Folga' : r.request_type === 'swap' ? 'Troca' : r.request_type === 'unavailability' ? 'Indisponibilidade' : 'Correção'}</span><span className="row-sub">{r.status === 'pending' ? 'Pendente' : r.status === 'approved' ? 'Aprovada' : 'Rejeitada'}{r.reason ? ` · ${r.reason}` : ''}</span></div>
               </div>
             ))}
-            {(!requests || requests.filter((r) => r.status === 'pending').length === 0) && <p className="empty-state">Nenhuma solicitação pendente.</p>}
+            {requests?.length === 0 && <p className="empty-state">Você ainda não tem solicitações registradas.</p>}
           </div>
         </div>
       )}
@@ -1073,7 +1096,7 @@ function Modal({ title, children, onClose }) {
 
 function IconTrash() { return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6" /></svg>; }
 
-function AddShiftModal({ selectedUnit, companyId, onClose, onSaved }) {
+function AddShiftModal({ selectedUnit, companyId, timezone, onClose, onSaved }) {
   const [employees, setEmployees] = useState(null);
   const [employeeId, setEmployeeId] = useState('');
   const [startsAt, setStartsAt] = useState('');
@@ -1083,31 +1106,39 @@ function AddShiftModal({ selectedUnit, companyId, onClose, onSaved }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let current = true;
     (async () => {
-      const res = await apiFetch(`/scale/employees?unit_id=${selectedUnit}`);
-      if (res.ok) setEmployees((await res.json()).data);
+      try {
+        const rows = await readOverviewList(await apiFetch(`/scale/employees?unit_id=${selectedUnit}`));
+        if (current) setEmployees(rows.filter(emp => emp.active === true));
+      } catch { if(current) setError('Não foi possível carregar os funcionários ativos. Feche e tente novamente.'); }
     })();
+    return () => { current = false; };
   }, [selectedUnit]);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setLoading(true); setError('');
     try {
-      if (!employeeId || !startsAt || !endsAt) throw new Error('Preencha todos os campos');
-      const res = await apiFetch('/scale/shifts', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: selectedUnit, employee_id: employeeId, starts_at: startsAt, ends_at: endsAt, break_minutes: Number(breakMinutes) }) });
-      if (!res.ok) throw new Error();
+      if (!employees?.some(emp => emp.id === employeeId) || !startsAt || !endsAt) throw new Error('Selecione um funcionário ativo e informe início e fim.');
+      const start = fromZonedTime(startsAt, timezone).toISOString(), end = fromZonedTime(endsAt, timezone).toISOString();
+      const issue = manualShiftIssue(start, end, Number(breakMinutes));
+      if (issue) throw new Error(issue);
+      const res = await apiFetch('/scale/shifts', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: selectedUnit, employee_id: employeeId, starts_at: start, ends_at: end, break_minutes: Number(breakMinutes) }) });
+      if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'Não foi possível criar o turno.'); }
       onSaved();
-    } catch { setError('Não foi possível criar o turno. Verifique conflitos de horário.'); }
+    } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível criar o turno.'); }
     finally { setLoading(false); }
   }
 
   return <Modal title="Novo turno" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
+    <p className="text-sm text-muted-foreground">Rascunho avulso · horário da unidade ({timezone}). Este rascunho não será publicado. Para editar e publicar uma escala semanal, use Planejar escala.</p>
     <label>Funcionário<select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="">Selecione...</option>{employees?.map((emp) => <option key={emp.id} value={emp.id}>{emp.display_name}</option>)}</select></label>
     <label>Início<input value={startsAt} onChange={(e) => setStartsAt(e.target.value)} type="datetime-local" /></label>
     <label>Fim<input value={endsAt} onChange={(e) => setEndsAt(e.target.value)} type="datetime-local" /></label>
     <label>Pausa (minutos)<input value={breakMinutes} onChange={(e) => setBreakMinutes(e.target.value)} type="number" min="0" max="1440" /></label>
     {error && <div className="auth-error">{error}</div>}
-    <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar'}</Button>
+    <Button variant="outline" className="auth-submit" disabled={loading || !employees?.length}>{loading ? 'Salvando...' : 'Salvar'}</Button>
   </form></Modal>;
 }
 
@@ -1122,20 +1153,23 @@ function AddEmployeeModal({ companyId, unitId, onClose, onSaved }) {
     try {
       if (!name.trim()) throw new Error('Informe o nome');
       const res = await apiFetch('/scale/employees', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: unitId, display_name: name.trim() }) });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        if (res.status === 403) throw new Error('Você não tem permissão para cadastrar nesta unidade. Consulte o administrador da organização.');
+        throw new Error('Não foi possível cadastrar. Tente novamente.');
+      }
       onSaved();
-    } catch { setError('Não foi possível cadastrar.'); }
+    } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível cadastrar.'); }
     finally { setLoading(false); }
   }
 
   return <Modal title="Novo funcionário" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
     <label>Nome<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome do colaborador" /></label>
-    {error && <div className="auth-error">{error}</div>}
+    {error && <div className="auth-error" role="alert">{error}</div>}
     <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar'}</Button>
   </form></Modal>;
 }
 
-function AddRequestModal({ companyId, unitId, onClose, onSaved }) {
+function AddRequestModal({ companyId, unitId, timezone, onClose, onSaved }) {
   const [employees, setEmployees] = useState(null);
   const [employeeId, setEmployeeId] = useState('');
   const [requestType, setRequestType] = useState('time_off');
@@ -1157,50 +1191,26 @@ function AddRequestModal({ companyId, unitId, onClose, onSaved }) {
     setLoading(true); setError('');
     try {
       if (!employeeId) throw new Error('Selecione o funcionário');
-      const res = await apiFetch('/scale/requests', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: unitId, requester_employee_id: employeeId, request_type: requestType, requested_starts_at: startsAt || null, requested_ends_at: endsAt || null, reason: reason || null }) });
-      if (!res.ok) throw new Error();
+      const needsPeriod = requestType === 'time_off' || requestType === 'unavailability';
+      if ((needsPeriod || startsAt || endsAt) && (!startsAt || !endsAt)) throw new Error('Informe início e fim da solicitação.');
+      const start = startsAt ? fromZonedTime(startsAt,timezone).toISOString() : null;
+      const end = endsAt ? fromZonedTime(endsAt,timezone).toISOString() : null;
+      if (start && end && Date.parse(end) <= Date.parse(start)) throw new Error('O fim deve ser posterior ao início.');
+      const res = await apiFetch('/scale/requests', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: unitId, requester_employee_id: employeeId, request_type: requestType, requested_starts_at: start, requested_ends_at: end, reason: reason || null }) });
+      if (!res.ok) {const body=await res.json().catch(()=>({})); throw new Error(body.error || 'Não foi possível enviar.');}
       onSaved();
-    } catch { setError('Não foi possível enviar.'); }
+    } catch (err) { setError(err instanceof Error?err.message:'Não foi possível enviar.'); }
     finally { setLoading(false); }
   }
 
   return <Modal title="Nova solicitação" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
-    <label>Funcionário<select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="">Selecione...</option>{employees?.map((emp) => <option key={emp.id} value={emp.id}>{emp.display_name}</option>)}</select></label>
+    <label>Funcionário<select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="">Selecione...</option>{employees?.filter(emp=>emp.active).map((emp) => <option key={emp.id} value={emp.id}>{emp.display_name}</option>)}</select></label>
     <label>Tipo<select value={requestType} onChange={(e) => setRequestType(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="time_off">Folga</option><option value="swap">Troca</option><option value="unavailability">Indisponibilidade</option><option value="correction">Correção</option></select></label>
-    <label>Início (opcional)<input value={startsAt} onChange={(e) => setStartsAt(e.target.value)} type="datetime-local" /></label>
-    <label>Fim (opcional)<input value={endsAt} onChange={(e) => setEndsAt(e.target.value)} type="datetime-local" /></label>
+    <label>Início · {timezone}<input required={requestType==='time_off'||requestType==='unavailability'||!!endsAt} value={startsAt} onChange={(e) => setStartsAt(e.target.value)} type="datetime-local" /></label>
+    <label>Fim · {timezone}<input required={requestType==='time_off'||requestType==='unavailability'||!!startsAt} value={endsAt} onChange={(e) => setEndsAt(e.target.value)} type="datetime-local" /></label>
     <label>Motivo (opcional)<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex: Motivo pessoal" /></label>
     {error && <div className="auth-error">{error}</div>}
     <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Enviando...' : 'Enviar'}</Button>
-  </form></Modal>;
-}
-
-function PublishModal({ unitId, companyId, onClose, onSaved }) {
-  const [start, setStart] = useState('');
-  const [end, setEnd] = useState('');
-  const [label, setLabel] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setLoading(true); setError('');
-    try {
-      if (!start || !end) throw new Error('Informe o período');
-      if (end < start) throw new Error('A data final não pode ser anterior à inicial.');
-      const res = await apiFetch('/scale/versions/publish', { method: 'POST', body: JSON.stringify({ company_id: companyId, unit_id: unitId, period_start: start, period_end: end, version_label: label || undefined }) });
-      if (!res.ok) throw new Error();
-      onSaved();
-    } catch { setError('Não foi possível publicar. Verifique as regras e conflitos antes.'); }
-    finally { setLoading(false); }
-  }
-
-  return <Modal title="Publicar escala" onClose={onClose}><form onSubmit={handleSubmit} className="auth-form">
-    <label>Início do período<input value={start} onChange={(e) => setStart(e.target.value)} type="date" /></label>
-    <label>Fim do período<input value={end} min={start} onChange={(e) => setEnd(e.target.value)} type="date" /></label>
-    <label>Rótulo (opcional)<input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ex: Escala novembro" /></label>
-    {error && <div className="auth-error">{error}</div>}
-    <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Publicando...' : 'Publicar'}</Button>
   </form></Modal>;
 }
 
@@ -1231,9 +1241,9 @@ function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
         source, effective_from: effectiveFrom, effective_to: effectiveTo || null,
         notes: notes || undefined,
       }) });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {const body=await res.json().catch(()=>({})); throw new Error(body.error || 'Não foi possível salvar as regras.');}
       onSaved();
-    } catch { setError('Não foi possível salvar as regras.'); }
+    } catch (err) { setError(err instanceof Error?err.message:'Não foi possível salvar as regras.'); }
     finally { setLoading(false); }
   }
 
@@ -1244,10 +1254,10 @@ function RulesModal({ selectedUnit, companyId, onClose, onSaved }) {
     <label>Pausa intrajornada mínima (minutos)<input type="number" value={minIntra} onChange={(e) => setMinIntra(e.target.value)} /></label>
     <label>Repouso semanal (minutos)<input type="number" value={weeklyRest} onChange={(e) => setWeeklyRest(e.target.value)} /></label>
     <label>Dia de repouso<select value={restDay} onChange={(e) => setRestDay(e.target.value)} className="admin-select" style={{ height: 40 }}>{REST_DAY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-    <label>Cobertura mínima<input type="number" value={minCoverage} onChange={(e) => setMinCoverage(e.target.value)} min="1" /></label>
+    <label>Cobertura mínima<input type="number" value={minCoverage} onChange={(e) => setMinCoverage(e.target.value)} min="0" /></label>
     <label>Fonte<select value={source} onChange={(e) => setSource(e.target.value)} className="admin-select" style={{ height: 40 }}><option value="lei">Lei</option><option value="acordo_coletivo">Acordo coletivo</option><option value="contrato">Contrato</option><option value="costume">Costume</option></select></label>
-    <label>Vigência desde<input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></label>
-    <label>Vigência até (opcional)<input type="date" value={effectiveTo} onChange={(e) => setEffectiveTo(e.target.value)} /></label>
+    <label>Vigência desde<input required type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></label>
+    <label>Vigência até (opcional)<input min={effectiveFrom} type="date" value={effectiveTo} onChange={(e) => setEffectiveTo(e.target.value)} /></label>
     <label>Observações (opcional)<input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Ex: Baseado no acordo coletivo 2026" /></label>
     {error && <div className="auth-error">{error}</div>}
     <Button variant="outline" className="auth-submit" disabled={loading}>{loading ? 'Salvando...' : 'Salvar regras'}</Button>

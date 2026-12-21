@@ -82,6 +82,20 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   if(body.action==='generate')return Response.json({data:{summary:generatePlan(body.period_start,c,body.variation,body.week_index),context:c,setup_version:c.setup_version}});
   if(body.setup_version!==c.setup_version)throw new Error('A configuração mudou. Gere uma nova prévia.');
   const assignments=body.assignments;if(!assignments)throw new Error('Prévia ausente.');
+  // Check the exact week, not merely an optional client-provided identity.
+  // This preflight cannot replace the unit lock/unique constraint in the RPC.
+  const activePlans=await client.from('scale_weekly_plans').select('id,period_start,status,version,deleted_at').eq('company_id',s.company_id).eq('unit_id',s.unit_id).eq('period_start',body.period_start).is('deleted_at',null).limit(2);
+  if(activePlans.error||!Array.isArray(activePlans.data))throw new Error('Não foi possível conferir os rascunhos desta semana. Tente novamente.');
+  const matching=activePlans.data.filter(plan=>plan.period_start===body.period_start&&!plan.deleted_at);
+  if(matching.length>1)throw new Error('Há mais de uma escala ativa nesta semana. Não é seguro salvar ou publicar até resolver a duplicidade.');
+  const stored=matching[0];
+  if(stored?.status==='published')throw new Error('Esta semana já foi publicada. Consulte Minhas escalas.');
+  if(body.plan_id){
+   if(!stored||stored.id!==body.plan_id||stored.status!=='draft'||stored.version!==body.version)throw new Error('O rascunho não pertence a esta semana ou foi alterado. Reabra o planejamento.');
+  }else if(stored){
+   throw new Error('Já existe uma proposta nesta semana. Abra a proposta em Minhas escalas ou no histórico antes de salvar ou publicar.');
+  }
+
   if(body.action==='publish'){
    const compatibility=publicationCompatibilityIssues(assignments,body.period_start,c);
    if(compatibility.length)return Response.json({error:'Esta prévia não é compatível com as proteções atuais de publicação.',issues:compatibility},{status:400});

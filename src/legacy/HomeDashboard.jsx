@@ -1,11 +1,12 @@
 import { lazy, Suspense, useState } from 'react';
-import { ArrowUpRight, CalendarDays, FileText, MessageCircle, Send, Settings2, ShieldCheck, Sparkles, Wallet } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, FileText, MessageCircle, Send, ShieldCheck, Sparkles, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import ModuleIntroduction from './ModuleIntroduction';
 import WorkspaceCheckIn from './WorkspaceCheckIn';
 import WorkspaceSnapshot from './WorkspaceSnapshot';
 import { moduleAreas } from '@/lib/module-destinations';
+import { resolveIntroModule } from '@/lib/module-introduction';
 const AgentModule = lazy(() => import('./AgentModule'));
 const CONTEXTS = {
   wallet: { label: 'Atentai no Bolso', icon: Wallet, view: 'bolso', prompt: 'Me ajude a organizar meus gastos e assinaturas.' },
@@ -123,15 +124,24 @@ function HomeNfseWhatsappSim({ onOpenModule }) {
 }
 
 export default function HomeDashboard({ profile, activeMembership, onNavigate, enabledModuleKeys = [], tokenBalance, tokenLoading, pendingPlan, userId, onUsageChange, onStartTour }) {
-  const available = [...['wallet', 'scale'].filter(key => enabledModuleKeys.includes(key)), 'nfse', 'protege'];
-  const [context, setContext] = useState(() => pendingPlan === 'scale' && available.includes('scale') ? 'scale' : available[0]);
+  const available = [...['scale', 'wallet'].filter(key => enabledModuleKeys.includes(key)), 'protege', 'nfse'];
+  const contextKey = `atentai:home:context:${userId || 'guest'}:${activeMembership?.company_id || 'personal'}`;
+  const [context, setContext] = useState(() => {
+    if (available.includes(pendingPlan)) return pendingPlan;
+    try { return localStorage.getItem(contextKey) || available[0]; } catch { return available[0]; }
+  });
+  const selectContext = (key) => {
+    setContext(key);
+    try { localStorage.setItem(contextKey, key); } catch { /* ignore */ }
+  };
   const current = available.includes(context) ? context : available[0];
   const displayName = profile?.display_name || profile?.email?.split('@')[0] || 'você';
   const manager = ['owner', 'admin', 'manager'].includes(activeMembership?.role);
+  const showIntroduction = Boolean(resolveIntroModule(current, activeMembership?.role));
   const [showAll, setShowAll] = useState(false);
   const guideKey = `atentai:quickstart:open:${userId || 'guest'}`;
   const [showGuide, setShowGuide] = useState(() => {
-    try { return localStorage.getItem(guideKey) === '1'; } catch { return false; }
+    try { return localStorage.getItem(guideKey) !== '0'; } catch { return true; }
   });
   const toggleGuide = (next) => {
     setShowGuide(next);
@@ -141,19 +151,21 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
   const goalKeys = current === 'wallet'
     ? ['transactions', 'shopping', 'dashboard', 'whatsapp']
     : current === 'scale'
-    ? ['planning', 'results', 'crm', 'requests']
+    ? ['planning', 'results', 'crm', 'requests', 'fiscal']
     : current === 'nfse'
     ? ['simulation', 'issue', 'invoices', 'config']
     : ['scams', 'assets', 'central:policy', 'emergency'];
   const goals = current === 'scale' && !manager ? [{ key: 'my-shifts', label: 'Meus turnos' }, { key: 'my-requests', label: 'Minhas solicitações' }] : moduleAreas[areaName].filter(area => goalKeys.includes(area.key));
 
   const setupStep = current === 'scale'
-    ? { title: 'Configurar sua Escala 5x2', desc: 'Defina segmento, turnos e equipe em 5 minutos', targetView: 'scale', targetSection: 'planning' }
+    ? manager
+      ? { title: 'Planejar minha escala', desc: 'Configure a jornada, os turnos e a equipe antes de publicar.', targetView: 'scale', targetSection: 'planning' }
+      : { title: 'Ver meus turnos', desc: 'Consulte seus horários publicados e dias de folga.', targetView: 'scale', targetSection: 'my-shifts' }
     : current === 'wallet'
     ? { title: 'Lançar 1º gasto ou importar CSV', desc: 'Organize seu mês e veja onde economizar', targetView: 'bolso', targetSection: 'transactions' }
     : current === 'nfse'
     ? { title: 'Configurar CNPJ e Certificado A1', desc: 'Prepare sua empresa para emitir NFS-e Nacional', targetView: 'nfse', targetSection: 'config' }
-    : { title: 'Fazer Diagnóstico Patrimonial', desc: 'Descubra seus pontos de proteção em 2 min', targetView: 'protege', targetSection: 'diagnosis' };
+    : { title: 'Fazer Diagnóstico Patrimonial', desc: 'Conheça seus pontos de proteção', targetView: 'protege', targetSection: 'diagnosis' };
 
   return (
     <div className="workspace-home mx-auto max-w-3xl space-y-7 py-2">
@@ -167,6 +179,7 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
             variant="ghost"
             size="sm"
             className="h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+            aria-expanded={showGuide}
             onClick={() => toggleGuide(!showGuide)}
             data-tour="home-quickstart"
           >
@@ -202,17 +215,17 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
       <header className="flex flex-col items-center text-center gap-5 pt-2">
         <div className="space-y-1.5">
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground m-0">
-            Oi, {displayName}. O que importa agora?
+            Olá, {displayName}!
           </h1>
           <p className="text-sm text-muted-foreground m-0">
-            Seus números essenciais e seu assistente no mesmo lugar.
+            Escolha o que você quer fazer hoje.
           </p>
         </div>
 
         <div
-          className="inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-border/80 bg-muted/50 p-1"
+          className="home-contexts inline-flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-border/80 bg-muted/50 p-1"
           role="group"
-          aria-label="Assunto da conversa"
+          aria-label="Escolher módulo"
         >
           {available.map((key) => {
             const item = CONTEXTS[key];
@@ -223,9 +236,9 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
                 key={key}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setContext(key)}
+                onClick={() => selectContext(key)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition',
+                  'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 min-h-11 text-xs font-medium transition',
                   active
                     ? 'bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground',
@@ -239,63 +252,24 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
         </div>
       </header>
 
-      {/* Guia rápido recolhível sob demanda */}
+      {/* Um próximo passo claro, com atalhos adequados ao perfil. */}
       {showGuide && (
-        <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-[var(--shadow-subtle)] space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground m-0">Primeiros passos · {CONTEXTS[current].label}</h3>
-              <p className="text-xs text-muted-foreground m-0 mt-0.5">Configure o essencial em poucos minutos.</p>
+        <section className="home-start-card" aria-label="Primeiros passos">
+          <div className="home-start-header">
+            <span><Sparkles size={17} /> Primeiros passos</span>
+            <button type="button" onClick={() => toggleGuide(false)}>Ocultar</button>
+          </div>
+          <h2>{setupStep.title}</h2>
+          <p>{setupStep.desc}</p>
+          <Button size="lg" className="home-start-primary" onClick={() => onNavigate(setupStep.targetView, setupStep.targetSection)}>
+            {setupStep.title} <ArrowUpRight size={17} />
+          </Button>
+          {current === 'scale' && (
+            <div className="home-start-secondary">
+              <button type="button" onClick={() => onNavigate('scale', manager ? 'crm' : 'my-requests')}>{manager ? 'Cadastrar equipe' : 'Minhas solicitações'} <ArrowUpRight size={15} /></button>
+              {manager && <button type="button" onClick={() => onNavigate('scale', 'whatsapp')}>Configurar WhatsApp <ArrowUpRight size={15} /></button>}
             </div>
-            <button
-              type="button"
-              className="text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => toggleGuide(false)}
-            >
-              Fechar
-            </button>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => onNavigate(CONTEXTS[current].view, current === 'nfse' ? 'simulation' : 'whatsapp')}
-              className="flex flex-col items-start gap-1 rounded-xl border border-border/70 bg-background/60 p-3.5 text-left transition hover:border-primary/40 hover:bg-background"
-            >
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
-                <MessageCircle size={14} /> 1. WhatsApp
-              </span>
-              <strong className="text-xs font-semibold text-foreground">{current === 'nfse' ? 'Simular NF no WhatsApp' : 'Conectar pelo QR Code'}</strong>
-              <small className="text-[11px] leading-snug text-muted-foreground">{current === 'nfse' ? 'Teste a emissão de NFS-e pelo chat.' : 'Use direto no WhatsApp em 30 segundos.'}</small>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate(setupStep.targetView, setupStep.targetSection)}
-              className="flex flex-col items-start gap-1 rounded-xl border border-border/70 bg-background/60 p-3.5 text-left transition hover:border-primary/40 hover:bg-background"
-            >
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
-                <Settings2 size={14} /> 2. Configurar
-              </span>
-              <strong className="text-xs font-semibold text-foreground">{setupStep.title}</strong>
-              <small className="text-[11px] leading-snug text-muted-foreground">{setupStep.desc}</small>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (current === 'protege') onNavigate('protege');
-                else if (current === 'nfse') document.querySelector('.workspace-home input[aria-label="Mensagem de simulação de NF no WhatsApp"]')?.focus();
-                else document.querySelector('.workspace-home input[aria-label="Mensagem ao assistente"]')?.focus();
-              }}
-              className="flex flex-col items-start gap-1 rounded-xl border border-border/70 bg-background/60 p-3.5 text-left transition hover:border-primary/40 hover:bg-background"
-            >
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
-                <Sparkles size={14} /> 3. Conversar
-              </span>
-              <strong className="text-xs font-semibold text-foreground">Falar com seu Consultor IA</strong>
-              <small className="text-[11px] leading-snug text-muted-foreground">Peça análises e ajustes em linguagem simples.</small>
-            </button>
-          </div>
+          )}
         </section>
       )}
 
@@ -373,11 +347,12 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
               >
                 {showAll ? 'Recolher outros módulos' : 'Ver resumo dos outros módulos'}
               </Button>
-              {current !== 'nfse' && (
+              {showIntroduction && (
                 <ModuleIntroduction
                   key={`${userId}-${current}-${activeMembership?.company_id}`}
                   userId={userId}
                   moduleKey={current}
+                  autoOpen={false}
                   {...(activeMembership ? { activeOrg: activeMembership } : {})}
                 />
               )}
@@ -398,11 +373,12 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
               </div>
             )}
           </section>
-        ) : current !== 'nfse' ? (
+        ) : showIntroduction ? (
           <ModuleIntroduction
             key={`${userId}-${current}-${activeMembership?.company_id}`}
             userId={userId}
             moduleKey={current}
+            autoOpen={false}
             {...(activeMembership ? { activeOrg: activeMembership } : {})}
           />
         ) : null}

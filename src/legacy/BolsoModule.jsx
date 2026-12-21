@@ -95,11 +95,14 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
         apiFetch('/wallet/entries'),
         apiFetch('/wallet/categories'),
       ]);
-      if (profRes.ok) setProfile(await profRes.json());
-      if (sumRes.ok) setSummary(await sumRes.json());
-      if (entRes.ok) setEntries((await entRes.json()).data);
-      if (catRes.ok) setCategories((await catRes.json()).data);
-    } catch { setError('Erro ao carregar dados.'); }
+      if (![profRes, sumRes, entRes, catRes].every(res => res.ok)) throw new Error('incomplete response');
+      const [prof, sum, ent, cat] = await Promise.all([profRes.json(), sumRes.json(), entRes.json(), catRes.json()]);
+      if (!sum || !Array.isArray(ent?.data) || !Array.isArray(cat?.data)) throw new Error('incomplete data');
+      setProfile(prof); setSummary(sum); setEntries(ent.data); setCategories(cat.data);
+    } catch {
+      setSummary(null); setEntries(null); setCategories(null);
+      setError('Não foi possível carregar seus dados financeiros. Tente novamente.');
+    }
     finally { setLoading(false); }
   }, []);
 
@@ -187,14 +190,14 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
           )}
         </div>
         <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" className="flex-1 sm:flex-initial" onClick={() => setShowSmartImport(true)}>
+          <Button type="button" variant="outline" size="sm" className="flex-1 sm:flex-initial" disabled={entries === null || loading} onClick={() => setShowSmartImport(true)}>
             Importar / CSV
           </Button>
           <Button type="button" size="sm" className="flex-1 sm:flex-initial" onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
             + Novo lançamento
           </Button>
         </div>
-        {error && <div className="auth-error mb-3 w-full">{error}</div>}
+        {error && <div className="auth-error mb-3 w-full" role="alert">{error} <Button variant="outline" size="sm" disabled={loading} onClick={loadData}>Tentar novamente</Button></div>}
       </div>
       <ModuleNavigation items={TABS} value={bolsoGroupForTab(tab)} onSelect={setTab} label="Bolso" />
       {bolsoGroupForTab(tab) === 'home' && (
@@ -216,7 +219,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
         </div>
       )}
       {routine.error && <p className="auth-error" role="status">{routine.error}</p>}
-      {tab === 'home' && (
+      {tab === 'home' && entries !== null && (
         <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
           <div className="min-w-0">
             <BolsoHome
@@ -239,8 +242,8 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
       )}
       <BolsoSmartImport open={showSmartImport} onOpenChange={setShowSmartImport} existingEntries={entries || []} onImported={loadData} />
       {tab === 'shopping' && <BolsoShopping state={routine.state} update={routine.update} ready={routine.ready} />}
-      {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo conversa…</p>}><AgentModule activeOrg={activeOrg} walletOnly initialInput={chatQuestion} /></Suspense>}
-      {loading && <p className="loading-text">Carregando...</p>}
+      {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo conversa…</p>}><AgentModule key={activeOrg?.company_id || "personal"} activeOrg={activeOrg} walletOnly initialInput={chatQuestion} /></Suspense>}
+      {loading && <p role="status" className="loading-text">Carregando...</p>}
 
       {tab === 'dashboard' && summary && (
         <div className="module-content">
@@ -336,8 +339,8 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
                 </div>
               );
             })}
-            {filteredEntries.length === 0 && <p className="empty-state">Nenhuma transação encontrada com esses filtros.</p>}
-            {!entries && <p className="empty-state">Carregando transações...</p>}
+            {entries !== null && filteredEntries.length === 0 && <p className="empty-state">Nenhuma transação encontrada com esses filtros.</p>}
+            {entries === null && !error && <p role="status" className="empty-state">Carregando transações...</p>}
           </div>
         </div>
       )}

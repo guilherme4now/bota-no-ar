@@ -1,6 +1,7 @@
 import { addDays, format, parseISO, startOfWeek } from 'date-fns';
 import {
   assignmentAllowed,
+  analyzePlan,
   employeeEffectiveLimits,
   makeAssignment,
   netMinutes,
@@ -27,10 +28,17 @@ export interface SubstituteCandidate {
  * Avalia todos os colaboradores ativos de folga na data do turno alvo e classifica quem pode cobrir
  * uma falta/atestado respeitando 11h interjornada, 35h DSR (Súmula 110 TST), férias e sequência 5x2.
  */
+function checkProposal(rows:PlanAssignment[],monday:string,context:PlanningContext):string|null {
+  const dates=new Set(weekDates(monday));
+  const weekRows=rows.filter(a=>dates.has(a.date));
+  const adjacent=rows.filter(a=>!dates.has(a.date)).map(a=>({...a,status:'published'}));
+  return analyzePlan(weekRows,monday,{...context,existing:[...context.existing,...adjacent]}).issues[0]??null;
+}
 export function findEligibleSubstitutes(
   target: PlanAssignment,
   allAssignments: PlanAssignment[],
   context: PlanningContext,
+  strictPlanValidation = false,
 ): SubstituteCandidate[] {
   const shift = context.answers.shifts.find((s) => s.id === target.shift_id);
   if (!shift) return [];
@@ -185,11 +193,13 @@ export function findEligibleSubstitutes(
     const net = netMinutes(proposed);
     const generatesOvertime = weeklyMinutesAfter > limits.maxWeeklyMinutes || net > limits.maxDailyMinutes;
 
+    const issue=strictPlanValidation?checkProposal([...allAssignments.filter(a=>!(a.employee_id===target.employee_id&&a.date===target.date)),proposed],monday,context):null;
     candidates.push({
       employeeId: emp.id,
       displayName: emp.display_name,
       sector,
-      eligible: true,
+      eligible: !issue,
+      ...(issue?{reason:issue}:{}),
       generatesOvertime,
       sameShiftLinked,
       weeklyMinutesAfter,
@@ -330,6 +340,7 @@ export function findSmartDayOffSwaps(
   target: PlanAssignment,
   allAssignments: PlanAssignment[],
   context: PlanningContext,
+  strictPlanValidation = false,
 ): SmartSwapProposal[] {
   const targetShift = context.answers.shifts.find((s) => s.id === target.shift_id);
   if (!targetShift) return [];
@@ -347,7 +358,7 @@ export function findSmartDayOffSwaps(
   const targetEmpRows = allAssignments.filter((a) => a.employee_id === target.employee_id);
   const targetWorkedDates = new Set(targetEmpRows.map((a) => a.date));
 
-  const directCandidates = findEligibleSubstitutes(target, allAssignments, context);
+  const directCandidates = findEligibleSubstitutes(target, allAssignments, context, strictPlanValidation);
   const proposals: SmartSwapProposal[] = [];
 
   for (const cand of directCandidates) {
@@ -405,7 +416,8 @@ export function findSmartDayOffSwaps(
         const checkA = validateEmployeeSchedule(target.employee_id, nextARows, wkDateSet, targetLimits, context, includeExt);
         const checkB = validateEmployeeSchedule(cand.employeeId, nextBRows, wkDateSet, subLimits, context, includeExt);
 
-        if (checkA.ok && checkB.ok && !checkA.overtime && !checkB.overtime) {
+        const proposedRows=[...allAssignments.filter(a=>a.employee_id!==target.employee_id&&a.employee_id!==cand.employeeId),...nextARows,...nextBRows];
+        if (checkA.ok && checkB.ok && !checkA.overtime && !checkB.overtime && (!strictPlanValidation||!checkProposal(proposedRows,monday,context))) {
           proposals.push({
             id: `swap_${cand.employeeId}_${targetDate}_${swapDate}`,
             kind: 'day_off_swap',

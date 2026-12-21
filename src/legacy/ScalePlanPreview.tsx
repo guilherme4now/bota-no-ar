@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { format, parseISO, startOfWeek } from 'date-fns';
+import { formatInTimeZone } from 'date-fns-tz';
 import { ShieldCheck, AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck, Sparkles, Users, Table2, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,7 +9,7 @@ import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-
 import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
 import { closedDate, coverageForDate } from '@/lib/scale-special-dates';
 import { vacationOnDate } from '@/lib/scale-vacations';
-import { makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
+import { approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { applySmartSwap, applySubstitute, findEligibleSubstitutes, findSmartDayOffSwaps, swapCellAssignments } from '@/lib/scale-substitutes';
 import { evaluateWeeklyHoursForPeriod } from '@/lib/scale/scale-transition-rules';
@@ -139,7 +140,7 @@ export default function ScalePlanPreview({
   // Auditoria de Conformidade CLT / Regras (sempre sobre todas as datas do período)
   const includeNightExtension = c.answers.union_cct?.apply_night_extension_sumula_60 === true;
   const unionAudit = auditUnionCompliance(
-    summary.assignments,
+    summary.assignments.filter(a => rawDates.includes(a.date)),
     rawDates,
     allEmployees,
     employeeRegimes,
@@ -154,7 +155,8 @@ export default function ScalePlanPreview({
   );
 
   // Cálculo de horas extras (com hora noturna reduzida, feriados 100% e domingos sem folga 100%)
-  const overtimeReport = calculateOvertime(summary.assignments, allEmployees, employeeRegimes, c.rules, c.timezone, {
+  const periodAssignments = summary.assignments.filter(a => rawDates.includes(a.date));
+  const overtimeReport = calculateOvertime(periodAssignments, allEmployees, employeeRegimes, c.rules, c.timezone, {
     specialDates: c.answers.special_dates,
     includeNightExtension,
     alternating: c.answers.rest_mode === 'alternating_6x1_4x3',
@@ -185,31 +187,38 @@ export default function ScalePlanPreview({
     const workedDateSet = new Set(empRows.map((a) => a.date));
     const workedDays = workedDateSet.size;
     let vacationDays = 0;
+    let absenceDays = 0;
     let sundaysWorked = 0;
     for (const d of rawDates) {
-      if (vacationOnDate(c.vacations || [], empId, d)) vacationDays++;
+      if (!workedDateSet.has(d)) {
+        if (vacationOnDate(c.vacations || [], empId, d)) vacationDays++;
+        else if (approvedFullDayOff(c, empId, d)) absenceDays++;
+      }
       if (workedDateSet.has(d) && new Date(`${d}T12:00:00`).getDay() === 0) sundaysWorked++;
     }
-    const offDays = Math.max(0, rawDates.length - workedDays - vacationDays);
+    const offDays = Math.max(0, rawDates.length - workedDays - vacationDays - absenceDays);
     const ot = overtimeReport[empId];
     const workedHours = ot ? Math.round((ot.totalWorkedMinutes / 60) * 10) / 10 : 0;
-    return { workedDays, offDays, vacationDays, sundaysWorked, workedHours };
+    return { workedDays, offDays, vacationDays, absenceDays, sundaysWorked, workedHours };
   }
 
   async function copyIndividualWhatsApp(emp: { id: string; display_name: string }) {
     const title = isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`;
     const lines = [
       `Olá ${emp.display_name}! Segue sua Escala 5x2 — ${title}:`,
+      published ? 'ESCALA PUBLICADA' : 'PRÉVIA NÃO PUBLICADA — sujeita a alterações; não utilizar como escala oficial.',
       '',
       ...rawDates.map((d) => {
         const dayIdx = (new Date(`${d}T12:00:00`).getDay() + 6) % 7;
         const dayLabel = `${WEEK_DAYS[dayIdx]?.slice(0, 3)} ${d.slice(8)}/${d.slice(5, 7)}`;
         const vac = vacationOnDate(c.vacations || [], emp.id, d);
-        if (vac) return `• ${dayLabel}: Férias`;
         const a = summary.assignments.find((x) => x.employee_id === emp.id && x.date === d);
-        if (!a) return `• ${dayLabel}: Folga`;
+        const absent = approvedFullDayOff(c, emp.id, d);
+        if (a && (vac || absent)) return `• ${dayLabel}: CONFLITO — turno e ${vac ? 'férias' : 'ausência aprovada'}. Confirme com o gestor.`;
+        if (vac) return `• ${dayLabel}: Férias`;
+        if (!a) return `• ${dayLabel}: ${approvedFullDayOff(c, emp.id, d) ? 'Ausência aprovada' : 'Folga'}`;
         const sh = c.answers.shifts.find((s) => s.id === a.shift_id);
-        return `• ${dayLabel}: ${sh ? `${sh.name} (${sh.start}–${sh.end})` : 'Escalado'}`;
+        return `• ${dayLabel}: ${sh?.name || 'Turno'} (${formatInTimeZone(a.starts_at, c.timezone, 'HH:mm')}–${formatInTimeZone(a.ends_at, c.timezone, 'HH:mm')})`;
       }),
     ];
     try {
@@ -262,7 +271,7 @@ export default function ScalePlanPreview({
           Escala 5x2 — {isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}
         </h2>
         <p className="text-xs">
-          {allEmployees.length} colaboradores · Cobertura mínima: {summary.coverage_percent}% · {Math.round((summary.total_minutes / 60) * 10) / 10}h previstas
+          {published ? 'ESCALA PUBLICADA' : 'PRÉVIA NÃO PUBLICADA'} · {allEmployees.length} colaboradores · Cobertura mínima: {summary.coverage_percent}% · {Math.round((summary.total_minutes / 60) * 10) / 10}h previstas
         </p>
       </div>
 
@@ -295,11 +304,11 @@ export default function ScalePlanPreview({
         </div>
 
         <div className="p-4 sm:p-5">
-          <span className="text-xs text-muted-foreground font-medium">Conformidade CLT</span>
+          <span className="text-xs text-muted-foreground font-medium">Verificação de regras</span>
           <div className="flex items-center gap-1.5 mt-2">
             {unionAudit.isCompliant && displayIssues.length === 0 ? (
               <span className="inline-flex items-center gap-1.5 text-primary font-semibold text-sm">
-                <ShieldCheck className="size-4 shrink-0" /> Sem conflitos
+                <ShieldCheck className="size-4 shrink-0" /> Sem alertas detectados
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-destructive font-semibold text-sm">
@@ -307,6 +316,7 @@ export default function ScalePlanPreview({
               </span>
             )}
           </div>
+          <small className="block text-[11px] text-muted-foreground mt-1">Não certifica conformidade trabalhista. Revise com o RH.</small>
           <button
             type="button"
             className="text-xs text-primary hover:underline block mt-1.5 text-left font-medium"
@@ -387,7 +397,7 @@ export default function ScalePlanPreview({
               Auditoria de Jornada e CLT (Escala 5x2)
             </h4>
             <span className="text-xs text-muted-foreground font-mono">
-              Score de Conformidade: {unionAudit.score}%
+              Resultado das verificações: {unionAudit.score}%
             </span>
           </div>
 
@@ -760,7 +770,7 @@ export default function ScalePlanPreview({
                       <div className="rounded-lg bg-sky-500/10 px-2.5 py-1.5">
                         <span className="block text-sky-800 dark:text-sky-300">Dias de folga</span>
                         <strong className="text-sky-950 dark:text-sky-200">
-                          {sheet.offDaysCount} dia(s){sheet.vacationDaysCount > 0 ? ` · ${sheet.vacationDaysCount} férias` : ''}
+                          {sheet.offDaysCount} dia(s){sheet.vacationDaysCount > 0 ? ` · ${sheet.vacationDaysCount} férias` : ''}{sheet.absenceDaysCount > 0 ? ` · ${sheet.absenceDaysCount} ausência(s)` : ''}
                         </strong>
                       </div>
                     </div>
@@ -800,7 +810,7 @@ export default function ScalePlanPreview({
                     {/* Dias de Folga */}
                     <div className="space-y-1">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        Folgas {sheet.vacationDaysCount > 0 ? 'e Férias' : ''}
+                        Folgas, férias e ausências
                       </span>
                       <div className="flex flex-wrap gap-1.5">
                         {sheet.offDays.length === 0 ? (
@@ -816,7 +826,7 @@ export default function ScalePlanPreview({
                                   : 'border-border bg-muted/50 text-muted-foreground',
                               )}
                             >
-                              {od.dayLabel} · {od.reason === 'ferias' ? 'Férias' : od.reason === 'fechado' ? 'Unidade fechada' : 'Folga'}
+                              {od.dayLabel} · {od.reason === 'ferias' ? 'Férias' : od.reason === 'fechado' ? 'Unidade fechada' : od.reason === 'ausencia' ? 'Ausência aprovada' : 'Folga'}
                             </span>
                           ))
                         )}
@@ -886,6 +896,7 @@ export default function ScalePlanPreview({
               {employees.map((e) => {
                 const a = summary.assignments.find((x) => x.employee_id === e.id && x.date === activeDay);
                 const vacation = vacationOnDate(c.vacations || [], e.id, activeDay);
+                const absence = approvedFullDayOff(c, e.id, activeDay);
                 const stats = getEmployeeStats(e.id);
                 const shiftVis = a ? shiftVisualMap.get(a.shift_id) : undefined;
                 return (
@@ -894,7 +905,7 @@ export default function ScalePlanPreview({
                       <div className="min-w-0">
                         <strong className="block text-sm font-medium text-foreground truncate">{e.display_name}</strong>
                         <span className="block text-[11px] text-muted-foreground">
-                          {getEmpSector(e.id)} · {stats.workedDays}T · {stats.offDays}F
+                          {getEmpSector(e.id)} · {stats.workedDays}T · {stats.offDays}F{stats.absenceDays > 0 ? ` · ${stats.absenceDays} ausência(s)` : ''}
                           {stats.sundaysWorked > 0 ? ` · ${stats.sundaysWorked} Dom` : ''} · {stats.workedHours}h
                         </span>
                       </div>
@@ -909,12 +920,12 @@ export default function ScalePlanPreview({
                           {copiedEmpId === e.id ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                         </button>
                         <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold', vacation ? 'bg-amber-500/15 text-amber-600' : shiftVis ? shiftVis.cell : 'bg-muted text-muted-foreground')}>
-                          {vacation ? 'Férias' : a ? (shiftVis?.isNight ? 'Noturno' : 'Escalado') : 'Folga'}
+                          {a && (vacation || absence) ? 'Turno em conflito' : vacation ? 'Férias' : absence ? 'Ausência aprovada' : a ? (shiftVis?.isNight ? 'Noturno' : 'Escalado') : 'Folga'}
                         </span>
                       </div>
                     </div>
                     <select
-                      disabled={locked || Boolean(vacation)}
+                      disabled={locked || ((!a) && (Boolean(vacation) || absence))}
                       aria-label={`${e.display_name} em ${activeDay}`}
                       className="admin-select w-full text-xs"
                       value={a?.shift_id || ''}
@@ -924,13 +935,13 @@ export default function ScalePlanPreview({
                         onChange(shift ? [...rows, makeAssignment(e.id, shift, activeDay, c.timezone)] : rows);
                       }}
                     >
-                      <option value="">{vacation ? 'Férias' : 'Folga'}</option>
+                      <option value="">{vacation ? 'Férias' : absence ? 'Ausência aprovada' : 'Folga'}</option>
                       {c.answers.shifts
                         .filter(
                           (s) =>
-                            s.id === a?.shift_id ||
+                            s.id === a?.shift_id || (!(vacation || absence) && (
                             !c.answers.employee_shifts[e.id]?.length ||
-                            c.answers.employee_shifts[e.id]?.includes(s.id),
+                            c.answers.employee_shifts[e.id]?.includes(s.id))),
                         )
                         .map((s) => (
                           <option key={s.id} value={s.id}>
@@ -986,7 +997,7 @@ export default function ScalePlanPreview({
                         <strong className="block font-medium truncate">{e.display_name}</strong>
                         <span className="block text-[11px] text-muted-foreground">{sector}</span>
                         <span className="block text-[10px] font-mono text-muted-foreground mt-0.5">
-                          {stats.workedDays}T · {stats.offDays}F
+                          {stats.workedDays}T · {stats.offDays}F{stats.absenceDays > 0 ? ` · ${stats.absenceDays} ausência(s)` : ''}
                           {stats.sundaysWorked > 0 ? ` · ${stats.sundaysWorked} Dom` : ''} · {stats.workedHours}h
                         </span>
                       </div>
@@ -1008,27 +1019,30 @@ export default function ScalePlanPreview({
                   {dates.map((date) => {
                     const a = summary.assignments.find((x) => x.employee_id === e.id && x.date === date);
                     const vacation = vacationOnDate(c.vacations || [], e.id, date);
-                    const isOff = !a && !vacation;
+                    const absence = approvedFullDayOff(c, e.id, date);
+                    const isOff = !a && !vacation && !absence;
                     const shiftVis = a ? shiftVisualMap.get(a.shift_id) : undefined;
                     const assignedShift = shiftVis?.shift;
 
                     return (
                       <td key={date} className="p-1 text-center align-top">
                         <span className="hidden print:block text-[9px] leading-tight font-medium">
-                          {vacation
+                          {a && (vacation || absence)
+                            ? 'Turno em conflito com ausência/férias'
+                            : vacation
                             ? 'Férias'
                             : assignedShift
                             ? `${assignedShift.start}–${assignedShift.end} · ${assignedShift.name}`
-                            : 'Folga'}
+                            : absence ? 'Ausência aprovada' : 'Folga'}
                         </span>
                         <select
-                          disabled={locked || Boolean(vacation)}
+                          disabled={locked || ((!a) && (Boolean(vacation) || absence))}
                           aria-label={`${e.display_name} em ${date}`}
                           className={cn(
                             'text-xs w-full rounded border px-1.5 py-1 transition-colors tabular-nums',
                             isOff && 'bg-muted/50 text-muted-foreground border-transparent',
                             a && (shiftVis?.cell || 'bg-primary/10 border-primary/30 text-primary font-medium'),
-                            vacation && 'bg-amber-500/10 border-amber-500/30 text-amber-600'
+                            (vacation || absence) && 'bg-amber-500/10 border-amber-500/30 text-amber-600'
                           )}
                           value={a?.shift_id || ''}
                           onChange={(v) => {
@@ -1039,13 +1053,13 @@ export default function ScalePlanPreview({
                             onChange(shift ? [...rows, makeAssignment(e.id, shift, date, c.timezone)] : rows);
                           }}
                         >
-                          <option value="">{vacation ? 'Férias' : 'Folga'}</option>
+                          <option value="">{vacation ? 'Férias' : absence ? 'Ausência aprovada' : 'Folga'}</option>
                           {c.answers.shifts
                             .filter(
                               (s) =>
-                                s.id === a?.shift_id ||
+                                s.id === a?.shift_id || (!(vacation || absence) && (
                                 !c.answers.employee_shifts[e.id]?.length ||
-                                c.answers.employee_shifts[e.id]?.includes(s.id),
+                                c.answers.employee_shifts[e.id]?.includes(s.id))),
                             )
                             .map((s) => {
                               const vis = shiftVisualMap.get(s.id);
@@ -1227,9 +1241,9 @@ export default function ScalePlanPreview({
               const target =
                 scheduledOnDate.find((a) => a.employee_id === coverEmpId) || scheduledOnDate[0] || null;
               const targetShift = target ? c.answers.shifts.find((s) => s.id === target.shift_id) : null;
-              const substitutes = target ? findEligibleSubstitutes(target, summary.assignments, c) : [];
+              const substitutes = target ? findEligibleSubstitutes(target, summary.assignments, c, true) : [];
               const smartSwaps = target
-                ? findSmartDayOffSwaps(target, summary.assignments, c).filter((p) => p.kind === 'day_off_swap')
+                ? findSmartDayOffSwaps(target, summary.assignments, c, true).filter((p) => p.kind === 'day_off_swap')
                 : [];
               return (
                 <div className="space-y-3">
@@ -1284,7 +1298,7 @@ export default function ScalePlanPreview({
                   {target && targetShift && smartSwaps.length > 0 && (
                     <div className="space-y-2">
                       <span className="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        Trocas inteligentes de folga (0h extras · 100% CLT):
+                        Trocas de folga sem horas extras na simulação:
                       </span>
                       <div className="divide-y divide-border rounded-xl border border-emerald-500/30 bg-emerald-500/5 max-h-48 overflow-y-auto">
                         {smartSwaps.map((prop) => (

@@ -6,11 +6,15 @@ import { handleScaleCrm, handleScaleEmployeeDelete } from '../shared/scale-crm';
 import { handleScaleSetup } from '../shared/scale-setup';
 import { handleScalePlanning } from '../shared/scale-planning-api';
 import { handleScaleVacations } from '../shared/scale-vacations-api';
+import { readEmployeeScale } from '../shared/scale-employee-self';
+import { createScaleEmployee } from '../shared/scale-employee-create';
 import {
   handleReviewPublishedSwap, handleExecutePublishedSwap,
   handleNotifyPublishedScale,
   handleScaleConfirmationsSummary,
 } from '../shared/scale-notifications';
+import { manualShiftIssue } from '../../../lib/scale/manual-validation';
+import { ruleInputSchema } from '../../../lib/scale/rule-input';
 import { corsHeadersFor } from '../_cors';
 
 const corsHeaders = {
@@ -730,15 +734,14 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     const companyId = getString(body.company_id, "company_id", 64);
     const unitId = getString(body.unit_id, "unit_id", 64);
     const displayName = getString(body.display_name, "display_name", 160);
-    const { data, error } = await context.client.from("scale_employees").insert({ company_id: companyId, unit_id: unitId, display_name: displayName }).select("id, company_id, unit_id, user_id, display_name, active, created_at").maybeSingle();
-    if (error) throw error;
-    return response({ data }, 201);
+    const result = await createScaleEmployee(context.client, companyId, unitId, displayName);
+    return response(result.body, result.status);
   }
 
   if (req.method === "DELETE" && path === "/scale/shifts") {
     const shiftId = url.searchParams.get("id");
     if (!shiftId) return badRequest("id is required");
-    const { data, error } = await context.client.from("scale_shifts").delete().eq("id", shiftId).select("id").maybeSingle();
+    const { data, error } = await context.client.from("scale_shifts").delete().eq("id", shiftId).eq("status","draft").select("id").maybeSingle();
     if (error) throw error;
     if (!data) return response({ error: "Turno não encontrado ou sem permissão." }, 404);
     return response({ success: true });
@@ -788,7 +791,16 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     const startsAt = getString(body.starts_at, "starts_at", 40);
     const endsAt = getString(body.ends_at, "ends_at", 40);
     const breakMinutes = body.break_minutes === undefined ? 0 : Number(body.break_minutes);
-    if (!Number.isInteger(breakMinutes) || breakMinutes < 0 || breakMinutes > 1440) return badRequest("Invalid break time");
+    if (!/(?:Z|[+-]\d{2}:\d{2})$/i.test(startsAt)||!/(?:Z|[+-]\d{2}:\d{2})$/i.test(endsAt)) return badRequest("Informe horários com fuso horário explícito.");
+    const issue=manualShiftIssue(startsAt,endsAt,breakMinutes);
+    if(issue)return badRequest(issue);
+    const access=await context.client.rpc("has_company_access",{p_company_id:companyId,p_unit_id:unitId,p_manager_only:true});
+    if(access.error||access.data!==true)return response({error:"Apenas gestores desta unidade."},403);
+    const employee=await context.client.from("scale_employees").select("id").eq("id",employeeId).eq("company_id",companyId).eq("unit_id",unitId).eq("active",true).maybeSingle();
+    if(employee.error||!employee.data)return badRequest("Selecione um funcionário ativo desta unidade.");
+    const overlaps=await context.client.from("scale_shifts").select("id").eq("employee_id",employeeId).eq("company_id",companyId).eq("unit_id",unitId).neq("status","cancelled").lt("starts_at",endsAt).gt("ends_at",startsAt).limit(1);
+    if(overlaps.error)return response({error:"Não foi possível validar os conflitos de turno."},503);
+    if(overlaps.data?.length)return response({error:"Já existe um turno deste funcionário no período."},409);
     const { data, error } = await context.client.from("scale_shifts").insert({ company_id: companyId, unit_id: unitId, employee_id: employeeId, starts_at: startsAt, ends_at: endsAt, break_minutes: breakMinutes }).select("id, company_id, unit_id, employee_id, starts_at, ends_at, break_minutes, status, created_by").maybeSingle();
     if (error) throw error;
     return response({ data }, 201);
@@ -800,6 +812,12 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     const requesterEmployeeId = getString(body.requester_employee_id, "requester_employee_id", 64);
     const requestType = getString(body.request_type, "request_type", 20);
     if (!["time_off", "swap", "unavailability", "correction"].includes(requestType)) return badRequest("Invalid request type");
+    const start=body.requested_starts_at??null,end=body.requested_ends_at??null;
+    const needsPeriod=requestType==="time_off"||requestType==="unavailability";
+    const validInstant=(v:unknown)=>typeof v==="string"&&/(?:Z|[+-]\d{2}:\d{2})$/i.test(v)&&Number.isFinite(Date.parse(v));
+    if(needsPeriod||start!==null||end!==null){
+      if(!validInstant(start)||!validInstant(end)||Date.parse(end)<=Date.parse(start))return badRequest("Informe início e fim válidos, com fuso horário explícito.");
+    }
     const payload = { company_id: companyId, unit_id: unitId, requester_employee_id: requesterEmployeeId, target_shift_id: body.target_shift_id ?? null, request_type: requestType, requested_starts_at: body.requested_starts_at ?? null, requested_ends_at: body.requested_ends_at ?? null, reason: body.reason ?? null };
     const { data, error } = await context.client.from("scale_shift_requests").insert(payload).select("id, company_id, unit_id, requester_employee_id, target_shift_id, request_type, requested_starts_at, requested_ends_at, reason, status, created_at").maybeSingle();
     if (error) throw error;
@@ -820,12 +838,7 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   }
 
   if (req.method === "POST" && path === "/scale/publications") {
-    const unitId = getString(body.unit_id, "unit_id", 64);
-    const periodStart = getString(body.period_start, "period_start", 10);
-    const periodEnd = getString(body.period_end, "period_end", 10);
-    const { data, error } = await context.client.rpc("publish_schedule", { p_unit_id: unitId, p_period_start: periodStart, p_period_end: periodEnd });
-    if (error) throw error;
-    return response({ data });
+    return response({error:"Use Planejar escala para revisar e publicar a semana com todas as validações."},409);
   }
 
   // ============ TICKETS ============
@@ -1233,40 +1246,19 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   if (req.method === "POST" && path === "/scale/rules") {
     const companyId = getString(body.company_id, "company_id", 64);
     const unitId = getString(body.unit_id, "unit_id", 64);
-    const dailyMax = Number(body.daily_max_minutes) || 480;
-    const weeklyMax = Number(body.weekly_max_minutes) || 2880;
-    const minRest = Number(body.min_rest_minutes) || 660;
-    const minIntra = Number(body.min_intrajourney_break_minutes) || 60;
-    const weeklyRest = Number(body.weekly_rest_minutes) || 1320;
-    const restDay = body.rest_day === undefined ? "domingo" : getString(body.rest_day, "rest_day", 10);
-    const minCoverage = Number(body.min_coverage) || 1;
-    const source = body.source === undefined ? "contrato" : getString(body.source, "source", 20);
-    const effectiveFrom = getString(body.effective_from, "effective_from", 10);
-    const effectiveTo = body.effective_to === undefined ? null : getString(body.effective_to, "effective_to", 10);
-    const notes = body.notes === undefined ? null : getString(body.notes, "notes", 2000);
-    if (!["domingo","segunda","flexible","sabado_domingo"].includes(restDay)) return badRequest("Invalid rest_day");
-    if (!["lei","acordo_coletivo","contrato","costume"].includes(source)) return badRequest("Invalid source");
-
-    // Archive current rule (set is_current=false, create version copy)
-    const { data: existing } = await context.client.from("scale_rules").select("id, version_number, daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, weekly_rest_minutes, rest_day, min_coverage, source, effective_from, effective_to, notes").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
-    let nextVersion = 1;
-    if (existing) {
-      nextVersion = (existing.version_number || 1) + 1;
-      await context.client.from("scale_rules").update({ is_current: false }).eq("id", existing.id);
-      await context.client.from("scale_rule_versions").insert({
-        rule_id: existing.id, version_number: existing.version_number,
-        daily_max_minutes: existing.daily_max_minutes, weekly_max_minutes: existing.weekly_max_minutes,
-        min_rest_minutes: existing.min_rest_minutes, min_intrajourney_break_minutes: existing.min_intrajourney_break_minutes,
-        weekly_rest_minutes: existing.weekly_rest_minutes, rest_day: existing.rest_day, min_coverage: existing.min_coverage,
-        source: existing.source, effective_from: existing.effective_from, effective_to: existing.effective_to,
-        notes: existing.notes, archived_by: context.userId,
-      });
-    }
+    const parsed=ruleInputSchema.safeParse(body);
+    if(!parsed.success)return badRequest("Confira os limites, as folgas e a vigência das regras.");
+    const fields=parsed.data;
+    const access=await context.client.rpc("has_company_access",{p_company_id:companyId,p_unit_id:unitId,p_manager_only:true});
+    if(access.error||access.data!==true)return response({error:"Apenas gestores desta unidade."},403);
+    // Existing rules cannot be retired before their successor and history are durably recorded.
+    // Lovable must provide a single manager-authorized versioning transaction.
+    const current=await context.client.from("scale_rules").select("id").eq("unit_id",unitId).eq("company_id",companyId).eq("is_current",true).maybeSingle();
+    if(current.error)return response({error:"Não foi possível consultar a regra atual."},503);
+    if(current.data)return response({error:"A edição da regra vigente exige atualização transacional do histórico. Nenhuma regra foi alterada."},409);
     const { data, error } = await context.client.from("scale_rules").insert({
-      company_id: companyId, unit_id: unitId, daily_max_minutes: dailyMax, weekly_max_minutes: weeklyMax,
-      min_rest_minutes: minRest, min_intrajourney_break_minutes: minIntra, weekly_rest_minutes: weeklyRest,
-      rest_day: restDay, min_coverage: minCoverage, source, effective_from: effectiveFrom, effective_to: effectiveTo,
-      notes, responsible_user_id: context.userId, version_number: nextVersion, is_current: true,
+      company_id: companyId, unit_id: unitId, ...fields, effective_to:fields.effective_to??null,
+      notes:fields.notes??null, responsible_user_id: context.userId, version_number: 1, is_current: true,
     }).select("id, daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, weekly_rest_minutes, rest_day, min_coverage, source, effective_from, effective_to, version_number, is_current, notes").maybeSingle();
     if (error) throw error;
     return response({ data }, 201);
@@ -1277,16 +1269,18 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   if (req.method === "GET" && path === "/scale/conflicts") {
     const unitId = url.searchParams.get("unit_id");
     if (!unitId) return badRequest("unit_id is required");
-    const { data: shifts } = await context.client.from("scale_shifts").select("id, employee_id, starts_at, ends_at, break_minutes, status, scale_employees(display_name)").eq("unit_id", unitId).order("starts_at");
-    const { data: rules } = await context.client.from("scale_rules").select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, weekly_rest_minutes, rest_day").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
+    const { data: shifts, error:shiftError } = await context.client.from("scale_shifts").select("id, employee_id, starts_at, ends_at, break_minutes, status, scale_employees(display_name)").eq("unit_id", unitId).neq("status","cancelled").order("starts_at");
+    const { data: rules, error:ruleError } = await context.client.from("scale_rules").select("daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, weekly_rest_minutes, rest_day").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
+    if(shiftError||ruleError||!Array.isArray(shifts)||shifts.length>=1000)return response({error:"Não foi possível verificar todos os turnos e regras."},503);
     const conflicts: Record<string, unknown>[] = [];
-    const shiftList = shifts ?? [];
+    const shiftList = shifts.filter(s=>s.status!=="cancelled");
     const hasRules = !!rules;
     for (let i = 0; i < shiftList.length; i++) {
       const s = shiftList[i] as any;
       const start = new Date(s.starts_at);
       const end = new Date(s.ends_at);
       const durationMin = (end.getTime() - start.getTime()) / 60000;
+      const workedMin = durationMin - s.break_minutes;
       // Overlap with same employee
       for (let j = i + 1; j < shiftList.length; j++) {
         const o = shiftList[j] as any;
@@ -1299,14 +1293,14 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
         // Min rest between shifts
         if (hasRules && rules.min_rest_minutes > 0) {
           const restMin = (oStart.getTime() - end.getTime()) / 60000;
-          if (restMin > 0 && restMin < rules.min_rest_minutes) {
+          if (restMin >= 0 && restMin < rules.min_rest_minutes) {
             conflicts.push({ shift_id: o.id, type: "insufficient_rest", detail: `Intervalo entre jornadas (${Math.round(restMin)}min) menor que o mínimo configurado (${rules.min_rest_minutes}min)`, severity: "warning" });
           }
         }
       }
       // Daily max
-      if (hasRules && rules.daily_max_minutes > 0 && durationMin > rules.daily_max_minutes) {
-        conflicts.push({ shift_id: s.id, type: "daily_max_exceeded", detail: `Jornada diária (${Math.round(durationMin)}min) excede o máximo configurado (${rules.daily_max_minutes}min)`, severity: "warning" });
+      if (hasRules && rules.daily_max_minutes > 0 && workedMin > rules.daily_max_minutes) {
+        conflicts.push({ shift_id: s.id, type: "daily_max_exceeded", detail: `Jornada diária líquida (${Math.round(workedMin)}min) excede o máximo configurado (${rules.daily_max_minutes}min)`, severity: "warning" });
       }
       // Break check
       if (hasRules && rules.min_intrajourney_break_minutes > 0 && durationMin > 360 && s.break_minutes < rules.min_intrajourney_break_minutes) {
@@ -1353,31 +1347,11 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   }
 
   if (req.method === "POST" && path === "/scale/versions/publish") {
-    const companyId = getString(body.company_id, "company_id", 64);
-    const unitId = getString(body.unit_id, "unit_id", 64);
-    const periodStart = getString(body.period_start, "period_start", 10);
-    const periodEnd = getString(body.period_end, "period_end", 10);
-    const versionLabel = body.version_label === undefined ? `Escala ${periodStart} a ${periodEnd}` : getString(body.version_label, "version_label", 200);
-    // Fetch all draft shifts in period
-    const { data: shifts } = await context.client.from("scale_shifts").select("id, employee_id, starts_at, ends_at, break_minutes, status, scale_employees(display_name)").eq("unit_id", unitId).gte("starts_at", periodStart).lte("ends_at", periodEnd + "T23:59:59");
-    const { data: rules } = await context.client.from("scale_rules").select("*").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
-    const { data, error } = await context.client.from("scale_schedule_versions").insert({
-      company_id: companyId, unit_id: unitId, version_label: versionLabel,
-      shift_snapshot: JSON.stringify(shifts ?? []), rules_snapshot: JSON.stringify(rules ?? {}),
-      period_start: periodStart, period_end: periodEnd, published_by: context.userId,
-    }).select("id, version_label, period_start, period_end, published_at").maybeSingle();
-    if (error) throw error;
-    // Mark shifts as published
-    await context.client.from("scale_shifts").update({ status: "published" }).eq("unit_id", unitId).gte("starts_at", periodStart).lte("ends_at", periodEnd + "T23:59:59").eq("status", "draft");
-    return response({ data }, 201);
+    return response({error:"Use Planejar escala para revisar e publicar a semana com todas as validações."},409);
   }
 
   if (req.method === "POST" && path === "/scale/versions/cancel") {
-    const versionId = getString(body.version_id, "version_id", 64);
-    const reason = getString(body.reason, "reason", 500);
-    const { data, error } = await context.client.from("scale_schedule_versions").update({ cancelled_at: new Date().toISOString(), cancelled_by: context.userId, cancel_reason: reason }).eq("id", versionId).select("id, cancelled_at, cancel_reason").maybeSingle();
-    if (error) throw error;
-    return response({ data });
+    return response({error:"O cancelamento integral de uma escala publicada exige uma operação transacional. Nenhum turno ou versão foi alterado."},409);
   }
 
   // ============ ESCALA: EMPLOYEE AVAILABILITY ============
@@ -1413,13 +1387,11 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
 
   // ============ ESCALA: EMPLOYEE MY SHIFTS ============
 
-  if (req.method === "GET" && path === "/scale/my-shifts") {
-    const { data: employees } = await context.client.from("scale_employees").select("id, company_id, unit_id, display_name").eq("user_id", context.userId);
-    if (!employees || employees.length === 0) return response({ data: [] });
-    const employeeIds = employees.map((e: any) => e.id);
-    const { data, error } = await context.client.from("scale_shifts").select("id, unit_id, employee_id, starts_at, ends_at, break_minutes, status, scale_employees(display_name), scale_shift_confirmations(response, message)").in("employee_id", employeeIds).order("starts_at", { ascending: false }).limit(50);
-    if (error) throw error;
-    return response({ data: data ?? [] });
+  if (req.method === "GET" && ["/scale/my-shifts", "/scale/my-requests"].includes(path)) {
+    const companyId = url.searchParams.get("company_id");
+    if (!companyId) return badRequest("company_id is required");
+    const data = await readEmployeeScale(context.client, context.userId, companyId, path === "/scale/my-requests" ? "requests" : "shifts");
+    return response({ data });
   }
 
   // ============ ESCALA: RULE VERSIONS HISTORY ============
@@ -1427,7 +1399,8 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   if (req.method === "GET" && path === "/scale/rule-versions") {
     const unitId = url.searchParams.get("unit_id");
     if (!unitId) return badRequest("unit_id is required");
-    const { data: currentRule } = await context.client.from("scale_rules").select("id").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
+    const { data: currentRule, error:ruleError } = await context.client.from("scale_rules").select("id").eq("unit_id", unitId).eq("is_current", true).maybeSingle();
+    if(ruleError)return response({error:"Não foi possível consultar o histórico de regras."},503);
     if (!currentRule) return response({ data: [] });
     const { data, error } = await context.client.from("scale_rule_versions").select("id, version_number, daily_max_minutes, weekly_max_minutes, min_rest_minutes, min_intrajourney_break_minutes, weekly_rest_minutes, rest_day, min_coverage, source, effective_from, effective_to, notes, archived_at").eq("rule_id", currentRule.id).order("version_number", { ascending: false });
     if (error) throw error;

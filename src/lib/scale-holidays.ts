@@ -31,6 +31,13 @@ function formatHM(totalMinutes: number): string {
   return m > 0 ? `${h}h ${String(m).padStart(2, '0')}min` : `${h}h`;
 }
 
+/** Preserve plain text and prevent employee-controlled spreadsheet formulas. */
+function csvText(value: string): string {
+  const cleaned = value.replace(/[;\r\n]+/g, ' ').trim();
+  const safe = /^[=+@\-\t]/.test(cleaned) ? `'${cleaned}` : cleaned;
+  return safe.includes('"') ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
 export interface CsvExportOptions {
   shiftNames?: Map<string, string>;
   timezone?: string;
@@ -51,8 +58,8 @@ export function buildScaleAssignmentsCsv(
   );
   const rows = sorted.map((a) => {
     const dateBr = /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date.split('-').reverse().join('/') : a.date;
-    const name = (employeeNames.get(a.employee_id) || a.employee_id).replace(/[;\r\n]+/g, ' ');
-    const shiftLabel = (shiftNames?.get(a.shift_id) || a.shift_id || 'Turno').replace(/[;\r\n]+/g, ' ');
+    const name = csvText(employeeNames.get(a.employee_id) || a.employee_id);
+    const shiftLabel = csvText(shiftNames?.get(a.shift_id) || a.shift_id || 'Turno');
     const startLocal = formatInTimeZone(a.starts_at, timezone, 'HH:mm');
     const endLocal = formatInTimeZone(a.ends_at, timezone, 'HH:mm');
     const pause = a.break_minutes ?? 0;
@@ -87,6 +94,7 @@ export interface AccountingSummaryRow {
   workedDays: number;
   offDays: number;
   vacationDays: number;
+  absenceDays?: number;
   sundaysWorked: number;
   holidaysWorked: number;
   regularMinutes: number;
@@ -99,7 +107,7 @@ export interface AccountingSummaryRow {
 }
 
 export function buildAccountingSummaryCsv(rows: AccountingSummaryRow[], periodLabel: string): string {
-  const clean = (v: string) => v.replace(/[;\r\n]+/g, ' ').trim();
+  const clean = csvText;
   const fmtHM = (mins: number) => {
     const safe = Math.max(0, Math.round(mins));
     const h = Math.floor(safe / 60);
@@ -123,6 +131,7 @@ export function buildAccountingSummaryCsv(rows: AccountingSummaryRow[], periodLa
     'HE 50%',
     'HE 100% (Dom/Feriado)',
     'Total Horas Previstas (CLT)',
+    'Ausencias Aprovadas (dias)',
   ].join(';');
 
   const lines = rows.map((r) =>
@@ -143,6 +152,7 @@ export function buildAccountingSummaryCsv(rows: AccountingSummaryRow[], periodLa
       fmtHM(r.overtime50Minutes),
       fmtHM(r.overtime100Minutes),
       fmtHM(r.totalWorkedMinutes),
+      String(r.absenceDays ?? 0),
     ].join(';'),
   );
 

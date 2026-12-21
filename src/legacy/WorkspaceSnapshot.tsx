@@ -62,7 +62,7 @@ export default function WorkspaceSnapshot({
       }
       if (!companyId) throw new Error("Selecione sua organização.");
       if (!manager) {
-        const response = await apiFetch("/scale/my-shifts");
+        const response = await apiFetch(`/scale/my-shifts?company_id=${encodeURIComponent(companyId)}`);
         if (!response.ok) throw new Error("Não foi possível consultar seus turnos.");
         const body = z
           .object({ data: z.array(z.object({ starts_at: z.string(), status: z.string() })) })
