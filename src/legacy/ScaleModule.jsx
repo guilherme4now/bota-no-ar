@@ -46,13 +46,14 @@ const TABS_MANAGER = [
   { key: 'planning', label: 'Planejar escala' },
   { key: 'crm', label: 'Equipe & Férias' },
   { key: 'chat', label: 'Assistente & WhatsApp' },
+  { key: 'fiscal', label: 'Reforma tributária' },
 ];
 
 const ALL_MANAGER_SECTIONS = [
   { key: 'overview' }, { key: 'planning' }, { key: 'results' }, { key: 'agenda' }, { key: 'shifts' },
   { key: 'conflicts' }, { key: 'rules' }, { key: 'versions' },
   { key: 'crm' }, { key: 'employees' }, { key: 'vacations' }, { key: 'requests' },
-  { key: 'chat' }, { key: 'whatsapp' },
+  { key: 'chat' }, { key: 'whatsapp' }, { key: 'fiscal' },
 ];
 
 const PLANNING_PRIMARY_SUBTABS = [
@@ -80,6 +81,7 @@ const ASSISTANT_SUBTABS = [
 ];
 
 function groupForTab(tab) {
+  if (tab === 'fiscal') return 'fiscal';
   if (['planning', 'results', 'agenda', 'shifts', 'conflicts', 'rules', 'versions'].includes(tab)) return 'planning';
   if (['crm', 'employees', 'vacations', 'requests'].includes(tab)) return 'crm';
   if (['chat', 'whatsapp'].includes(tab)) return 'chat';
@@ -366,17 +368,23 @@ export default function ScaleModule({ activeOrg, initialSection }) {
                 ].map(([label, prompt]) => <Button type="button" key={label} variant="outline" className="min-h-10 h-auto whitespace-normal text-left" onClick={() => askAssistant(prompt)}>{label}</Button>)}
               </div>
             </form>
-            <section className="rounded-2xl border border-border bg-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
+            <section className="rounded-2xl border border-border bg-card p-4 flex flex-wrap items-center gap-3">
+              <div className="flex-1 min-w-0"><h3 className="text-base font-semibold">Reforma tributária</h3><p className="text-sm text-muted-foreground">Orientação inclusa no plano Escala, com uso de IA conforme saldo.</p></div>
+              <Button variant="outline" className="min-h-11" onClick={() => setTab('fiscal')}>Abrir orientação tributária</Button>
+            </section>
+            <details className="rounded-xl border border-border bg-card px-4 py-2"><summary className="cursor-pointer py-3 text-sm font-medium"><ShieldCheck className="inline size-4 mr-2 text-primary" aria-hidden="true" /> Legislação, sindicato e atualizações</summary><ScaleLegalUpdatePanel /></details>
+          </div>
+        )}
+        {tab === 'fiscal' && (
+            <section aria-label="Reforma tributária" className="rounded-2xl border border-border bg-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
               <div className="flex-1 space-y-1">
                 <p className="text-xs font-medium text-primary">Bônus incluso no seu plano</p>
                 <h3 className="text-base font-semibold">Reforma tributária, sem complicação</h3>
-                <p className="text-sm text-muted-foreground">Tire dúvidas sobre IBS, CBS, Simples Nacional e a transição. O assistente consulta fontes oficiais e informa a data da consulta. Sem assinatura adicional; uso de IA conforme seu saldo.</p>
+                <p className="text-sm text-muted-foreground">Tire dúvidas sobre IBS, CBS, Simples Nacional e a transição. Solicite fontes oficiais e a data de atualização; confirme as orientações com sua contabilidade antes de tomar decisões. Sem assinatura adicional; uso de IA conforme seu saldo.</p>
                 <p className="text-xs text-muted-foreground">Também pelo WhatsApp conectado da Escala: envie “Reforma tributária”.</p>
               </div>
               <Button variant="outline" className="min-h-11 h-auto whitespace-normal" onClick={() => askAssistant('Reforma tributária: quais mudanças preciso acompanhar na minha empresa? Consulte fontes oficiais, indique a data da informação e pergunte meu regime tributário se necessário.')}>Consultar reforma tributária</Button>
             </section>
-            <details className="rounded-xl border border-border bg-card px-4 py-2"><summary className="cursor-pointer py-3 text-sm font-medium"><ShieldCheck className="inline size-4 mr-2 text-primary" aria-hidden="true" /> Legislação, sindicato e atualizações</summary><ScaleLegalUpdatePanel /></details>
-          </div>
         )}
         {tab === 'agenda' && <AgendaTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} companyId={companyId} setShowAddShift={setShowAddShift} onPlan={() => setTab('planning')} />}
         {tab === 'shifts' && <ShiftsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={selectedUnitObj?.timezone} companyId={companyId} setShowAddShift={setShowAddShift} />}

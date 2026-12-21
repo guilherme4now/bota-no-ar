@@ -1,5 +1,13 @@
 import type { WorkspaceDestination } from "./workspace-search";
 
+// Keep deep links aligned with the actual authenticated workspace destinations.
+const PRIVATE_VIEWS = ['profile', 'home', 'bolso', 'scale', 'protege', 'nfse', 'agents', 'support', 'subscription', 'tokens', 'whatsapp-test', 'whatsapp-inbox', 'company-admin', 'platform-admin'];
+export function workspaceViewFromLocation(pathname: string, hash: string): string | null {
+  if (pathname === '/protege') return 'protege';
+  const name = hash.replace(/^#\/?/, '').split('/')[0] ?? '';
+  return PRIVATE_VIEWS.includes(name) ? name : null;
+}
+
 export interface ModuleArea {
   key: string;
   label: string;
@@ -150,6 +158,13 @@ export const moduleAreas: Record<string, readonly ModuleArea[]> = {
       group: "Controle",
       detail: "Versões publicadas",
       keywords: "historico versoes",
+    },
+    {
+      key: "fiscal",
+      label: "Reforma tributária",
+      group: "Orientação",
+      detail: "Bônus da Escala: consulte o assistente sobre a reforma",
+      keywords: "reforma tributaria fiscal ibs cbs imposto simples nacional contador",
     },
     {
       key: "whatsapp",

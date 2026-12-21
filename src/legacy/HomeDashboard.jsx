@@ -151,7 +151,7 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
   const goalKeys = current === 'wallet'
     ? ['transactions', 'shopping', 'dashboard', 'whatsapp']
     : current === 'scale'
-    ? ['planning', 'results', 'crm', 'requests']
+    ? ['planning', 'results', 'crm', 'requests', 'fiscal']
     : current === 'nfse'
     ? ['simulation', 'issue', 'invoices', 'config']
     : ['scams', 'assets', 'central:policy', 'emergency'];

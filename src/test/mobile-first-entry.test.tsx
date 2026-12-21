@@ -29,6 +29,8 @@ describe("First access", () => {
     expect(navigate).toHaveBeenCalledWith("scale", "planning");
     fireEvent.click(within(guide).getByRole("button", { name: "Cadastrar equipe" }));
     expect(navigate).toHaveBeenCalledWith("scale", "crm");
+    fireEvent.click(screen.getByRole('button', { name: 'Reforma tributária' }));
+    expect(navigate).toHaveBeenCalledWith('scale', 'fiscal');
   });
 
   it("sends employees to their own shifts and omits manager-only guide actions", () => {
@@ -36,6 +38,7 @@ describe("First access", () => {
     render(<HomeDashboard {...props} activeMembership={{ company_id: "org-1", role: "employee" }} onNavigate={navigate} />);
     const guide = screen.getByRole("region", { name: "Primeiros passos" });
     expect(screen.queryByText("Apresentação do módulo")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reforma tributária" })).toBeNull();
     expect(within(guide).queryByRole("button", { name: "Configurar WhatsApp" })).toBeNull();
     fireEvent.click(within(guide).getByRole("button", { name: "Ver meus turnos" }));
     expect(navigate).toHaveBeenCalledWith("scale", "my-shifts");

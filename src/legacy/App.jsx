@@ -12,7 +12,7 @@ const DemoSection = lazy(() => import('./DemoSection'));
 import AppSidebar from './AppSidebar';
 import HomeDashboard from './HomeDashboard';
 import WorkspaceSearch from './WorkspaceSearch';
-import { workspaceAreas } from '@/lib/module-destinations';
+import { workspaceAreas, workspaceViewFromLocation } from '@/lib/module-destinations';
 import { resolveIntroModule } from '@/lib/module-introduction';
 import { validOnboardingPlan, readOnboardingDraft, writeOnboardingDraft, clearOnboardingDraft, rememberOnboardingView, takeOnboardingView } from '@/lib/onboarding-draft';
 import PasswordUpdateScreen from './PasswordUpdateScreen';
@@ -331,12 +331,8 @@ export function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInv
 
 function LegacyInlineCompanyAdminPanelRemoved() { return null; }
 
-const PRIVATE_VIEWS = ['profile', 'home', 'bolso', 'scale', 'protege', 'agents', 'support', 'subscription', 'tokens', 'whatsapp-test', 'whatsapp-inbox', 'company-admin', 'platform-admin'];
-
 function viewFromHash() {
-  if (window.location.pathname === '/protege') return 'protege';
-  const name = window.location.hash.replace(/^#\/?/, '').split('/')[0];
-  return PRIVATE_VIEWS.includes(name) ? name : null;
+  return workspaceViewFromLocation(window.location.pathname, window.location.hash);
 }
 
 function readCachedMe(userId) {
