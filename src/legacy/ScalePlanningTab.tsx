@@ -4,8 +4,8 @@ import { addDays, format, startOfWeek, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import { AlertTriangle, CalendarDays, Check, CheckCircle2, Copy, Download, Printer, Settings2, Sparkles, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { analyzePlan, completeCoverage, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
-import { analyzeMonthlyPlan, generateMonthlyPlan, getAvailableMonthOptions, getMonthDays, getMonthMondays, type MonthlyPlanResult } from '@/lib/scale-monthly';
+import { approvedFullDayOff, analyzePlan, completeCoverage, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
+import { auditMonthlyAssignments, analyzeMonthlyPlan, generateMonthlyPlan, getAvailableMonthOptions, getMonthDays, getMonthMondays, type MonthlyPlanResult } from '@/lib/scale-monthly';
 import { calculateMonthlyInWorker } from '@/lib/scale-monthly-client';
 import { createScaleDemoContext } from '@/lib/scale-demo';
 import { exportAccountingSummaryCsv, exportScaleAssignmentsCsv } from '@/lib/scale-holidays';
@@ -202,9 +202,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     }, 0);
     const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage).filter((r) => monthDaySet.has(r.date));
     const minTotal = allCoverage.reduce((n, r) => n + r.minimum, 0);
-    const coveragePercent = minTotal
+    const coveragePercent = Object.keys(weeklySummaries).length !== mondays.length ? 0 : minTotal
       ? Math.round((100 * allCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
-      : 100;
+      : monthOnlyAssignments.length > 0 ? 100 : 0;
 
     const monthLabel = parseISO(`${monthKey}-01`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
     const capitalizedLabel = monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1);
@@ -220,17 +220,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       overallCoveragePercent: coveragePercent,
       issues: [...new Set(issues)],
       warnings: [...new Map(warnings.map((w) => [w.message, w])).values()],
-      unionAudit: {
-        isCompliant: true,
-        score: 100,
-        summaryMessage: 'Apuração mensal em modo equipe exclusiva (100% CLT).',
-        checks: [],
-        totalRegularHours: Math.round((monthOnlyMinutes / 60) * 10) / 10,
-        totalOvertimeHours: 0,
-        totalOvertime50Hours: 0,
-        totalOvertime100Hours: 0,
-        overtimeByEmployee: {},
-      },
+      unionAudit: auditMonthlyAssignments(monthOnlyAssignments, monthDays, ctx),
+      usedBestEffortFallback: true,
     };
     const combined: PlanResult = {
       assignments: allAssignments,
@@ -1256,8 +1247,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   const cfg = activeCtx.answers.employees_config?.[e.id];
                   const empRows = periodAssignments.filter((a) => a.employee_id === e.id);
                   const workedDays = new Set(empRows.map((a) => a.date)).size;
-                  const vacDays = periodDates.filter((d) => vacationOnDate(activeCtx.vacations || [], e.id, d)).length;
-                  const offDays = Math.max(0, periodDates.length - workedDays - vacDays);
+                  const nonWorkedDates = periodDates.filter(d => !empRows.some(row => row.date === d));
+                  const vacDays = nonWorkedDates.filter((d) => vacationOnDate(activeCtx.vacations || [], e.id, d)).length;
+                  const absenceDays = nonWorkedDates.filter(d => !vacationOnDate(activeCtx.vacations || [], e.id, d) && approvedFullDayOff(activeCtx, e.id, d)).length;
+                  const offDays = Math.max(0, nonWorkedDates.length - vacDays - absenceDays);
                   const d = ot[e.id];
                   return {
                     employeeName: e.display_name,
@@ -1266,6 +1259,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                     workedDays,
                     offDays,
                     vacationDays: vacDays,
+                    absenceDays,
                     sundaysWorked: d?.sundayCount ?? 0,
                     holidaysWorked: d?.holidayCount ?? 0,
                     regularMinutes: d?.regularMinutes ?? 0,

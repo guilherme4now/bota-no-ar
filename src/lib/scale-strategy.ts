@@ -17,6 +17,7 @@ import {
 } from './scale-operating-engine';
 import {
   analyzePlan,
+  approvedFullDayOff,
   assignmentAllowed,
   employeeEffectiveLimits,
   makeAssignment,
@@ -70,7 +71,7 @@ export interface EmployeeOffDayDetail {
   date: string;
   dayOfWeek: number;
   dayLabel: string;
-  reason: 'folga' | 'ferias' | 'fechado';
+  reason: 'folga' | 'ferias' | 'fechado' | 'ausencia';
 }
 
 export interface EmployeeScheduleSheet {
@@ -83,6 +84,7 @@ export interface EmployeeScheduleSheet {
   workedDaysCount: number;
   offDaysCount: number;
   vacationDaysCount: number;
+  absenceDaysCount: number;
   sundaysWorked: number;
   totalNetMinutes: number;
   weeklyLimitMinutes: number;
@@ -265,8 +267,8 @@ export function buildEmployeeScheduleSheets(
       const a = assignmentByDate.get(date);
       if (a) {
         const sh = shiftMap.get(a.shift_id);
-        const entryTime = sh?.start || formatInTimeZone(a.starts_at, context.timezone, 'HH:mm');
-        const exitTime = sh?.end || formatInTimeZone(a.ends_at, context.timezone, 'HH:mm');
+        const entryTime = formatInTimeZone(a.starts_at, context.timezone, 'HH:mm');
+        const exitTime = formatInTimeZone(a.ends_at, context.timezone, 'HH:mm');
         const breakMinutes = a.break_minutes ?? sh?.pause ?? 0;
         const details = shiftDurationDetails(entryTime, exitTime, breakMinutes);
         const net = Math.max(0, Math.round(netMinutes(a)));
@@ -295,7 +297,7 @@ export function buildEmployeeScheduleSheets(
           date,
           dayOfWeek,
           dayLabel,
-          reason: isVac ? 'ferias' : isClosed ? 'fechado' : 'folga',
+          reason: isVac ? 'ferias' : approvedFullDayOff(context, emp.id, date) ? 'ausencia' : isClosed ? 'fechado' : 'folga',
         });
       }
     }
@@ -321,7 +323,8 @@ export function buildEmployeeScheduleSheets(
       workedDays,
       offDays,
       workedDaysCount: workedDays.length,
-      offDaysCount: offDays.filter((d) => d.reason !== 'ferias').length,
+      offDaysCount: offDays.filter((d) => d.reason === 'folga' || d.reason === 'fechado').length,
+      absenceDaysCount: offDays.filter((d) => d.reason === 'ausencia').length,
       vacationDaysCount,
       sundaysWorked,
       totalNetMinutes,

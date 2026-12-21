@@ -43,3 +43,9 @@ Não alterar migrations por fora. Implementar e homologar em staging:
 - Confirmação mensal consulta o histórico do mês selecionado, não apenas os 20 registros recentes, e rejeita duplicidades antes de qualquer gravação. A publicação mensal ainda é uma sequência de transações semanais.
 - Conteúdo copiado para WhatsApp e exportações CSV distinguem prévia de escala publicada; campos textuais exportados neutralizam fórmulas de planilha. Falha de consulta de confirmações deixa de parecer sucesso e a troca de unidade isola o assistente e encerra formulários anteriores.
 - Permanecem os bloqueios transacionais e a homologação real descritos acima. Não aplicar ao banco de produção nem liberar a branch antes da homologação integrada.
+
+## Sétima rodada — comunicação da jornada e apuração
+- Ausência aprovada de dia inteiro passa a ser distinta de folga e férias no quadro semanal/mensal, cartões móveis, detalhe por funcionário, texto individual para WhatsApp e resumo CSV. Não confundir indisponibilidade parcial com ausência de dia inteiro. Quando há turno em conflito com ausência/férias, o texto individual alerta para revisão; interfaces não oferecem novos turnos nesse dia. Os bloqueios definitivos continuam no servidor/banco.
+- Horas do resumo individual do mês usam apenas datas exibidas (semanas completas ainda são necessárias na revisão de publicação); horários individuais vêm dos instantes efetivamente gravados, não dos modelos que podem ter sido alterados.
+- Cópia individual e impressão identificam prévia não publicada. O cálculo mensal de cenário de melhor esforço passa a usar a auditoria calculada em vez de marcar 100% por padrão; calendário vazio não é apresentado como cobertura total.
+- Necessário homologar a versão integrada e a lógica de apuração com RH; os testes da aplicação não comprovam adequação de folha ou legislação.

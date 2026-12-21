@@ -94,6 +94,7 @@ export interface AccountingSummaryRow {
   workedDays: number;
   offDays: number;
   vacationDays: number;
+  absenceDays?: number;
   sundaysWorked: number;
   holidaysWorked: number;
   regularMinutes: number;
@@ -130,6 +131,7 @@ export function buildAccountingSummaryCsv(rows: AccountingSummaryRow[], periodLa
     'HE 50%',
     'HE 100% (Dom/Feriado)',
     'Total Horas Previstas (CLT)',
+    'Ausencias Aprovadas (dias)',
   ].join(';');
 
   const lines = rows.map((r) =>
@@ -150,6 +152,7 @@ export function buildAccountingSummaryCsv(rows: AccountingSummaryRow[], periodLa
       fmtHM(r.overtime50Minutes),
       fmtHM(r.overtime100Minutes),
       fmtHM(r.totalWorkedMinutes),
+      String(r.absenceDays ?? 0),
     ].join(';'),
   );
 

@@ -32,6 +32,19 @@ function baseRules() {
 }
 
 describe('Strategic Zero-Hire Scale Optimization Engine', () => {
+  it('distinguishes approved full-day absence from rest and uses persisted shift times rather than edited templates', () => {
+    const shift={id:SHIFT_A,name:'Dia',sector:'Geral',start:'08:00',end:'17:00',pause:60};
+    const ctx: PlanningContext = {
+      answers: setupAnswersSchema.parse({ employee_ids:[EMP_1], shifts:[{...shift,start:'09:00',end:'18:00'}], operating_days:[0,1,2,3,4],sectors:['Geral'] }),
+      employees:[{id:EMP_1,display_name:'Ana',active:true}], existing:[],availability:[],
+      absences:[{requester_employee_id:EMP_1,request_type:'time_off',requested_starts_at:'2026-12-21T03:00:00Z',requested_ends_at:'2026-12-22T03:00:00Z'}],
+      rules:baseRules(),timezone:'America/Sao_Paulo',setup_version:1,
+    };
+    const rows=[makeAssignment(EMP_1,shift,'2026-12-22',ctx.timezone)];
+    const sheet=buildEmployeeScheduleSheets(rows,['2026-12-21','2026-12-22','2026-12-23'],ctx)[0]!;
+    expect(sheet).toMatchObject({workedDaysCount:1,absenceDaysCount:1,offDaysCount:1,typicalEntry:'08:00',typicalExit:'17:00'});
+    expect(sheet.offDays[0]?.reason).toBe('ausencia');
+  });
   it('diagnoses meets_operation with 0 hires, clear rationale, and complete per-employee sheets when current setup works', () => {
     const ctx: PlanningContext = {
       answers: setupAnswersSchema.parse({

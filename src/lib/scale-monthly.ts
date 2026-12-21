@@ -35,6 +35,53 @@ export interface MonthlyPlanResult {
   usedBestEffortFallback?: boolean;
 }
 
+/** Calculate the selected period using real assignments, including fallback scenarios. */
+export function auditMonthlyAssignments(monthOnlyAssignments: PlanAssignment[], monthDays: string[], baseContext: PlanningContext): UnionAuditReport {
+  // Auditoria da Convenção Coletiva e Cálculo de Horas Extras apenas sobre os dias do mês selecionado
+  const employees = baseContext.employees.filter(
+    (e) => e.active && baseContext.answers.employee_ids.includes(e.id)
+  );
+
+  const employeeRegimes: Record<string, EmployeeContractRegime> = {};
+  for (const e of employees) {
+    const cfg = baseContext.answers.employees_config?.[e.id];
+    const isFemale = baseContext.answers.unit_rules?.sex?.[e.id] === 'F';
+    if (cfg) {
+      employeeRegimes[e.id] = {
+        sector: cfg.sector,
+        regime: cfg.regime,
+        dailyHours: cfg.daily_hours,
+        weeklyHours: cfg.weekly_hours,
+        sundayRotation1x1: cfg.sunday_rotation_1x1 === true || isFemale,
+      };
+    } else if (isFemale) {
+      employeeRegimes[e.id] = {
+        sector: baseContext.answers.sectors[0] || 'Geral',
+        regime: '5x2_8h24',
+        dailyHours: Math.round(((baseContext.answers.daily_minutes || 504) / 60) * 100) / 100,
+        weeklyHours: Math.round(((baseContext.answers.weekly_minutes || 2520) / 60) * 100) / 100,
+        sundayRotation1x1: true,
+      };
+    }
+  }
+
+  return auditUnionCompliance(
+    monthOnlyAssignments,
+    monthDays,
+    employees,
+    employeeRegimes,
+    baseContext.rules,
+    {
+      timezone: baseContext.timezone,
+      alternating: baseContext.answers.rest_mode === 'alternating_6x1_4x3',
+      sundayRotationMaxWeeks: baseContext.answers.union_cct?.sunday_rotation_max_weeks ?? 3,
+      specialDates: baseContext.answers.special_dates,
+      includeNightExtension: baseContext.answers.union_cct?.apply_night_extension_sumula_60 === true,
+    },
+  );
+
+}
+
 /**
  * Retorna as opções de meses disponíveis para o empresário planejar (mês atual + próximos meses).
  */
@@ -250,48 +297,7 @@ export function generateMonthlyPlan(
     return acc + Math.max(0, Math.round(dur));
   }, 0);
 
-  // Auditoria da Convenção Coletiva e Cálculo de Horas Extras apenas sobre os dias do mês selecionado
-  const employees = baseContext.employees.filter(
-    (e) => e.active && baseContext.answers.employee_ids.includes(e.id)
-  );
-
-  const employeeRegimes: Record<string, EmployeeContractRegime> = {};
-  for (const e of employees) {
-    const cfg = baseContext.answers.employees_config?.[e.id];
-    const isFemale = baseContext.answers.unit_rules?.sex?.[e.id] === 'F';
-    if (cfg) {
-      employeeRegimes[e.id] = {
-        sector: cfg.sector,
-        regime: cfg.regime,
-        dailyHours: cfg.daily_hours,
-        weeklyHours: cfg.weekly_hours,
-        sundayRotation1x1: cfg.sunday_rotation_1x1 === true || isFemale,
-      };
-    } else if (isFemale) {
-      employeeRegimes[e.id] = {
-        sector: baseContext.answers.sectors[0] || 'Geral',
-        regime: '5x2_8h24',
-        dailyHours: Math.round(((baseContext.answers.daily_minutes || 504) / 60) * 100) / 100,
-        weeklyHours: Math.round(((baseContext.answers.weekly_minutes || 2520) / 60) * 100) / 100,
-        sundayRotation1x1: true,
-      };
-    }
-  }
-
-  const unionAudit = auditUnionCompliance(
-    monthOnlyAssignments,
-    monthDays,
-    employees,
-    employeeRegimes,
-    baseContext.rules,
-    {
-      timezone: baseContext.timezone,
-      alternating: baseContext.answers.rest_mode === 'alternating_6x1_4x3',
-      sundayRotationMaxWeeks: baseContext.answers.union_cct?.sunday_rotation_max_weeks ?? 3,
-      specialDates: baseContext.answers.special_dates,
-      includeNightExtension: baseContext.answers.union_cct?.apply_night_extension_sumula_60 === true,
-    },
-  );
+  const unionAudit = auditMonthlyAssignments(monthOnlyAssignments, monthDays, baseContext);
 
   const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage).filter((c) => monthDaySet.has(c.date));
   const minTotal = allCoverage.reduce((n, r) => n + r.minimum, 0);

@@ -140,6 +140,7 @@ describe('Accounting / DP Labor Law Audit (CLT + Súmulas TST)', () => {
           workedDays: 22,
           offDays: 8,
           vacationDays: 0,
+          absenceDays: 1,
           sundaysWorked: 2,
           holidaysWorked: 1,
           regularMinutes: 9600,
@@ -157,7 +158,8 @@ describe('Accounting / DP Labor Law Audit (CLT + Súmulas TST)', () => {
     expect(csv.startsWith('\uFEFF')).toBe(true);
     expect(csv).toContain('Horas Noturnas Relogio (22h-05h);Horas Noturnas Reduzidas (52m30s)');
     expect(csv).toContain('HE 50%;HE 100% (Dom/Feriado)');
-    expect(csv).toContain('Novembro de 2026;Ana Costa;Portaria;5x2_8h;22;8;0;2;1;160:00;30:00;34:17;01:00;02:00;08:00;170:00');
+    expect(csv).toContain('Novembro de 2026;Ana Costa;Portaria;5x2_8h;22;8;0;2;1;160:00;30:00;34:17;01:00;02:00;08:00;170:00;1');
+    expect(csv).toContain('Ausencias Aprovadas (dias)');
     expect(csv).toContain('Portaria 671/2021 MTP');
   });
 });
