@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { format, parseISO, startOfWeek } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import { ShieldCheck, AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck, Sparkles, Users, Table2, CheckCircle2 } from 'lucide-react';
@@ -84,6 +84,16 @@ export default function ScalePlanPreview({
   const [swapDateA, setSwapDateA] = useState<string>(() => rawDates[0] || monday);
   const [swapEmpB, setSwapEmpB] = useState<string>('');
   const [swapDateB, setSwapDateB] = useState<string>(() => rawDates[0] || monday);
+
+  const assignmentIndex = useMemo(() => {
+    const index = new Map<string, Map<string, PlanAssignment>>();
+    for (const assignment of summary.assignments) {
+      let days = index.get(assignment.employee_id);
+      if (!days) { days = new Map(); index.set(assignment.employee_id, days); }
+      if (!days.has(assignment.date)) days.set(assignment.date, assignment);
+    }
+    return index;
+  }, [summary.assignments]);
 
   const specialDateSet = new Set((c.answers.special_dates || []).map((d) => d.date));
   const dates = rawDates.filter((d) => {
@@ -212,7 +222,7 @@ export default function ScalePlanPreview({
         const dayIdx = (new Date(`${d}T12:00:00`).getDay() + 6) % 7;
         const dayLabel = `${WEEK_DAYS[dayIdx]?.slice(0, 3)} ${d.slice(8)}/${d.slice(5, 7)}`;
         const vac = vacationOnDate(c.vacations || [], emp.id, d);
-        const a = summary.assignments.find((x) => x.employee_id === emp.id && x.date === d);
+        const a = assignmentIndex.get(emp.id)?.get(d);
         const absent = approvedFullDayOff(c, emp.id, d);
         if (a && (vac || absent)) return `• ${dayLabel}: CONFLITO — turno e ${vac ? 'férias' : 'ausência aprovada'}. Confirme com o gestor.`;
         if (vac) return `• ${dayLabel}: Férias`;
@@ -841,7 +851,7 @@ export default function ScalePlanPreview({
       )}
 
       {/* Visão Mobile em Cards por Dia (< 640px) */}
-      <div className={cn('sm:hidden space-y-3 no-print', scheduleView === 'employee' && 'hidden')}>
+      <div className={cn('hidden space-y-3 no-print')}>
         <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Selecionar dia da escala">
           {dates.map((d) => {
             const activeDay = dates.includes(mobileDate) ? mobileDate : (dates[0] || '');
@@ -894,7 +904,7 @@ export default function ScalePlanPreview({
                 </div>
               )}
               {employees.map((e) => {
-                const a = summary.assignments.find((x) => x.employee_id === e.id && x.date === activeDay);
+                const a = assignmentIndex.get(e.id)?.get(activeDay);
                 const vacation = vacationOnDate(c.vacations || [], e.id, activeDay);
                 const absence = approvedFullDayOff(c, e.id, activeDay);
                 const stats = getEmployeeStats(e.id);
@@ -958,11 +968,11 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem e impressão paisagem) */}
-      <div className={cn('hidden print:block scale-crm-table overflow-x-auto border border-border rounded-lg', scheduleView === 'grid' && 'sm:block')}>
+      <div className={cn('hidden print:block scale-crm-table overflow-auto max-h-[70vh] print:max-h-none print:overflow-visible border border-border rounded-lg', scheduleView === 'grid' && 'block')}>
         <table className="w-full text-sm">
-          <thead>
+          <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
-              <th className="sticky left-0 bg-muted/90 backdrop-blur z-10 min-w-52 px-3 py-2 text-left font-semibold">
+              <th className="sticky left-0 bg-muted/90 backdrop-blur z-10 min-w-36 sm:min-w-52 px-3 py-2 text-left font-semibold">
                 Colaborador / Resumo
               </th>
               {dates.map((d) => {
@@ -1017,7 +1027,7 @@ export default function ScalePlanPreview({
                     </div>
                   </td>
                   {dates.map((date) => {
-                    const a = summary.assignments.find((x) => x.employee_id === e.id && x.date === date);
+                    const a = assignmentIndex.get(e.id)?.get(date);
                     const vacation = vacationOnDate(c.vacations || [], e.id, date);
                     const absence = approvedFullDayOff(c, e.id, date);
                     const isOff = !a && !vacation && !absence;
@@ -1031,8 +1041,8 @@ export default function ScalePlanPreview({
                             ? 'Turno em conflito com ausência/férias'
                             : vacation
                             ? 'Férias'
-                            : assignedShift
-                            ? `${assignedShift.start}–${assignedShift.end} · ${assignedShift.name}`
+                            : a
+                            ? `${formatInTimeZone(a.starts_at, c.timezone, 'HH:mm')}–${formatInTimeZone(a.ends_at, c.timezone, 'HH:mm')} · ${assignedShift?.name || 'Turno'}`
                             : absence ? 'Ausência aprovada' : 'Folga'}
                         </span>
                         <select
@@ -1054,6 +1064,7 @@ export default function ScalePlanPreview({
                           }}
                         >
                           <option value="">{vacation ? 'Férias' : absence ? 'Ausência aprovada' : 'Folga'}</option>
+                          {a && !assignedShift && <option value={a.shift_id}>{formatInTimeZone(a.starts_at, c.timezone, 'HH:mm')}–{formatInTimeZone(a.ends_at, c.timezone, 'HH:mm')} · Turno não cadastrado</option>}
                           {c.answers.shifts
                             .filter(
                               (s) =>
@@ -1065,7 +1076,7 @@ export default function ScalePlanPreview({
                               const vis = shiftVisualMap.get(s.id);
                               return (
                                 <option key={s.id} value={s.id}>
-                                  {s.start}–{s.end} · {s.name}{vis?.isNight ? ' · Noturno' : ''}
+                                  {a && s.id === a.shift_id ? `${formatInTimeZone(a.starts_at, c.timezone, 'HH:mm')}–${formatInTimeZone(a.ends_at, c.timezone, 'HH:mm')}` : `${s.start}–${s.end}`} · {s.name}{vis?.isNight ? ' · Noturno' : ''}
                                 </option>
                               );
                             })}
