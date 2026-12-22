@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCheck, MessageCircle, Send, Sparkles, UserPlus } from 'lucide-react';
+import { Check, CheckCheck, MessageCircle, Mic, MicOff, Send, Sparkles, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
@@ -167,6 +167,39 @@ export default function ScaleSetupChatMode({
   const initialStage: Stage = answers.segment && answers.segment !== 'geral' && answers.shifts.length > 0 ? 'schedule' : 'segment';
   const [stage, setStage] = useState<Stage>(initialStage);
   const [input, setInput] = useState('');
+  const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState('');
+  type Recognition = { lang: string; interimResults: boolean; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onerror: (() => void) | null; onend: (() => void) | null; start: () => void; abort: () => void; stop: () => void };
+  const recognitionRef = useRef<Recognition | null>(null);
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  useEffect(() => {
+    const browser = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
+    setVoiceSupported(Boolean(browser.SpeechRecognition || browser.webkitSpeechRecognition));
+    return () => { const active = recognitionRef.current; recognitionRef.current = null; if (active) { active.onresult = null; active.onerror = null; active.onend = null; active.abort(); } };
+  }, []);
+  function toggleDictation() {
+    if (recognitionRef.current) { recognitionRef.current.stop(); return; }
+    const browser = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
+    const Constructor = browser.SpeechRecognition || browser.webkitSpeechRecognition;
+    if (!Constructor) return;
+    setVoiceError('');
+    try {
+      const recognition = new Constructor();
+      recognition.lang = 'pt-BR';
+      recognition.interimResults = false;
+      recognition.onresult = (event) => {
+        if (recognitionRef.current !== recognition) return;
+        const transcript = Array.from(event.results).map(result => result[0]?.transcript || '').join(' ').trim();
+        if (transcript) setInput(previous => [previous.trim(), transcript].filter(Boolean).join(' '));
+      };
+      recognition.onerror = () => { if (recognitionRef.current === recognition) setVoiceError('Não foi possível transcrever. Confira a permissão do microfone ou digite sua resposta.'); };
+      recognition.onend = () => { if (recognitionRef.current === recognition) { recognitionRef.current = null; setListening(false); } };
+      recognitionRef.current = recognition;
+      recognition.start();
+      setListening(true);
+    } catch { recognitionRef.current = null; setListening(false); setVoiceError('Não foi possível iniciar o microfone. Você pode continuar digitando.'); }
+  }
+
   const [creatingTeam, setCreatingTeam] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     const daysText = answers.operating_days.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ');
@@ -913,6 +946,8 @@ export default function ScaleSetupChatMode({
         )}
       </div>
 
+      {voiceError && <p role="alert" className="px-3 py-1 text-xs text-destructive">{voiceError}</p>}
+      {listening && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Ouvindo… pare para revisar o texto antes de enviar.</p>}
       {/* Free-text Input */}
       <form onSubmit={handleFreeText} className="flex items-center gap-2 border-t border-border bg-muted px-3 py-2.5">
         <MessageCircle className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -927,9 +962,12 @@ export default function ScaleSetupChatMode({
           }
           className="h-9 flex-1 rounded-full bg-card px-4 text-xs text-foreground placeholder:text-muted-foreground outline-none border border-transparent focus:border-primary"
         />
+        {voiceSupported && <Button type="button" variant="outline" size="icon" disabled={saving || creatingTeam} aria-label={listening ? 'Parar ditado' : 'Ditar resposta'} aria-pressed={listening} onClick={toggleDictation} className="h-9 w-9 shrink-0 rounded-full">
+          {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+        </Button>}
         <Button variant="outline"
           type="submit"
-          disabled={saving || creatingTeam || !input.trim()}
+          disabled={saving || creatingTeam || listening || !input.trim()}
           aria-label="Responder"
           className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition hover:bg-primary/90 disabled:opacity-40"
         >
