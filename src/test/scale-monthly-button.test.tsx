@@ -79,6 +79,21 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(openResults).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/));
     client.clear();
   }, 30_000);
+  it('does not publish when the manager leaves before confirming publication', async () => {
+    const context = createScaleDemoContext();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
+    const published = vi.fn();
+    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={published} /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: /Gerar Escala 5x2 de/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Publicar Escala' }));
+    expect(screen.getByRole('button', { name: 'Confirmar Publicação' })).toBeTruthy();
+    expect(vi.mocked(apiFetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    cleanup();
+    expect(published).not.toHaveBeenCalled();
+    expect(vi.mocked(apiFetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    client.clear();
+  }, 30_000);
   it('allows the manager to resume a saved week instead of creating another draft', async () => {
     const context = createScaleDemoContext();
     context.answers.planning_mode = 'week';
