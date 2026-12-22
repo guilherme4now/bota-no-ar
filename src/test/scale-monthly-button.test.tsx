@@ -45,6 +45,7 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(await screen.findByRole('button', { name: 'Salvar Proposta' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Publicar Escala' })).toBeTruthy();
     expect(published).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('columnheader').some(header => header.textContent?.includes('Colaborador / Resumo'))).toBe(true);
     client.clear();
   }, 30_000);
   it('orienta a conclusão e só salva/publica após confirmação explícita', async () => {
