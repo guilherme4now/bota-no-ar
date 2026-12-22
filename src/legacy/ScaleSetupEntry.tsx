@@ -86,25 +86,25 @@ export default function ScaleSetupEntry({
 
   if (isBrandNewUnit) {
     return (
-      <section className="mb-5 rounded-2xl border border-border bg-card p-4 sm:p-6" aria-label="Começar a configurar a escala">
-        <h3 className="text-lg font-semibold text-foreground">Vamos montar sua primeira escala?</h3>
-        <p className="mt-1 text-sm text-muted-foreground">Escolha como prefere começar. Você poderá revisar tudo antes de publicar.</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <button type="button" onClick={() => openWithMode('chat')} className="rounded-xl border border-primary/40 bg-primary/5 p-4 text-left hover:bg-primary/10 focus-visible:outline focus-visible:outline-primary">
-            <MessageCircle className="h-6 w-6 text-primary mb-3" aria-hidden="true" />
-            <strong className="block text-sm text-foreground">Montar com a assistente</strong>
-            <span className="mt-1 block text-xs text-muted-foreground">Responda uma pergunta de cada vez pelo chat guiado.</span>
-          </button>
-          <button type="button" onClick={() => openWithMode('visual')} className="rounded-xl border border-border bg-background p-4 text-left hover:bg-muted focus-visible:outline focus-visible:outline-primary">
-            <LayoutGrid className="h-6 w-6 text-primary mb-3" aria-hidden="true" />
-            <strong className="block text-sm text-foreground">Montar passo a passo</strong>
-            <span className="mt-1 block text-xs text-muted-foreground">Escolha horários, turnos e equipe nos cards.</span>
-          </button>
-          {onImportTeam && <button type="button" onClick={onImportTeam} className="rounded-xl border border-border bg-background p-4 text-left hover:bg-muted focus-visible:outline focus-visible:outline-primary">
-            <Settings2 className="h-6 w-6 text-primary mb-3" aria-hidden="true" />
-            <strong className="block text-sm text-foreground">Já tenho uma equipe</strong>
-            <span className="mt-1 block text-xs text-muted-foreground">Cadastre ou importe os contatos no CRM e depois volte à escala.</span>
-          </button>}
+      <section className="mb-5 rounded-2xl border border-border bg-card p-5 sm:p-8" aria-label="Começar a configurar a escala">
+        <div className="mx-auto max-w-xl space-y-5">
+          <div className="space-y-2">
+            <span className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground"><Sparkles className="h-4 w-4" aria-hidden="true" /> Tina · Assistente de escalas</span>
+            <h3 className="text-2xl font-semibold tracking-tight text-foreground">Vamos montar sua primeira escala?</h3>
+            <p className="text-sm leading-relaxed text-muted-foreground">Conte como funciona sua empresa. Eu ajudo a organizar os horários, a equipe e as folgas. Você revisa tudo antes de publicar.</p>
+          </div>
+          <Button type="button" onClick={() => openWithMode('chat')} className="w-full justify-center gap-2 h-12">
+            <MessageCircle className="h-5 w-5" aria-hidden="true" /> Montar com a assistente
+          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button type="button" variant="ghost" onClick={() => openWithMode('visual')} className="gap-2">
+              <LayoutGrid className="h-4 w-4" aria-hidden="true" /> Montar passo a passo
+            </Button>
+            {onImportTeam && <Button type="button" variant="ghost" onClick={onImportTeam} className="gap-2">
+              <Settings2 className="h-4 w-4" aria-hidden="true" /> Já tenho uma equipe
+            </Button>}
+          </div>
+          <p className="text-center text-xs text-muted-foreground">Você pode continuar de onde parou e ajustar sua configuração depois.</p>
         </div>
       </section>
     );
