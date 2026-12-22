@@ -1063,7 +1063,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             isMonthly={planningMode === 'month'}
             monthLabel={currentMonthLabel}
             strategicChanges={activeStrategicScenario?.changes}
-            defaultViewMode="employee"
+            defaultViewMode="grid"
             published={publishedView}
             locked={publishedView || busy}
             onChange={(assignments) => {
