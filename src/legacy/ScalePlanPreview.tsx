@@ -1056,7 +1056,10 @@ export default function ScalePlanPreview({
                           )}
                           value={a?.shift_id || ''}
                           onChange={(v) => {
-                            const shift = c.answers.shifts.find((s) => s.id === v.target.value);
+                            const selectedId = v.target.value;
+                            if (selectedId === (a?.shift_id || '')) return;
+                            const shift = c.answers.shifts.find((s) => s.id === selectedId);
+                            if (selectedId && !shift) return;
                             const rows = summary.assignments.filter(
                               (x) => !(x.employee_id === e.id && x.date === date)
                             );
@@ -1081,6 +1084,9 @@ export default function ScalePlanPreview({
                               );
                             })}
                         </select>
+                        {a && (vacation || absence) && (
+                          <span role="status" className="no-print block text-[10px] font-semibold text-destructive mt-0.5">Conflito com férias/ausência</span>
+                        )}
                         {assignedShift && (
                           <span className="no-print block text-[10px] text-muted-foreground truncate mt-0.5 px-0.5">
                             {assignedShift.name}
