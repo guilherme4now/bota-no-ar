@@ -32,7 +32,16 @@ export function calculateMonthlyInWorker(
     signal.addEventListener('abort', abort, { once: true });
     worker.onmessage = (event: MessageEvent<MonthlyWorkerReply>) => {
       const reply = event.data;
-      if (reply.type === 'progress') { onProgress(reply.done, reply.total); return; }
+      if (!reply || typeof reply !== 'object' || !['progress', 'result', 'error'].includes(reply.type)) {
+        cleanup();
+        reject(new Error('O cálculo retornou uma resposta inválida. Tente novamente.'));
+        return;
+      }
+      if (reply.type === 'progress') {
+        try { onProgress(reply.done, reply.total); }
+        catch { cleanup(); reject(new Error('Não foi possível atualizar o progresso da escala. Tente novamente.')); }
+        return;
+      }
       cleanup();
       if (reply.type === 'result') resolve(reply.result);
       else reject(new Error(reply.message));

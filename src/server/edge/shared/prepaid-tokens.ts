@@ -35,6 +35,9 @@ export async function withPrepaidTokens<T extends TokenUsage>(
   request: PrepaidRequest<T>,
 ): Promise<T> {
   const { client, userId, agentSlug } = request;
+  if (!Number.isSafeInteger(request.maxOutputTokens) || request.maxOutputTokens <= 0) {
+    throw new Error("Limite de geração inválido. Nenhum token foi reservado.");
+  }
   const { data: balance, error } = await client
     .from("user_token_balances")
     .select("balance_tokens,is_suspended")

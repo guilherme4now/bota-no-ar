@@ -47,6 +47,14 @@ function fixture(initial: number, suspended = false) {
 
 describe("prepaid agent usage in both channels", () => {
   const base = { userId: "payer", agentSlug: "agent", inputText: "Olá", maxOutputTokens: 800 };
+  it.each([0, -1, 1.5, NaN, Infinity])("rejects invalid output budget %s without debiting", async (maxOutputTokens) => {
+    const f = fixture(10000);
+    const generate = vi.fn(async () => ({ inputTokens: 100, outputTokens: 50 }));
+    await expect(withPrepaidTokens({ ...base, maxOutputTokens, client: f.client, generate })).rejects.toThrow("Limite de geração inválido");
+    expect(generate).not.toHaveBeenCalled();
+    expect(f.movements).toEqual([]);
+    expect(f.balance()).toBe(10000);
+  });
   it("does not call AI when tokens have run out", async () => {
     const f = fixture(0);
     const generate = vi.fn(async () => ({ inputTokens: 100, outputTokens: 50 }));
