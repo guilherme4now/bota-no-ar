@@ -626,10 +626,11 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </div>
       </header>
       {/* O gerador continua acessível sem apagar uma proposta ao navegar. */}
-      <section aria-label="Calcular escala" className="space-y-3 rounded-2xl border border-border bg-card p-4 sm:p-5">
-      <div><h4 className="text-lg font-semibold">Calcular escala</h4><p className="text-sm text-muted-foreground">{teamReady && coverageReady ? 'Escolha o período e revise antes de publicar.' : 'Complete a equipe e a cobertura para liberar o cálculo.'}</p></div>
+      <section aria-label="Calcular escala" className="space-y-2 rounded-xl border border-border bg-card p-3">
+      <div><h4 className="text-base font-semibold">Calcular escala</h4><p className="text-sm text-muted-foreground">{teamReady && coverageReady ? 'Escolha o período e revise antes de publicar.' : 'Complete a equipe e a cobertura para liberar o cálculo.'}</p></div>
+      <div className="flex flex-col lg:flex-row lg:items-start gap-3">
       {/* Seletor de Modo: Mês Inteiro vs Semanal */}
-      <div className="flex border border-border rounded-xl p-1 bg-muted/40 w-full sm:max-w-sm">
+      <div className="flex border border-border rounded-xl p-1 bg-muted/40 w-full sm:w-64 shrink-0">
         <button
           type="button"
           className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
@@ -675,7 +676,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       </div>
 
       {/* Controles de Geração */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3">
+      <div className="flex flex-1 min-w-0 flex-col sm:flex-row sm:flex-wrap sm:items-start gap-2">
         {planningMode === 'month' ? (
           <>
             <label className="flex-1 min-w-0 sm:min-w-56 text-sm">
@@ -762,6 +763,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </Button>
       </div>
 
+      </div>
       </section>
       {/* Visualização da Escala e Ações */}
       {preview && (() => {
