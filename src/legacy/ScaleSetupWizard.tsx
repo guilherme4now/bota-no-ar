@@ -199,6 +199,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
   const [step, setStep] = useState(() => Math.max(0, Math.min(initial?.step ?? 0, 4)));
   const [version, setVersion] = useState(initial?.version || 0);
   const versionRef = useRef(initial?.version || 0);
+  const saveInFlight = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -224,6 +225,8 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
   }
 
   async function save(a: SetupAnswers = answers, nextStep = step, confirmed = false, preferenceConfirmed = false) {
+    if (saveInFlight.current) return false;
+    saveInFlight.current = true;
     clearAutosaveTimer();
     setSaving(true);
     setError('');
@@ -255,6 +258,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
       setError(e instanceof Error ? e.message : 'Não foi possível salvar.');
       return false;
     } finally {
+      saveInFlight.current = false;
       setSaving(false);
     }
   }
@@ -309,7 +313,8 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
   const selected = employees.find((e) => e.id === preference);
 
   async function leave() {
-    if (!dirty || (await save())) onClose();
+    if (saveInFlight.current) return;
+    if (await save()) onClose();
   }
 
   async function goToStep(targetStep: number) {
@@ -746,7 +751,8 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                                     variant="secondary"
                                     className="h-auto py-1 px-2.5 text-[11px] whitespace-normal text-left"
                                     title={alt.impact}
-                                    onClick={() => setAnswers((prev) => applyFeasibilityAlternative(prev, alt))}
+                                    disabled={saving}
+                                    onClick={() => change(applyFeasibilityAlternative(answers, alt))}
                                   >
                                     <span>
                                       <strong className="font-semibold">{alt.label}</strong>
@@ -796,7 +802,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                                     restDay: 'flexible',
                                   },
                                 });
-                                setAnswers(report.bestZeroHireScenario.recommendedContext.answers);
+                                change(report.bestZeroHireScenario.recommendedContext.answers);
                               } catch {
                                 // ignore if setup is still incomplete
                               }
