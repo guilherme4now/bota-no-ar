@@ -703,7 +703,7 @@ export default function ScalePlanPreview({
               )}
             >
               <Users className="size-3.5" />
-              Por Colaborador
+              Equipe
             </button>
             <button
               type="button"
@@ -716,7 +716,7 @@ export default function ScalePlanPreview({
               )}
             >
               <Table2 className="size-3.5" />
-              Grade por Dia
+              Planilha
             </button>
           </div>
         </div>
@@ -750,7 +750,7 @@ export default function ScalePlanPreview({
         </div>
       )}
 
-      {scheduleView === 'kanban' && <section className="space-y-3 print:hidden" aria-label="Kanban de cobertura">
+      {scheduleView === 'kanban' && <section className="space-y-4 print:hidden rounded-2xl border border-border bg-card p-4 md:p-5" aria-label="Kanban de cobertura">
         <h3 className="text-lg font-semibold">Cobertura por dia</h3>
         <p className="text-sm text-muted-foreground">Escolha um dia para ver os turnos que precisam de pessoas. A cobertura considera toda a equipe.</p>
         <select aria-label="Dia do Kanban" className="admin-select w-full sm:w-auto" value={dates.includes(mobileDate) ? mobileDate : dates[0] || ''} onChange={e => setMobileDate(e.target.value)}>
@@ -764,14 +764,14 @@ export default function ScalePlanPreview({
           return <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {[{title:'Precisa de cobertura', deficit:true},{title:'Cobertura mínima atendida',deficit:false}].map(lane => {
               const items = cards.filter(card => (card.actual < card.row.minimum) === lane.deficit);
-              return <div key={lane.title} className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
-                <h4 className="text-sm font-semibold">{lane.title} · {items.length}</h4>
+              return <div key={lane.title} className={cn('rounded-xl border p-3 space-y-3', lane.deficit ? 'border-destructive/25 bg-destructive/5' : 'border-emerald-500/25 bg-emerald-500/5')}>
+                <h4 className="flex items-center justify-between gap-2 text-sm font-semibold"><span>{lane.title}</span><span className="rounded-full bg-background border px-2 py-0.5 tabular-nums">{items.length}</span></h4>
                 {!items.length && <p className="text-sm text-muted-foreground">Nenhum turno nesta coluna.</p>}
-                {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-lg border border-border bg-card p-3 space-y-1">
+                {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-xl border border-border bg-card p-4 space-y-2 shadow-sm">
                   <strong className="block text-sm">{shift?.name || 'Turno'}</strong>
                   <p className="text-xs text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
-                  <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-foreground')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
-                  {!locked && !published && lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca</Button>}
+                  <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
+                  {!locked && !published && lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca com a Tina</Button>}
                   {!locked && <Button size="sm" variant="outline" onClick={() => setScheduleView('grid')}>Editar na grade</Button>}
                 </div>)}
               </div>;
