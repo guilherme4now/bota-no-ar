@@ -158,7 +158,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   async function action(values: Record<string, unknown>, signal?: AbortSignal) {
     const res = await apiFetch('/scale/planning', {
       method: 'POST',
-      signal,
+      ...(signal ? { signal } : {}),
       body: JSON.stringify({ ...values, company_id: companyId, unit_id: unitId }),
     });
     const body = await res.json();
