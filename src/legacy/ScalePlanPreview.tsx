@@ -319,6 +319,38 @@ export default function ScalePlanPreview({
         </p>
       </div>
 
+      <div className="sticky top-0 z-30 bg-background/95 backdrop-blur py-2 print:hidden flex flex-wrap items-center justify-between gap-2 border-b border-border">
+        <span className="font-semibold text-sm">Visualização da escala</span>
+          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
+            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
+            <button
+              type="button"
+              aria-pressed={scheduleView === 'employee'} onClick={() => setScheduleView('employee')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                scheduleView === 'employee'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Users className="size-3.5" />
+              Por Colaborador
+            </button>
+            <button
+              type="button"
+              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                scheduleView === 'grid'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Table2 className="size-3.5" />
+              Grade por Dia
+            </button>
+          </div>
+      </div>
       {/* Cards de Métricas Principais */}
       <div className="rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-subtle)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border/60 overflow-hidden no-print">
         <div className="p-4 sm:p-5">
@@ -690,35 +722,7 @@ export default function ScalePlanPreview({
               <span>Pico informado: <strong>{c.answers.peak_hours_start} às {c.answers.peak_hours_end}</strong></span>
             </div>
           )}
-          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
-            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
-            <button
-              type="button"
-              aria-pressed={scheduleView === 'employee'} onClick={() => setScheduleView('employee')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
-                scheduleView === 'employee'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Users className="size-3.5" />
-              Por Colaborador
-            </button>
-            <button
-              type="button"
-              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
-                scheduleView === 'grid'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Table2 className="size-3.5" />
-              Grade por Dia
-            </button>
-          </div>
+
         </div>
       </div>
 
@@ -750,7 +754,7 @@ export default function ScalePlanPreview({
         </div>
       )}
 
-      {scheduleView === 'kanban' && <section className="space-y-3 print:hidden" aria-label="Kanban de cobertura">
+      {scheduleView === 'kanban' && <section className="space-y-4 print:hidden rounded-2xl border border-border bg-card p-4 md:p-5" aria-label="Kanban de cobertura">
         <h3 className="text-lg font-semibold">Cobertura por dia</h3>
         <p className="text-sm text-muted-foreground">Escolha um dia para ver os turnos que precisam de pessoas. A cobertura considera toda a equipe.</p>
         <select aria-label="Dia do Kanban" className="admin-select w-full sm:w-auto" value={dates.includes(mobileDate) ? mobileDate : dates[0] || ''} onChange={e => setMobileDate(e.target.value)}>
@@ -764,14 +768,14 @@ export default function ScalePlanPreview({
           return <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {[{title:'Precisa de cobertura', deficit:true},{title:'Cobertura mínima atendida',deficit:false}].map(lane => {
               const items = cards.filter(card => (card.actual < card.row.minimum) === lane.deficit);
-              return <div key={lane.title} className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
-                <h4 className="text-sm font-semibold">{lane.title} · {items.length}</h4>
+              return <div key={lane.title} className={cn('rounded-xl border p-3 space-y-3', lane.deficit ? 'border-destructive/25 bg-destructive/5' : 'border-emerald-500/25 bg-emerald-500/5')}>
+                <h4 className="flex items-center justify-between gap-2 text-sm font-semibold"><span>{lane.title}</span><span className="rounded-full bg-background border px-2 py-0.5 tabular-nums">{items.length}</span></h4>
                 {!items.length && <p className="text-sm text-muted-foreground">Nenhum turno nesta coluna.</p>}
-                {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-lg border border-border bg-card p-3 space-y-1">
+                {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-xl border border-border bg-card p-4 space-y-2 shadow-sm">
                   <strong className="block text-sm">{shift?.name || 'Turno'}</strong>
                   <p className="text-xs text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
-                  <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-foreground')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
-                  {!locked && !published && lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca</Button>}
+                  <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
+                  {!locked && !published && lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca com a Tina</Button>}
                   {!locked && <Button size="sm" variant="outline" onClick={() => setScheduleView('grid')}>Editar na grade</Button>}
                 </div>)}
               </div>;
@@ -1033,7 +1037,7 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem e impressão paisagem) */}
-      <div className={cn('hidden print:block scale-crm-table overflow-auto max-h-[70vh] print:max-h-none print:overflow-visible border border-border rounded-lg', scheduleView === 'grid' && 'block')}>
+      <div className={cn('print:block scale-crm-table overflow-auto max-h-[70vh] print:max-h-none print:overflow-visible border border-border rounded-lg', scheduleView === 'grid' ? 'block' : 'hidden')}>
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
