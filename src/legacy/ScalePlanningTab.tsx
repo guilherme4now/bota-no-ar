@@ -352,6 +352,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   // Geração semanal
   async function generateWeek() {
     if (busy) return;
+    const startedAt = performance.now();
     setMonthlyProgress('Calculando escala semanal…');
     setCompletion(null);
     setDemo(null);
@@ -375,6 +376,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     } catch (e) {
       setError(e instanceof Error && e.name === 'AbortError' ? 'O cálculo semanal excedeu 45 segundos. Tente novamente ou revise a equipe e a cobertura.' : e instanceof Error ? e.message : 'Não foi possível gerar.');
     } finally {
+      console.info('[scale] weekly elapsed ms', Math.round(performance.now() - startedAt));
       setBusy(false);
       setMonthlyProgress('');
     }
@@ -383,7 +385,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   // O cálculo roda fora da thread da interface. A reorganização é uma
   // decisão separada: nunca substituímos silenciosamente a configuração da unidade.
   async function generateMonth(testMode = false) {
-    if (!query.data || monthlyJob.current) return;
+    if (!query.data || monthlyJob.current || busy) return;
+    const startedAt = performance.now();
     setCompletion(null);
     const baseContext = testMode ? createScaleDemoContext() : query.data.context;
     const controller = new AbortController();
@@ -430,6 +433,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Não foi possível gerar a escala mensal.');
     } finally {
+      console.info('[scale] monthly elapsed ms', Math.round(performance.now() - startedAt));
       if (monthlyJob.current === controller) {
         monthlyJob.current = null;
         setBusy(false);
@@ -621,6 +625,144 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </details>
         </div>
       </header>
+      {/* O gerador continua acessível sem apagar uma proposta ao navegar. */}
+      <section aria-label="Calcular escala" className="space-y-3 rounded-2xl border border-border bg-card p-4 sm:p-5">
+      <div><h4 className="text-lg font-semibold">Calcular escala</h4><p className="text-sm text-muted-foreground">{teamReady && coverageReady ? 'Escolha o período e revise antes de publicar.' : 'Complete a equipe e a cobertura para liberar o cálculo.'}</p></div>
+      {/* Seletor de Modo: Mês Inteiro vs Semanal */}
+      <div className="flex border border-border rounded-xl p-1 bg-muted/40 w-full sm:max-w-sm">
+        <button
+          type="button"
+          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+            planningMode === 'month' ? 'bg-background shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground'
+          }`}
+          disabled={busy || applyingStrategy}
+          onClick={() => {
+            setCompletion(null);
+            if (planningMode === 'month') return;
+            setPlanningMode('month');
+            setStrategicReport(null);
+            setSelectedScenarioId(null);
+            setDemo(null);
+            setMonthlyPreview(null);
+            setConfirmation(null);
+            setPreview(null);
+            setStored(null);
+          }}
+        >
+          <CalendarRange className="size-3.5" /> Mês inteiro
+        </button>
+        <button
+          type="button"
+          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+            planningMode === 'week' ? 'bg-background shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground'
+          }`}
+          disabled={busy || applyingStrategy}
+          onClick={() => {
+            setCompletion(null);
+            if (planningMode === 'week') return;
+            setPlanningMode('week');
+            setStrategicReport(null);
+            setSelectedScenarioId(null);
+            setDemo(null);
+            setMonthlyPreview(null);
+            setConfirmation(null);
+            setPreview(null);
+            setStored(null);
+          }}
+        >
+          <CalendarDays className="size-3.5" /> Semanal
+        </button>
+      </div>
+
+      {/* Controles de Geração */}
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3">
+        {planningMode === 'month' ? (
+          <>
+            <label className="flex-1 min-w-0 sm:min-w-56 text-sm">
+              <span className="font-medium text-foreground block mb-1">Mês da Escala</span>
+              <select
+                className="admin-select w-full"
+                aria-label="Escolher mês da escala"
+                value={selectedMonth}
+                disabled={busy}
+                onChange={(e) => {
+                  setCompletion(null);
+                  setSelectedMonth(e.target.value);
+                  setDemo(null);
+                  setConfirmation(null);
+                  setPreview(null);
+                  setMonthlyPreview(null);
+                  setStored(null);
+                  setStrategicReport(null);
+                  setSelectedScenarioId(null);
+                }}
+              >
+                {monthOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button type="button" disabled={busy || applyingStrategy || !teamReady || !coverageReady} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold min-h-11 h-auto py-3 whitespace-normal">
+              <WandSparkles className="size-4 mr-2" />
+              {busy && !demoBusy ? 'Calculando escala…' : preview ? 'Gerar outra proposta' : `Gerar Escala 5x2 de ${currentMonthLabel}`}
+            </Button>
+            <Button type="button" variant="outline" disabled={busy || applyingStrategy} onClick={() => void generateMonth(true)}>
+              Testar com equipe fictícia
+            </Button>
+          </>
+        ) : (
+          <>
+            <label className="flex-1 min-w-0 sm:min-w-44 text-sm">
+              <span className="font-medium text-foreground block mb-1">Semana começando em</span>
+              <input
+                aria-label="Semana começando em"
+                type="date"
+                className="w-full"
+                value={monday}
+                disabled={busy || applyingStrategy}
+                aria-describedby="scale-week-help"
+                onChange={(e) => {
+                  const next = mondayForDate(e.target.value);
+                  if (!next || next === monday) return;
+                  setCompletion(null);
+                  setError('');
+                  setDemo(null);
+                  setMonday(next);
+                  setConfirmation(null);
+                  setPreview(null);
+                  setMonthlyPreview(null);
+                  setStored(null);
+                  setStrategicReport(null);
+                  setSelectedScenarioId(null);
+                }}
+              />
+              <span id="scale-week-help" className="mt-1 block text-xs text-muted-foreground">
+                Escolha qualquer dia. A semana vai de {format(parseISO(monday), 'dd/MM')} a {format(addDays(parseISO(monday), 6), 'dd/MM/yyyy')} (segunda a domingo).
+              </span>
+            </label>
+            {selectedWeekPlans.length === 1 && <Button variant="outline" type="button" disabled={busy || applyingStrategy} onClick={() => openStoredPlan(selectedWeekPlans[0]!)}>{selectedWeekPlans[0]?.status === 'published' ? 'Abrir escala publicada' : 'Retomar rascunho salvo'}</Button>}
+            {selectedWeekPlans.length > 1 && <p role="alert" className="text-sm text-destructive">Há escalas duplicadas nesta semana. Resolva a duplicidade antes de continuar.</p>}
+            <Button disabled={busy || applyingStrategy || !teamReady || !coverageReady || selectedWeekPlans.length > 0 && !(selectedWeekPlans.length === 1 && stored?.status === 'draft' && stored.id === selectedWeekPlans[0]?.id)} onClick={() => void generateWeek()}>
+              <WandSparkles className="size-4 mr-2" />
+              {busy ? 'Gerando…' : preview ? 'Gerar outra sugestão' : 'Gerar Sugestão Semanal'}
+            </Button>
+          </>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={busy || applyingStrategy || c.answers.employee_ids.length === 0}
+          onClick={() => runStrategicOptimization()}
+          title="Aproveita ao máximo a equipe cadastrada, reorganizando turnos, horários e folgas para evitar novas contratações respeitando a CLT"
+        >
+          <Sparkles className="size-4 mr-2 text-primary" />
+          Otimizar com a equipe atual
+        </Button>
+      </div>
+
+      </section>
       {/* Visualização da Escala e Ações */}
       {preview && (() => {
         const activeStrategicScenario = strategicReport
@@ -982,144 +1124,6 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </div>
       )}
 
-      {/* O gerador continua acessível sem apagar uma proposta ao navegar. */}
-      <details className={cn('space-y-3', completion?.kind === 'publish' && 'hidden')} open={!preview}>
-      <summary className="cursor-pointer text-sm font-medium">{preview ? 'Alterar período ou gerar outra proposta' : 'Período e geração'}</summary>
-      {/* Seletor de Modo: Mês Inteiro vs Semanal */}
-      <div className="flex border border-border rounded-xl p-1 bg-muted/40 w-full sm:max-w-sm">
-        <button
-          type="button"
-          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-            planningMode === 'month' ? 'bg-background shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground'
-          }`}
-          disabled={busy || applyingStrategy}
-          onClick={() => {
-            setCompletion(null);
-            if (planningMode === 'month') return;
-            setPlanningMode('month');
-            setStrategicReport(null);
-            setSelectedScenarioId(null);
-            setDemo(null);
-            setMonthlyPreview(null);
-            setConfirmation(null);
-            setPreview(null);
-            setStored(null);
-          }}
-        >
-          <CalendarRange className="size-3.5" /> Mês inteiro
-        </button>
-        <button
-          type="button"
-          className={`flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-            planningMode === 'week' ? 'bg-background shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground'
-          }`}
-          disabled={busy || applyingStrategy}
-          onClick={() => {
-            setCompletion(null);
-            if (planningMode === 'week') return;
-            setPlanningMode('week');
-            setStrategicReport(null);
-            setSelectedScenarioId(null);
-            setDemo(null);
-            setMonthlyPreview(null);
-            setConfirmation(null);
-            setPreview(null);
-            setStored(null);
-          }}
-        >
-          <CalendarDays className="size-3.5" /> Semanal
-        </button>
-      </div>
-
-      {/* Controles de Geração */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3 p-4 border border-border rounded-xl bg-card">
-        {planningMode === 'month' ? (
-          <>
-            <label className="flex-1 min-w-0 sm:min-w-56 text-sm">
-              <span className="font-medium text-foreground block mb-1">Mês da Escala</span>
-              <select
-                className="admin-select w-full"
-                aria-label="Escolher mês da escala"
-                value={selectedMonth}
-                disabled={busy}
-                onChange={(e) => {
-                  setCompletion(null);
-                  setSelectedMonth(e.target.value);
-                  setDemo(null);
-                  setConfirmation(null);
-                  setPreview(null);
-                  setMonthlyPreview(null);
-                  setStored(null);
-                  setStrategicReport(null);
-                  setSelectedScenarioId(null);
-                }}
-              >
-                {monthOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button type="button" disabled={busy || applyingStrategy || !teamReady || !coverageReady} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold min-h-11 h-auto py-3 whitespace-normal">
-              <WandSparkles className="size-4 mr-2" />
-              {busy && !demoBusy ? 'Calculando escala…' : preview ? 'Gerar outra proposta' : `Gerar Escala 5x2 de ${currentMonthLabel}`}
-            </Button>
-            <Button type="button" variant="outline" disabled={busy || applyingStrategy} onClick={() => void generateMonth(true)}>
-              Testar com equipe fictícia
-            </Button>
-          </>
-        ) : (
-          <>
-            <label className="flex-1 min-w-0 sm:min-w-44 text-sm">
-              <span className="font-medium text-foreground block mb-1">Semana começando em</span>
-              <input
-                aria-label="Semana começando em"
-                type="date"
-                className="w-full"
-                value={monday}
-                disabled={busy || applyingStrategy}
-                aria-describedby="scale-week-help"
-                onChange={(e) => {
-                  const next = mondayForDate(e.target.value);
-                  if (!next || next === monday) return;
-                  setCompletion(null);
-                  setError('');
-                  setDemo(null);
-                  setMonday(next);
-                  setConfirmation(null);
-                  setPreview(null);
-                  setMonthlyPreview(null);
-                  setStored(null);
-                  setStrategicReport(null);
-                  setSelectedScenarioId(null);
-                }}
-              />
-              <span id="scale-week-help" className="mt-1 block text-xs text-muted-foreground">
-                Escolha qualquer dia. A semana vai de {format(parseISO(monday), 'dd/MM')} a {format(addDays(parseISO(monday), 6), 'dd/MM/yyyy')} (segunda a domingo).
-              </span>
-            </label>
-            {selectedWeekPlans.length === 1 && <Button variant="outline" type="button" disabled={busy || applyingStrategy} onClick={() => openStoredPlan(selectedWeekPlans[0]!)}>{selectedWeekPlans[0]?.status === 'published' ? 'Abrir escala publicada' : 'Retomar rascunho salvo'}</Button>}
-            {selectedWeekPlans.length > 1 && <p role="alert" className="text-sm text-destructive">Há escalas duplicadas nesta semana. Resolva a duplicidade antes de continuar.</p>}
-            <Button disabled={busy || applyingStrategy || !teamReady || !coverageReady || selectedWeekPlans.length > 0 && !(selectedWeekPlans.length === 1 && stored?.status === 'draft' && stored.id === selectedWeekPlans[0]?.id)} onClick={() => void generateWeek()}>
-              <WandSparkles className="size-4 mr-2" />
-              {busy ? 'Gerando…' : preview ? 'Gerar outra sugestão' : 'Gerar Sugestão Semanal'}
-            </Button>
-          </>
-        )}
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={busy || applyingStrategy || c.answers.employee_ids.length === 0}
-          onClick={() => runStrategicOptimization()}
-          title="Aproveita ao máximo a equipe cadastrada, reorganizando turnos, horários e folgas para evitar novas contratações respeitando a CLT"
-        >
-          <Sparkles className="size-4 mr-2 text-primary" />
-          Otimizar com a equipe atual
-        </Button>
-      </div>
-
-      </details>
       {monthlyProgress && active && <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4" role="status" aria-live="polite">
         <div className="w-full max-w-md rounded-3xl border border-border bg-card p-8 text-center shadow-xl space-y-5">
           <div aria-hidden="true" className="relative mx-auto size-24 rounded-full border-4 border-primary/15 flex items-center justify-center"><div className="absolute -inset-1 rounded-full border-4 border-transparent border-t-primary animate-spin motion-reduce:animate-none"/><CalendarRange className="size-9 text-primary"/></div>
