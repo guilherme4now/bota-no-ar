@@ -39,6 +39,7 @@ function formatPlanHM(totalMinutes:number):string{const rounded=Math.max(0,Math.
  * The unchanged publication guard still disallows unsupported day counts.
  */
 export function approvedFullDayOff(c:PlanningContext,employeeId:string,date:string):boolean {
+ if(!c.absences.some(r=>r.request_type==='time_off'&&r.requester_employee_id===employeeId&&r.requested_starts_at&&r.requested_ends_at))return false;
  const start=+fromZonedTime(date+'T00:00:00',c.timezone);
  const end=+fromZonedTime(format(addDays(parseISO(date),1),'yyyy-MM-dd')+'T00:00:00',c.timezone);
  return c.absences.some(r=>r.request_type==='time_off'&&r.requester_employee_id===employeeId&&r.requested_starts_at&&r.requested_ends_at&&Date.parse(r.requested_starts_at)<=start&&Date.parse(r.requested_ends_at)>=end);
