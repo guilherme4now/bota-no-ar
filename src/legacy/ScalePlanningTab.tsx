@@ -606,7 +606,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           <p className="text-sm text-muted-foreground">Da sua equipe à escala publicada.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-        {onOpenResults && <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenResults(planningMode === 'month' ? selectedMonth : monday.slice(0, 7))}><CalendarDays className="size-4" /> Minhas escalas</Button>}
+        
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground">Configurações</summary>
           <div className="flex flex-wrap items-center gap-2 mt-2">
@@ -623,6 +623,32 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </details>
         </div>
       </header>
+      {/* Histórico de Propostas Salvas */}
+      <section aria-label="Escalas salvas" className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="text-lg font-semibold">Minhas escalas</h4><p className="text-sm text-muted-foreground">Propostas e escalas publicadas disponíveis nesta consulta.</p></div>{onOpenResults && <Button disabled={busy} onClick={() => onOpenResults(planningMode === 'month' ? selectedMonth : monday.slice(0, 7))}><CalendarDays className="size-4" /> Ver calendário e histórico</Button>}</div>
+        <div className="space-y-2">
+          {plans.map((p) => (
+            <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 p-3 border border-border rounded-lg bg-card">
+              <span>
+                <CalendarDays className="inline size-4 mr-2 text-primary" />
+                <strong>{p.period_start}</strong> · {p.status === 'published' ? 'Publicada' : 'Proposta'} · versão {p.version}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || applyingStrategy}
+                onClick={() => {
+                  openStoredPlan(p);
+                }}
+              >
+                Abrir
+              </Button>
+            </div>
+          ))}
+          {!plans.length && <p className="text-muted-foreground text-sm">Nenhuma escala retornada nesta consulta. Consulte outros meses em Minhas escalas ou gere e salve uma proposta.</p>}
+        </div>
+      </section>
+
       <ScaleJourneySteps labels={['Equipe', 'Turnos e folgas', 'Gerar escala', 'Revisar', 'Concluir']} current={currentStep} />
       {((planningMode === 'month' && selectedMonth === '2026-12') || (planningMode === 'week' && monday === '2026-12-14')) && <p className="text-xs text-muted-foreground rounded-lg border border-border bg-muted/20 p-3">Minhas escalas exibe os resultados a partir de 16/12/2026. A revisão e a publicação continuam considerando semanas completas para conferir os descansos e preservar o histórico.</p>}
       <div ref={reviewAnchor} className="scroll-mt-24" />
@@ -1319,31 +1345,6 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         );
       })()}
 
-      {/* Histórico de Propostas Salvas */}
-      <details className="mt-8 border-t border-border pt-5" open={completion?.kind === 'publish' || undefined}>
-        <summary className="font-medium text-sm mb-3 cursor-pointer">Escalas salvas e histórico ({plans.length})</summary>
-        <div className="space-y-2">
-          {plans.map((p) => (
-            <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 p-3 border border-border rounded-lg bg-card">
-              <span>
-                <CalendarDays className="inline size-4 mr-2 text-primary" />
-                <strong>{p.period_start}</strong> · {p.status === 'published' ? 'Publicada' : 'Proposta'} · versão {p.version}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy || applyingStrategy}
-                onClick={() => {
-                  openStoredPlan(p);
-                }}
-              >
-                Abrir
-              </Button>
-            </div>
-          ))}
-          {!plans.length && <p className="text-muted-foreground text-sm">Nenhuma proposta salva ainda.</p>}
-        </div>
-      </details>
 
       {coverage && (
         <ScaleCoverageEditor
