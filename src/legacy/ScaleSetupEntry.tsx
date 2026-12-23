@@ -15,6 +15,7 @@ export interface ScaleSetupEntryProps {
   onOpenChange?: (open: boolean) => void;
   showLauncher?: boolean;
   onImportTeam?: () => void;
+  onPlan?: () => void;
 }
 
 export default function ScaleSetupEntry({
@@ -26,6 +27,7 @@ export default function ScaleSetupEntry({
   onOpenChange,
   showLauncher = true,
   onImportTeam,
+  onPlan,
 }: ScaleSetupEntryProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const [preferredMode, setPreferredMode] = useState<'chat' | 'visual'>('chat');
@@ -84,27 +86,27 @@ export default function ScaleSetupEntry({
     query.data && ((query.data.answers.weekly_minutes ?? 0) > 2520 || query.data.answers.model === '6x1'),
   );
 
-  if (isBrandNewUnit) {
+  if (isBrandNewUnit || (isDraft && !query.error)) {
     return (
-      <section className="mb-5 rounded-2xl border border-border bg-card p-5 sm:p-8" aria-label="Começar a configurar a escala">
+      <section className="mb-5 rounded-2xl border border-border bg-card p-5 sm:p-8" aria-label="Configuração da escala">
         <div className="mx-auto max-w-xl space-y-5">
           <div className="space-y-2">
             <span className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground"><Sparkles className="h-4 w-4" aria-hidden="true" /> Tina · Assistente de escalas</span>
-            <h3 className="text-2xl font-semibold tracking-tight text-foreground">Vamos montar sua primeira escala?</h3>
+            <h3 className="text-2xl font-semibold tracking-tight text-foreground">{isDraft ? "Vamos continuar sua configuração?" : "Vamos montar sua primeira escala?"}</h3>
             <p className="text-sm leading-relaxed text-muted-foreground">Conte como funciona sua empresa. Eu ajudo a organizar os horários, a equipe e as folgas. Você revisa tudo antes de publicar.</p>
           </div>
-          <Button type="button" onClick={() => openWithMode('chat')} className="w-full justify-center gap-2 h-12">
-            <MessageCircle className="h-5 w-5" aria-hidden="true" /> Montar com a assistente
+          <Button type="button" onClick={() => openWithMode(isDraft ? 'visual' : 'chat')} className="w-full justify-center gap-2 h-12">
+            <MessageCircle className="h-5 w-5" aria-hidden="true" /> {isDraft ? "Continuar minha configuração" : "Montar com a assistente"}
           </Button>
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <Button type="button" variant="ghost" onClick={() => openWithMode('visual')} className="gap-2">
-              <LayoutGrid className="h-4 w-4" aria-hidden="true" /> Montar passo a passo
+            <Button type="button" variant="ghost" onClick={() => openWithMode(isDraft ? 'chat' : 'visual')} className="gap-2">
+              <LayoutGrid className="h-4 w-4" aria-hidden="true" /> {isDraft ? "Conversar com a Tina" : "Montar passo a passo"}
             </Button>
             {onImportTeam && <Button type="button" variant="ghost" onClick={onImportTeam} className="gap-2">
               <Settings2 className="h-4 w-4" aria-hidden="true" /> Já tenho uma equipe
             </Button>}
           </div>
-          <p className="text-center text-xs text-muted-foreground">Você pode continuar de onde parou e ajustar sua configuração depois.</p>
+          <p className="text-center text-xs text-muted-foreground">{isDraft ? `Rascunho salvo · Etapa ${draftStep} de 5` : "Você pode continuar de onde parou e ajustar sua configuração depois."}</p>
         </div>
       </section>
     );
@@ -168,6 +170,7 @@ export default function ScaleSetupEntry({
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {isCompleted && onPlan && <Button size="sm" onClick={onPlan}>Criar minha escala</Button>}
         {!isCompleted && (
           <Button
             size="sm"
