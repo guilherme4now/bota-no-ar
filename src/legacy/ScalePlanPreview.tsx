@@ -9,7 +9,7 @@ import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-
 import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
 import { closedDate, coverageForDate } from '@/lib/scale-special-dates';
 import { vacationOnDate } from '@/lib/scale-vacations';
-import { approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
+import { analyzePlan, assignmentAllowed, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { applySmartSwap, applySubstitute, findEligibleSubstitutes, findSmartDayOffSwaps, swapCellAssignments } from '@/lib/scale-substitutes';
 import { evaluateWeeklyHoursForPeriod } from '@/lib/scale/scale-transition-rules';
@@ -73,6 +73,7 @@ export default function ScalePlanPreview({
   const [selectedShiftId, setSelectedShiftId] = useState('all');
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
   const [scheduleView, setScheduleView] = useState<'grid' | 'employee' | 'kanban'>(defaultViewMode);
+  const [gapTarget, setGapTarget] = useState<{date:string;shiftId:string} | null>(null);
   const [showUnionAudit, setShowUnionAudit] = useState(false);
   const [mobileDate, setMobileDate] = useState<string>(() => rawDates[0] || '');
   const [copiedEmpId, setCopiedEmpId] = useState<string | null>(null);
@@ -272,6 +273,39 @@ export default function ScalePlanPreview({
   const employeeSheets = buildEmployeeScheduleSheets(summary.assignments, dates, c).filter((s) =>
     filteredEmployeeIds.has(s.employeeId),
   );
+
+  // Only move a surplus assignment within the same week. Never remove another
+  // minimum coverage slot, add workdays, or apply a suggestion automatically.
+  const gapSuggestions = useMemo(() => {
+    if (!gapTarget || locked || published) return [];
+    const {date, shiftId} = gapTarget;
+    const shift = c.answers.shifts.find(sh => sh.id === shiftId);
+    const target = summary.coverage.find(row => row.date === date && row.shift_id === shiftId);
+    if (!shift || !target || target.actual >= target.minimum) return [];
+    const week = format(startOfWeek(parseISO(date), {weekStartsOn:1}), 'yyyy-MM-dd');
+    const weekSet = new Set(weekDates(week));
+    const adjacent = summary.assignments.filter(a => !weekSet.has(a.date));
+    const ctx = {...c, existing:[...c.existing,...adjacent.map(a=>({...a,status:'published'}))]};
+    const baseline = analyzePlan(summary.assignments.filter(a=>weekSet.has(a.date)),week,ctx);
+    const results: {employeeId:string;from:string;rows:PlanAssignment[]}[] = [];
+    for (const source of summary.assignments) {
+      if (source.shift_id !== shiftId || source.date === date || !weekSet.has(source.date)) continue;
+      if (!c.answers.employee_ids.includes(source.employee_id) || !c.employees.some(e=>e.id===source.employee_id&&e.active) || !c.answers.employee_shifts[source.employee_id]?.includes(shiftId)) continue;
+      if (summary.assignments.some(a=>a.employee_id===source.employee_id&&a.date===date)) continue;
+      const origin = baseline.coverage.find(row=>row.date===source.date&&row.shift_id===shiftId);
+      if (!origin || origin.actual <= origin.minimum) continue;
+      const next = makeAssignment(source.employee_id,shift,date,c.timezone);
+      if (!assignmentAllowed(next,ctx) || approvedFullDayOff(c,source.employee_id,date) || vacationOnDate(c.vacations || [],source.employee_id,date)) continue;
+      const rows = [...summary.assignments.filter(a=>a!==source),next];
+      const after = analyzePlan(rows.filter(a=>weekSet.has(a.date)),week,ctx);
+      if (after.issues.some(issue=>!baseline.issues.includes(issue))) continue;
+      if ((after.warnings??[]).some(w=>!(baseline.warnings??[]).some(old=>old.message===w.message&&old.severity===w.severity))) continue;
+      if (after.coverage.some(row=>Math.max(0,row.minimum-row.actual)>Math.max(0,row.minimum-(baseline.coverage.find(old=>old.date===row.date&&old.shift_id===row.shift_id)?.actual??0)))) continue;
+      results.push({employeeId:source.employee_id,from:source.date,rows});
+      if(results.length>=5) break;
+    }
+    return results;
+  }, [gapTarget, locked, published, c, summary]);
 
   return (
     <div className="space-y-6 scale-print-area">
@@ -737,6 +771,7 @@ export default function ScalePlanPreview({
                   <strong className="block text-sm">{shift?.name || 'Turno'}</strong>
                   <p className="text-xs text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
                   <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-foreground')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
+                  {!locked && !published && lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca</Button>}
                   {!locked && <Button size="sm" variant="outline" onClick={() => setScheduleView('grid')}>Editar na grade</Button>}
                 </div>)}
               </div>;
@@ -1166,9 +1201,7 @@ export default function ScalePlanPreview({
                                   : 'bg-destructive/15 text-destructive font-bold',
                               )}
                             >
-                              <span className="block truncate">
-                                {shortName} {actual}/{row.minimum}
-                              </span>
+                              {!met && !locked && !published ? <button type="button" className="w-full cursor-pointer underline underline-offset-2" aria-label={`Sugerir cobertura para ${sh?.name || 'Turno'} em ${date}`} onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>{shortName} {actual}/{row.minimum}</button> : <span className="block truncate">{shortName} {actual}/{row.minimum}</span>}
                               {sh && (
                                 <span className="block text-[9px] opacity-80 tabular-nums">
                                   {sh.start}–{sh.end}
@@ -1470,6 +1503,18 @@ export default function ScalePlanPreview({
               </Button>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(gapTarget)} onOpenChange={open=>{if(!open)setGapTarget(null);}}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto">
+          <DialogHeader><DialogTitle>Tina · Sugestões de cobertura</DialogTitle><DialogDescription>{gapTarget && `${c.answers.shifts.find(sh=>sh.id===gapTarget.shiftId)?.name || 'Turno'} · ${format(parseISO(gapTarget.date),'dd/MM/yyyy')}`}</DialogDescription></DialogHeader>
+          <p className="text-sm text-muted-foreground">Buscamos mover um turno excedente da mesma semana, sem criar nova falta de cobertura ou novos alertas na análise semanal.</p>
+          {!gapSuggestions.length && <p className="rounded-lg border p-3 text-sm">Nenhuma troca simples encontrada com estes critérios. Revise a equipe ou use a ferramenta de troca manual.</p>}
+          {gapSuggestions.map(proposal=><div key={proposal.employeeId+proposal.from} className="rounded-xl border p-3 space-y-2">
+            <strong>{c.employees.find(e=>e.id===proposal.employeeId)?.display_name}</strong>
+            <p className="text-sm">Mover turno de {format(parseISO(proposal.from),'dd/MM')} para {gapTarget && format(parseISO(gapTarget.date),'dd/MM')}.</p>
+            <Button disabled={locked||published} onClick={()=>{onChange(proposal.rows);setGapTarget(null);}}>Aplicar ao rascunho</Button>
+          </div>)}
         </DialogContent>
       </Dialog>
     </div>
