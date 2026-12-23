@@ -72,12 +72,19 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const confirmationAnchor = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [monthlyProgress, setMonthlyProgress] = useState('');
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!monthlyProgress) { setElapsed(0); return; }
+    const started = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now()-started)/1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [Boolean(monthlyProgress)]);
   const [demo, setDemo] = useState<{ result: MonthlyPlanResult; context: PlanningContext } | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
   const monthlyJob = useRef<AbortController | null>(null);
   const previewAnchor = useRef<HTMLDivElement>(null);
   useEffect(() => () => { monthlyJob.current?.abort(); monthlyJob.current = null; }, [companyId, unitId]);
-  useEffect(() => { if (active && (preview || demo)) previewAnchor.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); }, [preview, demo, active]);
+  useEffect(() => { if (active && (preview || demo)) previewAnchor.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' }); }, [Boolean(preview), Boolean(demo), active]);
   useEffect(() => { if (active && completion) reviewAnchor.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); }, [completion, active]);
   const [error, setError] = useState('');
   const [notifyNotice, setNotifyNotice] = useState('');
@@ -148,9 +155,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     },
   });
 
-  async function action(values: Record<string, unknown>) {
+  async function action(values: Record<string, unknown>, signal?: AbortSignal) {
     const res = await apiFetch('/scale/planning', {
       method: 'POST',
+      signal,
       body: JSON.stringify({ ...values, company_id: companyId, unit_id: unitId }),
     });
     const body = await res.json();
@@ -354,7 +362,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     setStrategicReport(null);
     setSelectedScenarioId(null);
     try {
-      const data = await action({ action: 'generate', period_start: monday, variation });
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 45000);
+      const data = await action({ action: 'generate', period_start: monday, variation }, controller.signal).finally(() => window.clearTimeout(timeout));
       if (!data.summary?.assignments?.length) throw new Error(data.summary?.issues?.[0] || 'Nenhum turno gerado. Confira a equipe e a cobertura.');
       setPreview(data.summary);
       setPreviewContext(data.context);
@@ -363,24 +373,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       setStored(current => current?.status === 'draft' && current.period_start === monday ? current : null);
       setVariation((variation + 1) % 20);
     } catch (e) {
-      const baseContext = query.data?.context;
-      const hasTeamAndShifts =
-        Boolean(baseContext) &&
-        (baseContext?.answers.employee_ids.length ?? 0) > 0 &&
-        (baseContext?.answers.shifts.length ?? 0) > 0;
-      if (baseContext && hasTeamAndShifts) {
-        try {
-          const report = optimizeScaleStrategically(monday, baseContext, { variation });
-          setStrategicReport(report);
-          if (!report.bestZeroHireScenario?.planResult?.assignments?.length) throw new Error('Nenhum turno gerado.');
-          loadScenarioIntoPreview(report.bestZeroHireScenario);
-          setVariation((v) => (v + 1) % 20);
-          return;
-        } catch {
-          // Falls through to display the original error below
-        }
-      }
-      setError(e instanceof Error ? e.message : 'Não foi possível gerar.');
+      setError(e instanceof Error && e.name === 'AbortError' ? 'O cálculo semanal excedeu 45 segundos. Tente novamente ou revise a equipe e a cobertura.' : e instanceof Error ? e.message : 'Não foi possível gerar.');
     } finally {
       setBusy(false);
       setMonthlyProgress('');
@@ -835,12 +828,16 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       </div>
 
       </details>
-      {monthlyProgress && <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4">
-        <span aria-hidden="true" className="size-5 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-        <div className="flex-1"><span className="font-medium">{monthlyProgress}</span><p className="text-sm text-muted-foreground">Aguarde. A proposta aparecerá abaixo quando o cálculo terminar.</p></div>
-        {monthlyJob.current && <Button type="button" variant="outline" size="sm" onClick={() => monthlyJob.current?.abort()}>Cancelar cálculo</Button>}
+      {monthlyProgress && active && <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4" role="status" aria-live="polite">
+        <div className="w-full max-w-md rounded-3xl border border-border bg-card p-8 text-center shadow-xl space-y-5">
+          <div aria-hidden="true" className="relative mx-auto size-24 rounded-full border-4 border-primary/15 flex items-center justify-center"><div className="absolute -inset-1 rounded-full border-4 border-transparent border-t-primary animate-spin motion-reduce:animate-none"/><CalendarRange className="size-9 text-primary"/></div>
+          <div><h3 className="text-xl font-semibold">{monthlyProgress}</h3><p className="mt-2 text-sm text-muted-foreground">Organizando jornadas, folgas e cobertura da equipe.</p></div>
+          <p className="text-sm tabular-nums text-muted-foreground">Tempo decorrido: {Math.floor(elapsed/60)}min {String(elapsed%60).padStart(2,'0')}s</p>
+          <p className="text-xs text-muted-foreground">{elapsed >= 20 ? 'O cálculo está levando mais tempo. Nenhuma escala será publicada automaticamente.' : 'O tempo varia conforme a equipe e as regras.'}</p>
+          {monthlyJob.current && <Button type="button" variant="outline" onClick={() => monthlyJob.current?.abort()}>Cancelar cálculo</Button>}
+        </div>
       </div>}
-      <div ref={previewAnchor} className="scroll-mt-24" />
+      {!preview && <div ref={previewAnchor} className="scroll-mt-24" />}
       {demo && <section aria-label="Escala de teste" className="rounded-xl border border-primary/30 bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1071,6 +1068,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         const requiresStrategyApplyBeforeCommit = Boolean(activeStrategicScenario?.requiresScheduleChange);
         return (
         <>
+          <div ref={previewAnchor} className="scroll-mt-24" />
           {!publishedView && <section aria-label="Próximo passo da escala" className="rounded-xl border border-border bg-card p-4 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><h4 className="font-semibold">{stalePreview ? 'Gere a escala novamente' : strategyNeedsApply ? 'Confirme a reorganização' : blockerCount || hasCriticalWarning ? 'Ajustes necessários antes de publicar' : 'Revise e conclua sua escala'}</h4>
