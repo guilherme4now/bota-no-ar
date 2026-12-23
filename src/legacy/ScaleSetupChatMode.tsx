@@ -581,7 +581,7 @@ export default function ScaleSetupChatMode({
     const bullets = ext.summaryItems.length > 0 ? `\n${ext.summaryItems.map((item) => `• ${item}`).join('\n')}\n` : '';
     const nextHint =
       nextStage === 'done'
-        ? '\nTudo pronto! Clique em Confirmar e gerar escala 5x2 abaixo ou abra Ajustar nos Cards se quiser revisar algum detalhe.'
+        ? '\nTudo pronto! Clique em Confirmar e gerar escala 5x2 abaixo ou abra Editar detalhes se quiser revisar algum detalhe.'
         : nextStage === 'team'
           ? '\n5️⃣ Agora me diga os nomes da equipe (ex.: "Maria (mulher), João, Carlos") ou clique em "Incluir todos ativos" abaixo!'
           : nextStage === 'period'
@@ -681,7 +681,7 @@ export default function ScaleSetupChatMode({
         if (!(await onSaveNow(updated, 3))) return;
         pushMessages(
           raw,
-          `Cadastrei e vinculei **${successfulNames.length} colaborador(es)**${successfulNames.length ? ` (${successfulNames.join(', ')})` : ''}. ${failedNames.length ? `Não consegui cadastrar: ${failedNames.join(', ')}. Envie apenas esses nomes novamente.` : 'Revise a equipe e clique em Confirmar e gerar escala 5x2 ou ajuste nos cards.'}`,
+          `Cadastrei e vinculei **${successfulNames.length} colaborador(es)**${successfulNames.length ? ` (${successfulNames.join(', ')})` : ''}. ${failedNames.length ? `Não consegui cadastrar: ${failedNames.join(', ')}. Envie apenas esses nomes novamente.` : 'Confira sua equipe. Quando estiver tudo certo, vamos gerar a escala.'}`,
         );
         setStage(failedNames.length ? 'team' : 'done');
       } catch {
@@ -711,9 +711,9 @@ export default function ScaleSetupChatMode({
               <span className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-emerald-500" />
             </div>
             <div>
-              <strong className="block text-sm font-bold text-foreground">Tina · Assistente guiado 5x2</strong>
+              <strong className="block text-sm font-bold text-foreground">Tina · Sua assistente de escalas</strong>
               <span className="text-[11px] text-muted-foreground">
-                {saving || creatingTeam ? 'Gravando suas respostas…' : 'Respostas salvas automaticamente · edite detalhes finos nos Cards quando quiser'}
+                {saving || creatingTeam ? 'Gravando suas respostas…' : 'Vamos organizar sua equipe, uma etapa de cada vez.'}
               </span>
             </div>
           </div>
@@ -722,6 +722,15 @@ export default function ScaleSetupChatMode({
           </Button>
         </div>
 
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>{stage === 'done' ? 'Revise sua configuração' : CHAT_STAGES[stageIdx]?.label.replace(/^\d+\. /, '')}</span>
+            <span>{Math.min(stageIdx + 1, CHAT_STAGES.length)} de {CHAT_STAGES.length}</span>
+          </div>
+          <div className="h-1 rounded-full bg-muted overflow-hidden" role="progressbar" aria-label="Progresso da configuração" aria-valuemin={0} aria-valuemax={CHAT_STAGES.length} aria-valuenow={Math.min(stageIdx + 1, CHAT_STAGES.length)}>
+            <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.min(stageIdx + 1, CHAT_STAGES.length) / CHAT_STAGES.length * 100}%` }} />
+          </div>
+        </div>
         <div className="flex flex-wrap gap-1.5" aria-label="Etapas do chat guiado">
           {CHAT_STAGES.map((st, idx) => {
             const isCurrent = stage === st.id;
@@ -750,15 +759,15 @@ export default function ScaleSetupChatMode({
 
       {/* Chat Body */}
       <div
-        className="flex min-h-[260px] max-h-[340px] flex-col gap-2.5 overflow-y-auto bg-muted/30 px-4 py-4"
+        className="flex min-h-[280px] max-h-[48dvh] flex-col gap-4 overflow-y-auto bg-background px-4 py-5 sm:min-h-[340px] sm:px-6"
       >
         {messages.map((m) => {
           const isUser = m.role === 'user';
           return (
             <div key={m.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
               <div
-                className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs whitespace-pre-line ${
-                  isUser ? 'rounded-tr-none bg-accent text-foreground' : 'rounded-tl-none bg-card text-foreground'
+                className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-line ${
+                  isUser ? 'rounded-tr-none bg-accent text-foreground' : 'rounded-tl-none bg-muted/50 text-foreground'
                 }`}
               >
                 <div>{m.text.replace(/\*/g, '')}</div>
@@ -774,7 +783,7 @@ export default function ScaleSetupChatMode({
       </div>
 
       {/* Contextual Quick Options */}
-      <div className="border-t border-border bg-muted/40 px-4 py-3 space-y-2.5">
+      <div className="border-t border-border bg-card px-4 py-3 space-y-2.5">
         {stage === 'segment' && (
           <div className="flex flex-wrap gap-1.5">
             {allSegments.map((seg) => (
@@ -930,7 +939,7 @@ export default function ScaleSetupChatMode({
                 </Button>
               ) : null}
               <Button type="button" variant="outline" size="sm" onClick={onSwitchToVisual}>
-                Revisar nos Cards
+                Revisar detalhes
               </Button>
               <Button
                 type="button"
@@ -958,9 +967,9 @@ export default function ScaleSetupChatMode({
           placeholder={
             stage === 'team'
               ? 'Digite os nomes separados por vírgula (ex.: João, Maria, Carlos)…'
-              : 'Ou digite sua resposta livremente aqui…'
+              : 'Escreva ou fale com a Tina…'
           }
-          className="h-9 flex-1 rounded-full bg-card px-4 text-xs text-foreground placeholder:text-muted-foreground outline-none border border-transparent focus:border-primary"
+          className="h-11 min-w-0 flex-1 rounded-full bg-card px-4 text-base sm:text-sm text-foreground placeholder:text-muted-foreground outline-none border border-transparent focus:border-primary"
         />
         {voiceSupported && <Button type="button" variant="outline" size="icon" disabled={saving || creatingTeam} aria-label={listening ? 'Parar ditado' : 'Ditar resposta'} aria-pressed={listening} onClick={toggleDictation} className="h-9 w-9 shrink-0 rounded-full">
           {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
