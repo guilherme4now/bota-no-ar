@@ -171,8 +171,8 @@ describe('ScaleSetupWizard — Step 4 to Step 5 navigation, top 5-step bar, and 
     expect(nav.querySelectorAll('button')).toHaveLength(5);
     expect(screen.getByText('Etapa 4 de 5 — Equipe e Preferências')).toBeInTheDocument();
 
-    // Footer is sticky and shows "Ir para Etapa 5: Revisar"
-    const nextBtn = screen.getByRole('button', { name: 'Ir para Etapa 5: Revisar' });
+    // Footer is sticky and shows "Revisar configuração"
+    const nextBtn = screen.getByRole('button', { name: 'Revisar configuração' });
     expect(nextBtn.closest('footer')?.className).toContain('sticky');
 
     fireEvent.click(nextBtn);
@@ -183,8 +183,8 @@ describe('ScaleSetupWizard — Step 4 to Step 5 navigation, top 5-step bar, and 
     expect(savedBodies[0]?.step).toBe(4);
     expect(savedBodies[0]?.confirmed).toBe(false);
 
-    // Step 5 sticky footer button says "Confirmar e ir gerar escala"
-    const confirmBtn = screen.getByRole('button', { name: 'Confirmar e ir gerar escala' });
+    // Step 5 sticky footer button says "Ir para o planejamento"
+    const confirmBtn = screen.getByRole('button', { name: 'Ir para o planejamento' });
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
@@ -211,7 +211,7 @@ describe('ScaleSetupWizard — Step 4 to Step 5 navigation, top 5-step bar, and 
     );
 
     expect(await screen.findByText('Etapa 5 de 5 — Revisar e Gerar')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Confirmar e ir gerar escala' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ir para o planejamento' })).toBeInTheDocument();
 
     // Jump directly to Step 3 via top bar
     fireEvent.click(screen.getByRole('button', { name: /Setores, Turnos e Cobertura/ }));
@@ -237,8 +237,8 @@ describe('ScaleSetupWizard — Step 4 to Step 5 navigation, top 5-step bar, and 
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText('Diagnóstico 5x2: pontos para ajustar antes de gerar')).toBeInTheDocument();
-    expect(screen.getByText(/Demanda: 15 posto\(s\)\/sem · Equipe: 5 posto\(s\)\/sem/)).toBeInTheDocument();
+    expect(await screen.findByText('O que precisamos ajustar')).toBeInTheDocument();
+    expect(screen.getByText(/Turnos necessários: 15\/sem · Capacidade: 5\/sem/)).toBeInTheDocument();
   });
 });
 
