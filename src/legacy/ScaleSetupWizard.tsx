@@ -326,6 +326,8 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
   }
 
   const issues = completionIssues(answers);
+  const reviewFeasibility = review && mode === 'visual' ? diagnoseScaleFeasibility(answers, employees) : null;
+  const needsTeam = Boolean(reviewFeasibility && reviewFeasibility.weeklyDemandSlots > 0 && reviewFeasibility.weeklyCapacitySlots === 0);
 
   return (
     <>
@@ -698,7 +700,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
               <p className="text-xs text-muted-foreground">Ao confirmar, você vai direto para o planejamento para gerar sua escala.</p>
 
               {(() => {
-                const feasibility = diagnoseScaleFeasibility(answers, employees);
+                const feasibility = reviewFeasibility ?? diagnoseScaleFeasibility(answers, employees);
                 const ok = feasibility.isLikelyFeasible && issues.length === 0;
                 return (
                   <div
@@ -728,7 +730,8 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                     <p className="text-[11px] opacity-80">
                       Cada "posto/sem" equivale a 1 turno preenchido em 1 dia da semana (soma de todos os turnos × dias abertos — não é o número de pessoas necessárias).
                     </p>
-                    {feasibility.findings.length > 0 && (
+                    {needsTeam && <p className="text-sm font-medium">Primeiro vincule sua equipe aos turnos. Seus horários e a cobertura serão preservados.</p>}
+                    {feasibility.findings.length > 0 && !needsTeam && (
                       <ul className="space-y-2 pl-4 list-disc">
                         {feasibility.findings.map((f) => (
                           <li key={f.code} className="space-y-1.5">
@@ -868,9 +871,10 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                 <Button
                   size="sm"
                   className="sm:h-9"
-                  disabled={saving || (review && issues.length > 0)}
+                  disabled={saving || (review && !needsTeam && issues.length > 0)}
                   onClick={async () => {
                     if (review) {
+                      if (needsTeam) { await goToStep(3); return; }
                       if (await save(answers, 4, true)) onComplete();
                     } else {
                       await next();
@@ -878,8 +882,8 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                   }}
                 >
                   {review ? <Check className="h-4 w-4" /> : null}
-                  {review
-                    ? 'Confirmar e ir gerar escala'
+                  {saving ? 'Salvando…' : review
+                    ? needsTeam ? 'Configurar minha equipe' : 'Confirmar e ir gerar escala'
                     : step === 3
                     ? 'Ir para Etapa 5: Revisar'
                     : 'Confirmar e continuar'}
