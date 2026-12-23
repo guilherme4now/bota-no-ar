@@ -240,6 +240,8 @@ export default function ScaleModule({ activeOrg, initialSection }) {
             + Nova empresa / unidade
           </Button>
           {selectedUnitObj && (
+            <details className="relative">
+              <summary className="cursor-pointer rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground">Gerenciar unidade</summary>
             <Button
               variant="ghost"
               size="sm"
@@ -252,6 +254,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
               <Trash2 className="h-3.5 w-3.5 mr-1.5" />
               Excluir unidade
             </Button>
+            </details>
           )}
         </div>
       </div>
@@ -296,7 +299,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
       {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma empresa/unidade cadastrada. Clique em "+ Nova empresa / unidade" acima para começar.</p>}
       {selectedUnit && <>
-        <ScaleSetupEntry showLauncher={tab === 'overview'} onImportTeam={() => setTab('crm')} key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupHandoff(selectedUnit); setSetupOpen(false); refreshData(); setTab('planning'); }} />
+        <ScaleSetupEntry onPlan={() => setTab('planning')} showLauncher={tab === 'overview'} onImportTeam={() => setTab('crm')} key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupHandoff(selectedUnit); setSetupOpen(false); refreshData(); setTab('planning'); }} />
         <ModuleNavigation items={tabs} value={groupForTab(tab)} onSelect={setTab} label="Escala" />
         {groupForTab(tab) === 'planning' && (
           <div className="flex flex-wrap items-center gap-2 mb-4">
