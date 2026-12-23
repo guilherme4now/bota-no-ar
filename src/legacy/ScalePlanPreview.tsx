@@ -9,7 +9,7 @@ import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-
 import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
 import { closedDate, coverageForDate } from '@/lib/scale-special-dates';
 import { vacationOnDate } from '@/lib/scale-vacations';
-import { approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
+import { analyzePlan, assignmentAllowed, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { applySmartSwap, applySubstitute, findEligibleSubstitutes, findSmartDayOffSwaps, swapCellAssignments } from '@/lib/scale-substitutes';
 import { evaluateWeeklyHoursForPeriod } from '@/lib/scale/scale-transition-rules';
@@ -72,7 +72,8 @@ export default function ScalePlanPreview({
   const [selectedSector, setSelectedSector] = useState('all');
   const [selectedShiftId, setSelectedShiftId] = useState('all');
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
-  const [scheduleView, setScheduleView] = useState<'grid' | 'employee'>(defaultViewMode);
+  const [scheduleView, setScheduleView] = useState<'grid' | 'employee' | 'kanban'>(defaultViewMode);
+  const [gapTarget, setGapTarget] = useState<{date:string;shiftId:string} | null>(null);
   const [showUnionAudit, setShowUnionAudit] = useState(false);
   const [mobileDate, setMobileDate] = useState<string>(() => rawDates[0] || '');
   const [copiedEmpId, setCopiedEmpId] = useState<string | null>(null);
@@ -272,6 +273,39 @@ export default function ScalePlanPreview({
   const employeeSheets = buildEmployeeScheduleSheets(summary.assignments, dates, c).filter((s) =>
     filteredEmployeeIds.has(s.employeeId),
   );
+
+  // Only move a surplus assignment within the same week. Never remove another
+  // minimum coverage slot, add workdays, or apply a suggestion automatically.
+  const gapSuggestions = useMemo(() => {
+    if (!gapTarget || locked || published) return [];
+    const {date, shiftId} = gapTarget;
+    const shift = c.answers.shifts.find(sh => sh.id === shiftId);
+    const target = summary.coverage.find(row => row.date === date && row.shift_id === shiftId);
+    if (!shift || !target || target.actual >= target.minimum) return [];
+    const week = format(startOfWeek(parseISO(date), {weekStartsOn:1}), 'yyyy-MM-dd');
+    const weekSet = new Set(weekDates(week));
+    const adjacent = summary.assignments.filter(a => !weekSet.has(a.date));
+    const ctx = {...c, existing:[...c.existing,...adjacent.map(a=>({...a,status:'published'}))]};
+    const baseline = analyzePlan(summary.assignments.filter(a=>weekSet.has(a.date)),week,ctx);
+    const results: {employeeId:string;from:string;rows:PlanAssignment[]}[] = [];
+    for (const source of summary.assignments) {
+      if (source.shift_id !== shiftId || source.date === date || !weekSet.has(source.date)) continue;
+      if (!c.answers.employee_ids.includes(source.employee_id) || !c.employees.some(e=>e.id===source.employee_id&&e.active) || !c.answers.employee_shifts[source.employee_id]?.includes(shiftId)) continue;
+      if (summary.assignments.some(a=>a.employee_id===source.employee_id&&a.date===date)) continue;
+      const origin = baseline.coverage.find(row=>row.date===source.date&&row.shift_id===shiftId);
+      if (!origin || origin.actual <= origin.minimum) continue;
+      const next = makeAssignment(source.employee_id,shift,date,c.timezone);
+      if (!assignmentAllowed(next,ctx) || approvedFullDayOff(c,source.employee_id,date) || vacationOnDate(c.vacations || [],source.employee_id,date)) continue;
+      const rows = [...summary.assignments.filter(a=>a!==source),next];
+      const after = analyzePlan(rows.filter(a=>weekSet.has(a.date)),week,ctx);
+      if (after.issues.some(issue=>!baseline.issues.includes(issue))) continue;
+      if ((after.warnings??[]).some(w=>!(baseline.warnings??[]).some(old=>old.message===w.message&&old.severity===w.severity))) continue;
+      if (after.coverage.some(row=>Math.max(0,row.minimum-row.actual)>Math.max(0,row.minimum-(baseline.coverage.find(old=>old.date===row.date&&old.shift_id===row.shift_id)?.actual??0)))) continue;
+      results.push({employeeId:source.employee_id,from:source.date,rows});
+      if(results.length>=5) break;
+    }
+    return results;
+  }, [gapTarget, locked, published, c, summary]);
 
   return (
     <div className="space-y-6 scale-print-area">
@@ -657,9 +691,10 @@ export default function ScalePlanPreview({
             </div>
           )}
           <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
+            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
             <button
               type="button"
-              onClick={() => setScheduleView('employee')}
+              aria-pressed={scheduleView === 'employee'} onClick={() => setScheduleView('employee')}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
                 scheduleView === 'employee'
@@ -672,7 +707,7 @@ export default function ScalePlanPreview({
             </button>
             <button
               type="button"
-              onClick={() => setScheduleView('grid')}
+              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
                 scheduleView === 'grid'
@@ -714,6 +749,36 @@ export default function ScalePlanPreview({
           </span>
         </div>
       )}
+
+      {scheduleView === 'kanban' && <section className="space-y-3 print:hidden" aria-label="Kanban de cobertura">
+        <h3 className="text-lg font-semibold">Cobertura por dia</h3>
+        <p className="text-sm text-muted-foreground">Escolha um dia para ver os turnos que precisam de pessoas. A cobertura considera toda a equipe.</p>
+        <select aria-label="Dia do Kanban" className="admin-select w-full sm:w-auto" value={dates.includes(mobileDate) ? mobileDate : dates[0] || ''} onChange={e => setMobileDate(e.target.value)}>
+          {dates.map(date => <option key={date} value={date}>{format(parseISO(date), 'dd/MM/yyyy')}</option>)}
+        </select>
+        {(() => {
+          const date = dates.includes(mobileDate) ? mobileDate : dates[0];
+          if (!date) return <p>Nenhuma data neste filtro.</p>;
+          const rows = closedDate(c.answers, date) ? [] : coverageForDate(c.answers, date);
+          const cards = rows.map(row => ({row, shift: c.answers.shifts.find(sh => sh.id === row.shift_id), actual: summary.assignments.filter(a => a.date === date && a.shift_id === row.shift_id).length}));
+          return <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[{title:'Precisa de cobertura', deficit:true},{title:'Cobertura mínima atendida',deficit:false}].map(lane => {
+              const items = cards.filter(card => (card.actual < card.row.minimum) === lane.deficit);
+              return <div key={lane.title} className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
+                <h4 className="text-sm font-semibold">{lane.title} · {items.length}</h4>
+                {!items.length && <p className="text-sm text-muted-foreground">Nenhum turno nesta coluna.</p>}
+                {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-lg border border-border bg-card p-3 space-y-1">
+                  <strong className="block text-sm">{shift?.name || 'Turno'}</strong>
+                  <p className="text-xs text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
+                  <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-foreground')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
+                  {!locked && !published && lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca</Button>}
+                  {!locked && <Button size="sm" variant="outline" onClick={() => setScheduleView('grid')}>Editar na grade</Button>}
+                </div>)}
+              </div>;
+            })}
+          </div>;
+        })()}
+      </section>}
 
       {/* Visão Completa Organizada por Colaborador (Entrada, Saída, Intervalo, Dias Trabalhados e Folgas) */}
       {scheduleView === 'employee' && (
@@ -1136,9 +1201,7 @@ export default function ScalePlanPreview({
                                   : 'bg-destructive/15 text-destructive font-bold',
                               )}
                             >
-                              <span className="block truncate">
-                                {shortName} {actual}/{row.minimum}
-                              </span>
+                              {!met && !locked && !published ? <button type="button" className="w-full cursor-pointer underline underline-offset-2" aria-label={`Sugerir cobertura para ${sh?.name || 'Turno'} em ${date}`} onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>{shortName} {actual}/{row.minimum}</button> : <span className="block truncate">{shortName} {actual}/{row.minimum}</span>}
                               {sh && (
                                 <span className="block text-[9px] opacity-80 tabular-nums">
                                   {sh.start}–{sh.end}
@@ -1160,33 +1223,24 @@ export default function ScalePlanPreview({
         </table>
       </div>
 
-      {/* Alertas de Conflito */}
-      {displayIssues.length > 0 && (
-        <details className="border border-destructive/40 bg-destructive/10 rounded-lg p-4">
-          <summary className="font-semibold text-destructive cursor-pointer text-sm">{displayIssues.length} ponto(s) de atenção na escala</summary>
-          <ul className="space-y-1 text-xs text-destructive">
-            {displayIssues.map((i) => (
-              <li key={i}>• {i}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      {/* Alertas legais e avisos operacionais das regras da unidade */}
-      {(summary.warnings?.length ?? 0) > 0 && (
-        <details className="border border-amber-500/40 bg-amber-500/10 rounded-lg p-4 space-y-2">
-          <summary className="font-semibold cursor-pointer text-sm">{summary.warnings?.length} alerta(s) das regras da unidade</summary>
-          {(['block', 'legal', 'operational'] as const).map((sev) => {
-            const rows = summary.warnings?.filter((w) => w.severity === sev) ?? [];
-            return rows.length ? (
-              <div key={sev}>
-                <p className="text-xs font-medium">{sev === 'block' ? 'Bloqueio — ajuste antes de publicar' : sev === 'legal' ? 'Alerta legal — valide com seu especialista' : 'Aviso operacional'}</p>
-                <ul className="space-y-1 text-xs">{rows.map((w) => <li key={w.message}>• {w.message}</li>)}</ul>
-              </div>
-            ) : null;
+      <section className="space-y-3" aria-label="Central de pendências da escala">
+        <div><h3 className="text-lg font-semibold">Central de pendências</h3><p className="text-sm text-muted-foreground">Revise os problemas por prioridade. Os cartões refletem a análise de toda a escala, mesmo com filtros ativos.</p></div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          {[
+            { title: 'Ajustar antes de publicar', rows: [...displayIssues, ...(summary.warnings ?? []).filter(w => w.severity === 'block').map(w => w.message)], tone: 'border-destructive/40', empty: 'Nenhum bloqueio identificado nesta análise.' },
+            { title: 'Revisar regras legais', rows: (summary.warnings ?? []).filter(w => w.severity === 'legal').map(w => w.message), tone: 'border-amber-500/40', empty: 'Nenhum alerta legal identificado nesta análise.' },
+            { title: 'Atenção operacional', rows: (summary.warnings ?? []).filter(w => w.severity === 'operational').map(w => w.message), tone: 'border-border', empty: 'Nenhum aviso operacional identificado nesta análise.' },
+          ].map(lane => {
+            const rows = Array.from(new Set(lane.rows));
+            return <section key={lane.title} className={cn('min-w-0 rounded-xl border bg-muted/20 p-3 space-y-3', lane.tone)}>
+              <h4 className="flex items-center justify-between gap-2 text-sm font-semibold">{lane.title}<span className="rounded-full bg-background px-2 py-1 tabular-nums">{rows.length}</span></h4>
+              {!rows.length && <p className="text-sm text-muted-foreground">{lane.empty}</p>}
+              {rows.slice(0, 4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}
+              {rows.length > 4 && <details><summary className="cursor-pointer py-2 text-sm font-medium">Ver mais {rows.length - 4}</summary><div className="space-y-2">{rows.slice(4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}</div></details>}
+            </section>;
           })}
-        </details>
-      )}
+        </div>
+      </section>
 
       {/* Preferências de folga atendidas */}
       <details className="border border-border rounded-lg p-4 bg-muted/10 space-y-2">
@@ -1449,6 +1503,18 @@ export default function ScalePlanPreview({
               </Button>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(gapTarget)} onOpenChange={open=>{if(!open)setGapTarget(null);}}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto">
+          <DialogHeader><DialogTitle>Tina · Sugestões de cobertura</DialogTitle><DialogDescription>{gapTarget && `${c.answers.shifts.find(sh=>sh.id===gapTarget.shiftId)?.name || 'Turno'} · ${format(parseISO(gapTarget.date),'dd/MM/yyyy')}`}</DialogDescription></DialogHeader>
+          <p className="text-sm text-muted-foreground">Buscamos mover um turno excedente da mesma semana, sem criar nova falta de cobertura ou novos alertas na análise semanal.</p>
+          {!gapSuggestions.length && <p className="rounded-lg border p-3 text-sm">Nenhuma troca simples encontrada com estes critérios. Revise a equipe ou use a ferramenta de troca manual.</p>}
+          {gapSuggestions.map(proposal=><div key={proposal.employeeId+proposal.from} className="rounded-xl border p-3 space-y-2">
+            <strong>{c.employees.find(e=>e.id===proposal.employeeId)?.display_name}</strong>
+            <p className="text-sm">Mover turno de {format(parseISO(proposal.from),'dd/MM')} para {gapTarget && format(parseISO(gapTarget.date),'dd/MM')}.</p>
+            <Button disabled={locked||published} onClick={()=>{onChange(proposal.rows);setGapTarget(null);}}>Aplicar ao rascunho</Button>
+          </div>)}
         </DialogContent>
       </Dialog>
     </div>
