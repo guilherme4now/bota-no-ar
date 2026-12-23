@@ -601,7 +601,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       <header className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <h3 className="text-xl font-semibold tracking-tight">Planejar escala</h3>
-          <p className="text-sm text-muted-foreground">Da sua equipe à escala publicada.</p>
+          <p className="text-sm text-muted-foreground">{preview ? (publishedView ? "Escala publicada · somente leitura" : stored ? "Proposta aberta · salve as alterações para atualizar" : "Nova proposta · ainda não salva") : "Escolha o período, gere e revise sua escala."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
         
@@ -621,10 +621,301 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </details>
         </div>
       </header>
+      {/* Visualização da Escala e Ações */}
+      {preview && (() => {
+        const activeStrategicScenario = strategicReport
+          ? strategicReport.scenarios.find((s) => s.id === selectedScenarioId) || strategicReport.bestZeroHireScenario
+          : null;
+        const requiresStrategyApplyBeforeCommit = Boolean(activeStrategicScenario?.requiresScheduleChange);
+        return (
+        <>
+          <div ref={previewAnchor} className="scroll-mt-24" />
+          {!publishedView && <section aria-label="Próximo passo da escala" className="rounded-xl border border-border bg-card p-4 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><h4 className="font-semibold">{stalePreview ? 'Gere a escala novamente' : strategyNeedsApply ? 'Confirme a reorganização' : blockerCount || hasCriticalWarning ? 'Ajustes necessários antes de publicar' : 'Revise e conclua sua escala'}</h4>
+                <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
+                <Button disabled={!canPublish} onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
+              </div>
+            </div>
+            {blockerCount > 0 && <details className="text-sm text-destructive"><summary className="cursor-pointer font-medium">Ver {blockerCount} pendência(s)</summary><ul className="list-disc pl-5 mt-2 space-y-1">{blockingMessages.map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
+            {onOpenTeam && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onOpenTeam}>Conferir equipe</Button>}
+            {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>}
+            {confirmation && <div ref={confirmationAnchor} className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
+              <p className="text-sm">{confirmation === 'publish' ? `Publicar a escala para ${activeEmployees.length} colaborador(es)? ${monthlyPreview ? 'As semanas serão confirmadas separadamente.' : ''} A versão ficará bloqueada para edições.` : 'Salvar a prévia como proposta sem publicar?'}</p>
+              <div className="flex gap-2"><Button disabled={busy || stalePreview || (confirmation === 'publish' && !canPublish)} onClick={() => void commit()}>{busy ? 'Confirmando…' : confirmation === 'publish' ? 'Confirmar Publicação' : 'Confirmar Salvamento'}</Button><Button variant="ghost" disabled={busy} onClick={() => setConfirmation(null)}>Voltar à revisão</Button></div>
+              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            </div>}
+          </section>}
+          <ScalePlanPreview
+            summary={preview}
+            context={previewContext || c}
+            monday={monday}
+            datesOverride={monthlyPreview ? monthlyPreview.dates : undefined}
+            isMonthly={planningMode === 'month'}
+            monthLabel={currentMonthLabel}
+            strategicChanges={activeStrategicScenario?.changes}
+            defaultViewMode="grid"
+            published={publishedView}
+            locked={publishedView || busy}
+            onChange={(assignments) => {
+              setCompletion(null);
+              const activeCtx = previewContext || c;
+              if (monthlyPreview) {
+                const weeklyResults = analyzeMonthlyPlan(monthlyPreview.mondays, assignments, activeCtx);
+                const monthDaySet = new Set(monthlyPreview.dates);
+                const combinedCoverage = weeklyResults.flatMap((r) => r.coverage).filter((row) => monthDaySet.has(row.date));
+                const minTotal = combinedCoverage.reduce((n, r) => n + r.minimum, 0);
+                const coveragePercent = minTotal
+                  ? Math.round((100 * combinedCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
+                  : 100;
+                const monthOnlyMinutes = assignments
+                  .filter((a) => monthDaySet.has(a.date))
+                  .reduce((acc, a) => {
+                    const dur = (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - (a.break_minutes || 0);
+                    return acc + Math.max(0, Math.round(dur));
+                  }, 0);
+                setPreview({
+                  ...preview,
+                  assignments,
+                  issues: [...new Set(weeklyResults.flatMap((r) => r.issues))],
+                  warnings: [...new Map(weeklyResults.flatMap((r) => r.warnings || []).map((w) => [w.message, w])).values()],
+                  coverage: combinedCoverage,
+                  preferences: weeklyResults.flatMap((r) => r.preferences),
+                  total_minutes: monthOnlyMinutes,
+                  coverage_percent: coveragePercent,
+                });
+              } else {
+                setPreview(analyzePlan(assignments, monday, activeCtx));
+              }
+              setConfirmation(null);
+            }}
+          />
+
+
+
+          <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-border">
+            {!publishedView ? (
+              <>
+                {requiresStrategyApplyBeforeCommit && activeStrategicScenario && (
+                  <Button
+                    type="button"
+                    disabled={busy || applyingStrategy}
+                    onClick={() => void applyStrategicScenario(activeStrategicScenario)}
+                  >
+                    <Sparkles className="size-4 mr-2" />
+                    {applyingStrategy ? 'Aplicando reorganização…' : 'Aplicar reorganização para salvar/publicar'}
+                  </Button>
+                )}
+                <Button variant="ghost" onClick={() => previewAnchor.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })}>Voltar à revisão e concluir</Button>
+              </>
+            ) : (
+              <>
+              {[false, true].map(pendingOnly => <Button key={String(pendingOnly)}
+                variant={pendingOnly ? "outline" : "default"}
+                disabled={busy || notifyingTeam}
+                onClick={async () => {
+                  if (!confirm(pendingOnly ? 'Enviar um lembrete apenas aos colaboradores que ainda têm turnos sem confirmação? Confira o horário antes do envio.' : 'Enviar a escala publicada no WhatsApp de cada colaborador cadastrado no CRM? Cada pessoa receberá apenas os próprios turnos e poderá responder CONFIRMO.')) {
+                    return;
+                  }
+                  setNotifyingTeam(true);
+                  setError('');
+                  setNotifyNotice('');
+                  try {
+                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
+                    const periodStart = periodDates[0] || monday;
+                    const periodEnd = periodDates[periodDates.length - 1] || monday;
+                    const res = await apiFetch('/scale/notify-published', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        company_id: companyId,
+                        unit_id: unitId,
+                        period_start: periodStart,
+                        period_end: periodEnd,
+                        confirmed: true,
+                        pending_only: pendingOnly,
+                      }),
+                    });
+                    const body = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(body.error || 'Não foi possível notificar a equipe no WhatsApp.');
+                    setNotifyNotice(body.data?.message || 'Equipe notificada no WhatsApp.');
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Não foi possível notificar a equipe no WhatsApp.');
+                  } finally { setNotifyingTeam(false); }
+                }}
+              >
+                <Send className="size-4 mr-2" /> {pendingOnly ? 'Lembrar quem não confirmou' : 'Notificar equipe no WhatsApp'}
+              </Button>)}
+              </>
+            )}
+            {publishedView && (
+              <Button
+                variant="outline"
+                disabled={loadingConfirmations}
+                onClick={async () => {
+                  setLoadingConfirmations(true);
+                  try {
+                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
+                    const pStart = periodDates[0] || monday;
+                    const pEnd = periodDates[periodDates.length - 1] || monday;
+                    const res = await apiFetch(
+                      `/scale/confirmations-summary?company_id=${companyId}&unit_id=${unitId}&period_start=${pStart}&period_end=${pEnd}`,
+                    );
+                    const body = await res.json().catch(() => ({}));
+                    if (!res.ok || !body.data) throw new Error(body.error || 'Não foi possível consultar as confirmações.');
+                    setConfirmations(body.data);
+                  } catch (err) {
+                    setConfirmations(null);
+                    setError(err instanceof Error ? err.message : 'Não foi possível consultar as confirmações.');
+                  } finally {
+                    setLoadingConfirmations(false);
+                  }
+                }}
+              >
+                {loadingConfirmations ? 'Atualizando…' : 'Ver confirmações (WhatsApp)'}
+              </Button>
+            )}
+            {notifyNotice && (
+              <p role="status" className="w-full rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-foreground">
+                {notifyNotice}
+              </p>
+            )}
+            {confirmations && (
+              <div className="w-full rounded-xl border border-border bg-card p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-foreground">Confirmações da equipe (WhatsApp / App)</strong>
+                  <span className="text-muted-foreground">
+                    {confirmations.summary.confirmed_count}/{confirmations.summary.total_employees} confirmados · {confirmations.summary.pending_count} aguardando
+                    {confirmations.summary.no_phone_count > 0 ? ` · ${confirmations.summary.no_phone_count} sem WhatsApp` : ''}
+                    {confirmations.summary.issue_count > 0 ? ` · ${confirmations.summary.issue_count} com ajuste` : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {confirmations.employees.map((emp) => (
+                    <div key={emp.employee_id} className="flex items-center justify-between gap-2 rounded-lg border border-border/70 px-2.5 py-1.5">
+                      <span className="font-medium truncate">{emp.display_name}</span>
+                      <span className="shrink-0 text-[11px]">
+                        {emp.status === 'confirmed'
+                          ? `✅ Confirmou (${emp.confirmed_shifts}/${emp.total_shifts})`
+                          : emp.status === 'issue'
+                            ? '❗ Ajuste solicitado'
+                            : emp.status === 'no_phone'
+                              ? '⚠️ Sem WhatsApp'
+                              : '⏳ Aguardando'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <Button
+              variant="outline"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => {
+                const map = new Map((activeCtx.employees || []).map((e) => [e.id, e.display_name]));
+                const shiftMap = new Map((activeCtx.answers.shifts || []).map((s) => [s.id, s.name]));
+                const rowsToExport = planningMode === 'month' && monthlyPreview
+                  ? preview.assignments.filter((a) => monthlyPreview.dates.includes(a.date))
+                  : preview.assignments;
+                exportScaleAssignmentsCsv(rowsToExport, map, publishedView ? 'atentai-escala-5x2-publicada' : 'atentai-escala-5x2-previa-nao-publicada', {
+                  shiftNames: shiftMap,
+                  timezone: activeCtx.timezone,
+                });
+              }}
+            >
+              <Download className="size-4 mr-2" /> Exportar Excel (CSV)
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => {
+                const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
+                const dateSet = new Set(periodDates);
+                const periodAssignments = preview.assignments.filter((a) => dateSet.has(a.date));
+                const activeEmps = (activeCtx.employees || []).filter(
+                  (e) => e.active && activeCtx.answers.employee_ids.includes(e.id),
+                );
+                const regimes: Record<string, EmployeeContractRegime> = {};
+                for (const e of activeEmps) {
+                  const cfg = activeCtx.answers.employees_config?.[e.id];
+                  if (cfg) {
+                    regimes[e.id] = {
+                      sector: cfg.sector,
+                      regime: cfg.regime,
+                      dailyHours: cfg.daily_hours,
+                      weeklyHours: cfg.weekly_hours,
+                    };
+                  }
+                }
+                const ot = calculateOvertime(periodAssignments, activeEmps, regimes, activeCtx.rules, activeCtx.timezone, {
+                  specialDates: activeCtx.answers.special_dates,
+                  includeNightExtension: activeCtx.answers.union_cct?.apply_night_extension_sumula_60 === true,
+                  alternating: activeCtx.answers.rest_mode === 'alternating_6x1_4x3',
+                });
+                const summaryRows = activeEmps.map((e) => {
+                  const cfg = activeCtx.answers.employees_config?.[e.id];
+                  const empRows = periodAssignments.filter((a) => a.employee_id === e.id);
+                  const workedDays = new Set(empRows.map((a) => a.date)).size;
+                  const nonWorkedDates = periodDates.filter(d => !empRows.some(row => row.date === d));
+                  const vacDays = nonWorkedDates.filter((d) => vacationOnDate(activeCtx.vacations || [], e.id, d)).length;
+                  const absenceDays = nonWorkedDates.filter(d => !vacationOnDate(activeCtx.vacations || [], e.id, d) && approvedFullDayOff(activeCtx, e.id, d)).length;
+                  const offDays = Math.max(0, nonWorkedDates.length - vacDays - absenceDays);
+                  const d = ot[e.id];
+                  return {
+                    employeeName: e.display_name,
+                    sector: cfg?.sector || activeCtx.answers.sectors[0] || 'Geral',
+                    regime: cfg?.regime || '5x2_8h24',
+                    workedDays,
+                    offDays,
+                    vacationDays: vacDays,
+                    absenceDays,
+                    sundaysWorked: d?.sundayCount ?? 0,
+                    holidaysWorked: d?.holidayCount ?? 0,
+                    regularMinutes: d?.regularMinutes ?? 0,
+                    rawNightMinutes: d?.rawNightMinutes ?? 0,
+                    reducedNightMinutes: d?.reducedNightMinutes ?? 0,
+                    nightExtensionRawMinutes: d?.nightExtensionRawMinutes ?? 0,
+                    overtime50Minutes: d?.overtimeWeekdayMinutes ?? 0,
+                    overtime100Minutes: d?.overtimeSundayMinutes ?? 0,
+                    totalWorkedMinutes: d?.totalWorkedMinutes ?? 0,
+                  };
+                });
+                const label = planningMode === 'month' ? currentMonthLabel : `Semana ${monday.split('-').reverse().join('/')}`;
+                exportAccountingSummaryCsv(summaryRows, `${label} — ${publishedView ? 'Publicada' : 'Prévia não publicada'}`, publishedView ? 'atentai-resumo-contabil-5x2-publicada' : 'atentai-resumo-contabil-5x2-previa');
+              }}
+            >
+              <Download className="size-4 mr-2" /> Resumo Contábil (CSV)
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => void copyWhatsAppSummary(activeCtx)}
+            >
+              {copiedWhatsApp ? <Check className="size-4 mr-2 text-emerald-600" /> : <Copy className="size-4 mr-2" />}
+              {copiedWhatsApp ? 'Copiado para WhatsApp' : 'Copiar para WhatsApp'}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => window.print()}
+            >
+              <Printer className="size-4 mr-2" /> Imprimir / PDF
+            </Button>
+          </div>
+
+        </>
+        );
+      })()}
+
+
       {/* Histórico de Propostas Salvas */}
       <section aria-label="Escalas salvas" className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="text-lg font-semibold">Minhas escalas</h4><p className="text-sm text-muted-foreground">Propostas e escalas publicadas disponíveis nesta consulta.</p></div>{onOpenResults && <Button disabled={busy} onClick={() => onOpenResults(planningMode === 'month' ? selectedMonth : monday.slice(0, 7))}><CalendarDays className="size-4" /> Ver calendário e histórico</Button>}</div>
-        <div className="space-y-2">
+        <details open={!preview && plans.length > 0}>
+        <summary className="cursor-pointer text-sm font-medium">Escalas desta consulta · {plans.length}</summary>
+        <div className="space-y-2 mt-3">
           {plans.map((p) => (
             <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 p-3 border border-border rounded-lg bg-card">
               <span>
@@ -645,6 +936,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           ))}
           {!plans.length && <p className="text-muted-foreground text-sm">Nenhuma escala retornada nesta consulta. Consulte outros meses em Minhas escalas ou gere e salve uma proposta.</p>}
         </div>
+        </details>
       </section>
 
       <ScaleJourneySteps labels={['Equipe', 'Turnos e folgas', 'Gerar escala', 'Revisar', 'Concluir']} current={currentStep} />
@@ -1059,295 +1351,6 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           </details>
         );
       })()}
-
-      {/* Visualização da Escala e Ações */}
-      {preview && (() => {
-        const activeStrategicScenario = strategicReport
-          ? strategicReport.scenarios.find((s) => s.id === selectedScenarioId) || strategicReport.bestZeroHireScenario
-          : null;
-        const requiresStrategyApplyBeforeCommit = Boolean(activeStrategicScenario?.requiresScheduleChange);
-        return (
-        <>
-          <div ref={previewAnchor} className="scroll-mt-24" />
-          {!publishedView && <section aria-label="Próximo passo da escala" className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div><h4 className="font-semibold">{stalePreview ? 'Gere a escala novamente' : strategyNeedsApply ? 'Confirme a reorganização' : blockerCount || hasCriticalWarning ? 'Ajustes necessários antes de publicar' : 'Revise e conclua sua escala'}</h4>
-                <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
-                <Button disabled={!canPublish} onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
-              </div>
-            </div>
-            {blockerCount > 0 && <details className="text-sm text-destructive"><summary className="cursor-pointer font-medium">Ver {blockerCount} pendência(s)</summary><ul className="list-disc pl-5 mt-2 space-y-1">{blockingMessages.map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
-            {onOpenTeam && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onOpenTeam}>Conferir equipe</Button>}
-            {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>}
-            {confirmation && <div ref={confirmationAnchor} className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
-              <p className="text-sm">{confirmation === 'publish' ? `Publicar a escala para ${activeEmployees.length} colaborador(es)? ${monthlyPreview ? 'As semanas serão confirmadas separadamente.' : ''} A versão ficará bloqueada para edições.` : 'Salvar a prévia como proposta sem publicar?'}</p>
-              <div className="flex gap-2"><Button disabled={busy || stalePreview || (confirmation === 'publish' && !canPublish)} onClick={() => void commit()}>{busy ? 'Confirmando…' : confirmation === 'publish' ? 'Confirmar Publicação' : 'Confirmar Salvamento'}</Button><Button variant="ghost" disabled={busy} onClick={() => setConfirmation(null)}>Voltar à revisão</Button></div>
-              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-            </div>}
-          </section>}
-          <ScalePlanPreview
-            summary={preview}
-            context={previewContext || c}
-            monday={monday}
-            datesOverride={monthlyPreview ? monthlyPreview.dates : undefined}
-            isMonthly={planningMode === 'month'}
-            monthLabel={currentMonthLabel}
-            strategicChanges={activeStrategicScenario?.changes}
-            defaultViewMode="grid"
-            published={publishedView}
-            locked={publishedView || busy}
-            onChange={(assignments) => {
-              setCompletion(null);
-              const activeCtx = previewContext || c;
-              if (monthlyPreview) {
-                const weeklyResults = analyzeMonthlyPlan(monthlyPreview.mondays, assignments, activeCtx);
-                const monthDaySet = new Set(monthlyPreview.dates);
-                const combinedCoverage = weeklyResults.flatMap((r) => r.coverage).filter((row) => monthDaySet.has(row.date));
-                const minTotal = combinedCoverage.reduce((n, r) => n + r.minimum, 0);
-                const coveragePercent = minTotal
-                  ? Math.round((100 * combinedCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
-                  : 100;
-                const monthOnlyMinutes = assignments
-                  .filter((a) => monthDaySet.has(a.date))
-                  .reduce((acc, a) => {
-                    const dur = (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - (a.break_minutes || 0);
-                    return acc + Math.max(0, Math.round(dur));
-                  }, 0);
-                setPreview({
-                  ...preview,
-                  assignments,
-                  issues: [...new Set(weeklyResults.flatMap((r) => r.issues))],
-                  warnings: [...new Map(weeklyResults.flatMap((r) => r.warnings || []).map((w) => [w.message, w])).values()],
-                  coverage: combinedCoverage,
-                  preferences: weeklyResults.flatMap((r) => r.preferences),
-                  total_minutes: monthOnlyMinutes,
-                  coverage_percent: coveragePercent,
-                });
-              } else {
-                setPreview(analyzePlan(assignments, monday, activeCtx));
-              }
-              setConfirmation(null);
-            }}
-          />
-
-
-
-          <div className="flex flex-wrap gap-3 mt-6 pt-4 border-t border-border">
-            {!publishedView ? (
-              <>
-                {requiresStrategyApplyBeforeCommit && activeStrategicScenario && (
-                  <Button
-                    type="button"
-                    disabled={busy || applyingStrategy}
-                    onClick={() => void applyStrategicScenario(activeStrategicScenario)}
-                  >
-                    <Sparkles className="size-4 mr-2" />
-                    {applyingStrategy ? 'Aplicando reorganização…' : 'Aplicar reorganização para salvar/publicar'}
-                  </Button>
-                )}
-                <Button variant="ghost" onClick={() => previewAnchor.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })}>Voltar à revisão e concluir</Button>
-              </>
-            ) : (
-              <>
-              {[false, true].map(pendingOnly => <Button key={String(pendingOnly)}
-                variant={pendingOnly ? "outline" : "default"}
-                disabled={busy || notifyingTeam}
-                onClick={async () => {
-                  if (!confirm(pendingOnly ? 'Enviar um lembrete apenas aos colaboradores que ainda têm turnos sem confirmação? Confira o horário antes do envio.' : 'Enviar a escala publicada no WhatsApp de cada colaborador cadastrado no CRM? Cada pessoa receberá apenas os próprios turnos e poderá responder CONFIRMO.')) {
-                    return;
-                  }
-                  setNotifyingTeam(true);
-                  setError('');
-                  setNotifyNotice('');
-                  try {
-                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
-                    const periodStart = periodDates[0] || monday;
-                    const periodEnd = periodDates[periodDates.length - 1] || monday;
-                    const res = await apiFetch('/scale/notify-published', {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        company_id: companyId,
-                        unit_id: unitId,
-                        period_start: periodStart,
-                        period_end: periodEnd,
-                        confirmed: true,
-                        pending_only: pendingOnly,
-                      }),
-                    });
-                    const body = await res.json().catch(() => ({}));
-                    if (!res.ok) throw new Error(body.error || 'Não foi possível notificar a equipe no WhatsApp.');
-                    setNotifyNotice(body.data?.message || 'Equipe notificada no WhatsApp.');
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : 'Não foi possível notificar a equipe no WhatsApp.');
-                  } finally { setNotifyingTeam(false); }
-                }}
-              >
-                <Send className="size-4 mr-2" /> {pendingOnly ? 'Lembrar quem não confirmou' : 'Notificar equipe no WhatsApp'}
-              </Button>)}
-              </>
-            )}
-            {publishedView && (
-              <Button
-                variant="outline"
-                disabled={loadingConfirmations}
-                onClick={async () => {
-                  setLoadingConfirmations(true);
-                  try {
-                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
-                    const pStart = periodDates[0] || monday;
-                    const pEnd = periodDates[periodDates.length - 1] || monday;
-                    const res = await apiFetch(
-                      `/scale/confirmations-summary?company_id=${companyId}&unit_id=${unitId}&period_start=${pStart}&period_end=${pEnd}`,
-                    );
-                    const body = await res.json().catch(() => ({}));
-                    if (!res.ok || !body.data) throw new Error(body.error || 'Não foi possível consultar as confirmações.');
-                    setConfirmations(body.data);
-                  } catch (err) {
-                    setConfirmations(null);
-                    setError(err instanceof Error ? err.message : 'Não foi possível consultar as confirmações.');
-                  } finally {
-                    setLoadingConfirmations(false);
-                  }
-                }}
-              >
-                {loadingConfirmations ? 'Atualizando…' : 'Ver confirmações (WhatsApp)'}
-              </Button>
-            )}
-            {notifyNotice && (
-              <p role="status" className="w-full rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-foreground">
-                {notifyNotice}
-              </p>
-            )}
-            {confirmations && (
-              <div className="w-full rounded-xl border border-border bg-card p-3 space-y-2 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <strong className="text-foreground">Confirmações da equipe (WhatsApp / App)</strong>
-                  <span className="text-muted-foreground">
-                    {confirmations.summary.confirmed_count}/{confirmations.summary.total_employees} confirmados · {confirmations.summary.pending_count} aguardando
-                    {confirmations.summary.no_phone_count > 0 ? ` · ${confirmations.summary.no_phone_count} sem WhatsApp` : ''}
-                    {confirmations.summary.issue_count > 0 ? ` · ${confirmations.summary.issue_count} com ajuste` : ''}
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {confirmations.employees.map((emp) => (
-                    <div key={emp.employee_id} className="flex items-center justify-between gap-2 rounded-lg border border-border/70 px-2.5 py-1.5">
-                      <span className="font-medium truncate">{emp.display_name}</span>
-                      <span className="shrink-0 text-[11px]">
-                        {emp.status === 'confirmed'
-                          ? `✅ Confirmou (${emp.confirmed_shifts}/${emp.total_shifts})`
-                          : emp.status === 'issue'
-                            ? '❗ Ajuste solicitado'
-                            : emp.status === 'no_phone'
-                              ? '⚠️ Sem WhatsApp'
-                              : '⏳ Aguardando'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            <Button
-              variant="outline"
-              disabled={busy || preview.assignments.length === 0}
-              onClick={() => {
-                const map = new Map((activeCtx.employees || []).map((e) => [e.id, e.display_name]));
-                const shiftMap = new Map((activeCtx.answers.shifts || []).map((s) => [s.id, s.name]));
-                const rowsToExport = planningMode === 'month' && monthlyPreview
-                  ? preview.assignments.filter((a) => monthlyPreview.dates.includes(a.date))
-                  : preview.assignments;
-                exportScaleAssignmentsCsv(rowsToExport, map, publishedView ? 'atentai-escala-5x2-publicada' : 'atentai-escala-5x2-previa-nao-publicada', {
-                  shiftNames: shiftMap,
-                  timezone: activeCtx.timezone,
-                });
-              }}
-            >
-              <Download className="size-4 mr-2" /> Exportar Excel (CSV)
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || preview.assignments.length === 0}
-              onClick={() => {
-                const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
-                const dateSet = new Set(periodDates);
-                const periodAssignments = preview.assignments.filter((a) => dateSet.has(a.date));
-                const activeEmps = (activeCtx.employees || []).filter(
-                  (e) => e.active && activeCtx.answers.employee_ids.includes(e.id),
-                );
-                const regimes: Record<string, EmployeeContractRegime> = {};
-                for (const e of activeEmps) {
-                  const cfg = activeCtx.answers.employees_config?.[e.id];
-                  if (cfg) {
-                    regimes[e.id] = {
-                      sector: cfg.sector,
-                      regime: cfg.regime,
-                      dailyHours: cfg.daily_hours,
-                      weeklyHours: cfg.weekly_hours,
-                    };
-                  }
-                }
-                const ot = calculateOvertime(periodAssignments, activeEmps, regimes, activeCtx.rules, activeCtx.timezone, {
-                  specialDates: activeCtx.answers.special_dates,
-                  includeNightExtension: activeCtx.answers.union_cct?.apply_night_extension_sumula_60 === true,
-                  alternating: activeCtx.answers.rest_mode === 'alternating_6x1_4x3',
-                });
-                const summaryRows = activeEmps.map((e) => {
-                  const cfg = activeCtx.answers.employees_config?.[e.id];
-                  const empRows = periodAssignments.filter((a) => a.employee_id === e.id);
-                  const workedDays = new Set(empRows.map((a) => a.date)).size;
-                  const nonWorkedDates = periodDates.filter(d => !empRows.some(row => row.date === d));
-                  const vacDays = nonWorkedDates.filter((d) => vacationOnDate(activeCtx.vacations || [], e.id, d)).length;
-                  const absenceDays = nonWorkedDates.filter(d => !vacationOnDate(activeCtx.vacations || [], e.id, d) && approvedFullDayOff(activeCtx, e.id, d)).length;
-                  const offDays = Math.max(0, nonWorkedDates.length - vacDays - absenceDays);
-                  const d = ot[e.id];
-                  return {
-                    employeeName: e.display_name,
-                    sector: cfg?.sector || activeCtx.answers.sectors[0] || 'Geral',
-                    regime: cfg?.regime || '5x2_8h24',
-                    workedDays,
-                    offDays,
-                    vacationDays: vacDays,
-                    absenceDays,
-                    sundaysWorked: d?.sundayCount ?? 0,
-                    holidaysWorked: d?.holidayCount ?? 0,
-                    regularMinutes: d?.regularMinutes ?? 0,
-                    rawNightMinutes: d?.rawNightMinutes ?? 0,
-                    reducedNightMinutes: d?.reducedNightMinutes ?? 0,
-                    nightExtensionRawMinutes: d?.nightExtensionRawMinutes ?? 0,
-                    overtime50Minutes: d?.overtimeWeekdayMinutes ?? 0,
-                    overtime100Minutes: d?.overtimeSundayMinutes ?? 0,
-                    totalWorkedMinutes: d?.totalWorkedMinutes ?? 0,
-                  };
-                });
-                const label = planningMode === 'month' ? currentMonthLabel : `Semana ${monday.split('-').reverse().join('/')}`;
-                exportAccountingSummaryCsv(summaryRows, `${label} — ${publishedView ? 'Publicada' : 'Prévia não publicada'}`, publishedView ? 'atentai-resumo-contabil-5x2-publicada' : 'atentai-resumo-contabil-5x2-previa');
-              }}
-            >
-              <Download className="size-4 mr-2" /> Resumo Contábil (CSV)
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || preview.assignments.length === 0}
-              onClick={() => void copyWhatsAppSummary(activeCtx)}
-            >
-              {copiedWhatsApp ? <Check className="size-4 mr-2 text-emerald-600" /> : <Copy className="size-4 mr-2" />}
-              {copiedWhatsApp ? 'Copiado para WhatsApp' : 'Copiar para WhatsApp'}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || preview.assignments.length === 0}
-              onClick={() => window.print()}
-            >
-              <Printer className="size-4 mr-2" /> Imprimir / PDF
-            </Button>
-          </div>
-
-        </>
-        );
-      })()}
-
 
       {coverage && (
         <ScaleCoverageEditor
