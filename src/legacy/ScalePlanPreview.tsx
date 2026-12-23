@@ -72,7 +72,7 @@ export default function ScalePlanPreview({
   const [selectedSector, setSelectedSector] = useState('all');
   const [selectedShiftId, setSelectedShiftId] = useState('all');
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
-  const [scheduleView, setScheduleView] = useState<'grid' | 'employee'>(defaultViewMode);
+  const [scheduleView, setScheduleView] = useState<'grid' | 'employee' | 'kanban'>(defaultViewMode);
   const [showUnionAudit, setShowUnionAudit] = useState(false);
   const [mobileDate, setMobileDate] = useState<string>(() => rawDates[0] || '');
   const [copiedEmpId, setCopiedEmpId] = useState<string | null>(null);
@@ -657,9 +657,10 @@ export default function ScalePlanPreview({
             </div>
           )}
           <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
+            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
             <button
               type="button"
-              onClick={() => setScheduleView('employee')}
+              aria-pressed={scheduleView === 'employee'} onClick={() => setScheduleView('employee')}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
                 scheduleView === 'employee'
@@ -672,7 +673,7 @@ export default function ScalePlanPreview({
             </button>
             <button
               type="button"
-              onClick={() => setScheduleView('grid')}
+              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
                 scheduleView === 'grid'
@@ -714,6 +715,35 @@ export default function ScalePlanPreview({
           </span>
         </div>
       )}
+
+      {scheduleView === 'kanban' && <section className="space-y-3 print:hidden" aria-label="Kanban de cobertura">
+        <h3 className="text-lg font-semibold">Cobertura por dia</h3>
+        <p className="text-sm text-muted-foreground">Escolha um dia para ver os turnos que precisam de pessoas. A cobertura considera toda a equipe.</p>
+        <select aria-label="Dia do Kanban" className="admin-select w-full sm:w-auto" value={dates.includes(mobileDate) ? mobileDate : dates[0] || ''} onChange={e => setMobileDate(e.target.value)}>
+          {dates.map(date => <option key={date} value={date}>{format(parseISO(date), 'dd/MM/yyyy')}</option>)}
+        </select>
+        {(() => {
+          const date = dates.includes(mobileDate) ? mobileDate : dates[0];
+          if (!date) return <p>Nenhuma data neste filtro.</p>;
+          const rows = closedDate(c.answers, date) ? [] : coverageForDate(c.answers, date);
+          const cards = rows.map(row => ({row, shift: c.answers.shifts.find(sh => sh.id === row.shift_id), actual: summary.assignments.filter(a => a.date === date && a.shift_id === row.shift_id).length}));
+          return <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[{title:'Precisa de cobertura', deficit:true},{title:'Cobertura mínima atendida',deficit:false}].map(lane => {
+              const items = cards.filter(card => (card.actual < card.row.minimum) === lane.deficit);
+              return <div key={lane.title} className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
+                <h4 className="text-sm font-semibold">{lane.title} · {items.length}</h4>
+                {!items.length && <p className="text-sm text-muted-foreground">Nenhum turno nesta coluna.</p>}
+                {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-lg border border-border bg-card p-3 space-y-1">
+                  <strong className="block text-sm">{shift?.name || 'Turno'}</strong>
+                  <p className="text-xs text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
+                  <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-foreground')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
+                  {!locked && <Button size="sm" variant="outline" onClick={() => setScheduleView('grid')}>Editar na grade</Button>}
+                </div>)}
+              </div>;
+            })}
+          </div>;
+        })()}
+      </section>}
 
       {/* Visão Completa Organizada por Colaborador (Entrada, Saída, Intervalo, Dias Trabalhados e Folgas) */}
       {scheduleView === 'employee' && (
@@ -1160,33 +1190,24 @@ export default function ScalePlanPreview({
         </table>
       </div>
 
-      {/* Alertas de Conflito */}
-      {displayIssues.length > 0 && (
-        <details className="border border-destructive/40 bg-destructive/10 rounded-lg p-4">
-          <summary className="font-semibold text-destructive cursor-pointer text-sm">{displayIssues.length} ponto(s) de atenção na escala</summary>
-          <ul className="space-y-1 text-xs text-destructive">
-            {displayIssues.map((i) => (
-              <li key={i}>• {i}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      {/* Alertas legais e avisos operacionais das regras da unidade */}
-      {(summary.warnings?.length ?? 0) > 0 && (
-        <details className="border border-amber-500/40 bg-amber-500/10 rounded-lg p-4 space-y-2">
-          <summary className="font-semibold cursor-pointer text-sm">{summary.warnings?.length} alerta(s) das regras da unidade</summary>
-          {(['block', 'legal', 'operational'] as const).map((sev) => {
-            const rows = summary.warnings?.filter((w) => w.severity === sev) ?? [];
-            return rows.length ? (
-              <div key={sev}>
-                <p className="text-xs font-medium">{sev === 'block' ? 'Bloqueio — ajuste antes de publicar' : sev === 'legal' ? 'Alerta legal — valide com seu especialista' : 'Aviso operacional'}</p>
-                <ul className="space-y-1 text-xs">{rows.map((w) => <li key={w.message}>• {w.message}</li>)}</ul>
-              </div>
-            ) : null;
+      <section className="space-y-3" aria-label="Central de pendências da escala">
+        <div><h3 className="text-lg font-semibold">Central de pendências</h3><p className="text-sm text-muted-foreground">Revise os problemas por prioridade. Os cartões refletem a análise de toda a escala, mesmo com filtros ativos.</p></div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          {[
+            { title: 'Ajustar antes de publicar', rows: [...displayIssues, ...(summary.warnings ?? []).filter(w => w.severity === 'block').map(w => w.message)], tone: 'border-destructive/40', empty: 'Nenhum bloqueio identificado nesta análise.' },
+            { title: 'Revisar regras legais', rows: (summary.warnings ?? []).filter(w => w.severity === 'legal').map(w => w.message), tone: 'border-amber-500/40', empty: 'Nenhum alerta legal identificado nesta análise.' },
+            { title: 'Atenção operacional', rows: (summary.warnings ?? []).filter(w => w.severity === 'operational').map(w => w.message), tone: 'border-border', empty: 'Nenhum aviso operacional identificado nesta análise.' },
+          ].map(lane => {
+            const rows = Array.from(new Set(lane.rows));
+            return <section key={lane.title} className={cn('min-w-0 rounded-xl border bg-muted/20 p-3 space-y-3', lane.tone)}>
+              <h4 className="flex items-center justify-between gap-2 text-sm font-semibold">{lane.title}<span className="rounded-full bg-background px-2 py-1 tabular-nums">{rows.length}</span></h4>
+              {!rows.length && <p className="text-sm text-muted-foreground">{lane.empty}</p>}
+              {rows.slice(0, 4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}
+              {rows.length > 4 && <details><summary className="cursor-pointer py-2 text-sm font-medium">Ver mais {rows.length - 4}</summary><div className="space-y-2">{rows.slice(4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}</div></details>}
+            </section>;
           })}
-        </details>
-      )}
+        </div>
+      </section>
 
       {/* Preferências de folga atendidas */}
       <details className="border border-border rounded-lg p-4 bg-muted/10 space-y-2">
