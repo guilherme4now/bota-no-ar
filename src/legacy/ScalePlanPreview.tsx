@@ -319,6 +319,38 @@ export default function ScalePlanPreview({
         </p>
       </div>
 
+      <div className="sticky top-0 z-30 bg-background/95 backdrop-blur py-2 print:hidden flex flex-wrap items-center justify-between gap-2 border-b border-border">
+        <span className="font-semibold text-sm">Visualização da escala</span>
+          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
+            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
+            <button
+              type="button"
+              aria-pressed={scheduleView === 'employee'} onClick={() => setScheduleView('employee')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                scheduleView === 'employee'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Users className="size-3.5" />
+              Por Colaborador
+            </button>
+            <button
+              type="button"
+              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                scheduleView === 'grid'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Table2 className="size-3.5" />
+              Grade por Dia
+            </button>
+          </div>
+      </div>
       {/* Cards de Métricas Principais */}
       <div className="rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-subtle)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border/60 overflow-hidden no-print">
         <div className="p-4 sm:p-5">
@@ -690,35 +722,7 @@ export default function ScalePlanPreview({
               <span>Pico informado: <strong>{c.answers.peak_hours_start} às {c.answers.peak_hours_end}</strong></span>
             </div>
           )}
-          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
-            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
-            <button
-              type="button"
-              aria-pressed={scheduleView === 'employee'} onClick={() => setScheduleView('employee')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
-                scheduleView === 'employee'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Users className="size-3.5" />
-              Equipe
-            </button>
-            <button
-              type="button"
-              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
-                scheduleView === 'grid'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Table2 className="size-3.5" />
-              Planilha
-            </button>
-          </div>
+
         </div>
       </div>
 
@@ -1033,7 +1037,7 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem e impressão paisagem) */}
-      <div className={cn('hidden print:block scale-crm-table overflow-auto max-h-[70vh] print:max-h-none print:overflow-visible border border-border rounded-lg', scheduleView === 'grid' && 'block')}>
+      <div className={cn('print:block scale-crm-table overflow-auto max-h-[70vh] print:max-h-none print:overflow-visible border border-border rounded-lg', scheduleView === 'grid' ? 'block' : 'hidden')}>
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
