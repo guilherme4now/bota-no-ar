@@ -332,92 +332,32 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
 
   const issues = completionIssues(answers);
   const reviewFeasibility = review && mode === 'visual' ? diagnoseScaleFeasibility(answers, employees) : null;
-  const needsTeam = Boolean(reviewFeasibility && reviewFeasibility.weeklyDemandSlots > 0 && reviewFeasibility.weeklyCapacitySlots === 0);
+  const hasTeam = employees.some(e => answers.employee_ids.includes(e.id) && e.active);
+  const needsTeam = !hasTeam || Boolean(reviewFeasibility && reviewFeasibility.weeklyDemandSlots > 0 && reviewFeasibility.weeklyCapacitySlots === 0);
 
   return (
     <>
       <header ref={headerRef} className="flex items-center justify-between gap-4 mb-4">
         <div>
           <span className="module-kicker">{companyName}</span>
-          <h3>{review && mode === 'visual' ? 'Revisar e Gerar escala 5x2' : 'Vamos configurar sua escala 5x2'}</h3>
+          <h3>{review && mode === 'visual' ? 'Revise sua configuração' : 'Vamos configurar sua escala 5x2'}</h3>
         </div>
         <Button variant="ghost" size="icon" aria-label="Salvar e sair" disabled={saving} onClick={() => void leave()}>
           <X />
         </Button>
       </header>
 
-      {/* Dual-Mode Selector: Intuitive Side-by-Side Cards (Visual Cards vs Guided Chat) */}
-      <div className="mb-5 space-y-2">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="group" aria-label="Modo de configuração">
-          <button
-            type="button"
-            aria-pressed={mode === 'visual'}
-            onClick={() => setMode('visual')}
-            className={cn(
-              'flex items-start gap-3 rounded-xl border p-3 text-left transition cursor-pointer',
-              mode === 'visual'
-                ? 'border-primary bg-primary/5 ring-1 ring-primary/40 shadow-xs'
-                : 'border-border bg-card hover:border-primary/40',
-            )}
-          >
-            <span
-              className={cn(
-                'grid h-8 w-8 shrink-0 place-items-center rounded-lg',
-                mode === 'visual' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
-              )}
-            >
-              <LayoutGrid className="h-4 w-4" />
-            </span>
-            <span className="min-w-0">
-              <strong className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                Visual (Cards)
-                <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  Completo
-                </span>
-              </strong>
-              <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
-                Setores, horários por setor, dias de cada turno, folgas fixas e CLT Art. 386.
-              </span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={mode === 'chat'}
-            onClick={() => setMode('chat')}
-            className={cn(
-              'flex items-start gap-3 rounded-xl border p-3 text-left transition cursor-pointer',
-              mode === 'chat'
-                ? 'border-primary bg-primary/5 ring-1 ring-primary/40 shadow-xs'
-                : 'border-border bg-card hover:border-primary/40',
-            )}
-          >
-            <span
-              className={cn(
-                'grid h-8 w-8 shrink-0 place-items-center rounded-lg',
-                mode === 'chat' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
-              )}
-            >
-              <MessageCircle className="h-4 w-4" />
-            </span>
-            <span className="min-w-0">
-              <strong className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                Chat guiado (Tina)
-                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                  Atalho rápido
-                </span>
-              </strong>
-              <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
-                5 perguntas rápidas para montar a base em 1 minuto e depois ajustar nos cards.
-              </span>
-            </span>
-          </button>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium">{mode === 'visual' ? 'Configuração passo a passo' : 'Com a Tina'}</span>
+          <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setMode(mode === 'visual' ? 'chat' : 'visual')}>
+            {mode === 'visual' ? <MessageCircle className="size-4" /> : <LayoutGrid className="size-4" />}
+            {mode === 'visual' ? 'Conversar com a Tina' : 'Editar detalhes'}
+          </Button>
         </div>
-        <div className="flex justify-end">
-          <span role="status" className="px-1 text-xs text-muted-foreground">
-            {saving ? 'Salvando…' : error ? 'Não salvo' : dirty ? 'Aguardando salvar' : 'Respostas salvas'}
-          </span>
-        </div>
+        <span role="status" className="text-xs text-muted-foreground">
+          {saving ? 'Salvando…' : error ? 'Não salvo' : dirty ? 'Alterações pendentes' : version > 0 ? 'Progresso salvo' : 'Nova configuração'}
+        </span>
       </div>
 
       {error && (
@@ -456,7 +396,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                   <button
                     key={label}
                     type="button"
-                    disabled={saving}
+                    disabled={saving || idx > step}
                     aria-current={isCurrent ? 'step' : undefined}
                     onClick={() => void goToStep(idx)}
                     className={cn(
@@ -480,7 +420,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                     >
                       {isCompleted ? <Check className="h-3 w-3" /> : idx + 1}
                     </span>
-                    <span className="whitespace-nowrap sm:truncate">{label}</span>
+                    <span className="whitespace-normal leading-tight">{label}</span>
                   </button>
                 );
               })}
@@ -522,13 +462,13 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                       {formatEngineHoursMinutes(answers.weekly_minutes)}/sem · {formatMinutesLabel(answers.daily_minutes)}/dia
                     </strong>
                   </div>
-                  <div>
+                  <div className={step < 3 ? "hidden" : undefined}>
                     <span className="block text-muted-foreground">Equipe mín. estimada</span>
                     <strong className="font-semibold text-foreground tabular-nums">
                       {est.recommendedMinTeam} {est.recommendedMinTeam === 1 ? 'pessoa' : 'pessoas'}
                     </strong>
                   </div>
-                  <div>
+                  <div className={step < 3 ? "hidden" : undefined}>
                     <span className="block text-muted-foreground">Selecionados</span>
                     <strong
                       className={cn(
@@ -547,6 +487,140 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
 
           {review ? (
             <div className="space-y-4">
+              <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+                <h2 className="text-xl font-semibold">{needsTeam ? 'Vamos completar sua equipe' : issues.length ? 'Faltam alguns ajustes' : 'Revise antes de gerar'}</h2>
+                <p className="text-sm text-muted-foreground">Tina · Confira os pontos abaixo. A escala será gerada no planejamento e só será publicada com sua confirmação.</p>
+                <div className="grid grid-cols-3 gap-2 text-sm">
+                  <div><span className="block text-muted-foreground">Setores</span><strong>{answers.sectors.length}</strong></div>
+                  <div><span className="block text-muted-foreground">Turnos</span><strong>{answers.shifts.length}</strong></div>
+                  <div><span className="block text-muted-foreground">Equipe ativa</span><strong>{employees.filter(e => e.active && answers.employee_ids.includes(e.id)).length}</strong></div>
+                </div>
+                {needsTeam && <Button type="button" disabled={saving} onClick={() => void goToStep(3)}>Completar minha equipe</Button>}
+              </section>
+              <p className="text-xs text-muted-foreground">Ao confirmar, você vai direto para o planejamento para gerar sua escala.</p>
+
+              {(() => {
+                const feasibility = reviewFeasibility ?? diagnoseScaleFeasibility(answers, employees);
+                const ok = feasibility.isLikelyFeasible && issues.length === 0;
+                return (
+                  <div
+                    role="status"
+                    className={cn(
+                      'rounded-xl border p-4 space-y-2 text-xs',
+                      ok
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-950 dark:text-emerald-200'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-950 dark:text-amber-200',
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="flex items-center gap-1.5 text-sm">
+                        {ok ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                        )}
+                        {ok
+                          ? 'Configuração pronta para gerar'
+                          : 'O que precisamos ajustar'}
+                      </strong>
+                      <span className="font-mono text-[11px] opacity-90">
+                        Turnos necessários: {feasibility.weeklyDemandSlots}/sem · Capacidade: {feasibility.weeklyCapacitySlots}/sem
+                      </span>
+                    </div>
+                    <p className="text-[11px] opacity-80">
+                      Cada turno preenchido em um dia conta uma vez. A capacidade não é o número de funcionários.
+                    </p>
+                    {needsTeam && <p className="text-sm font-medium">Primeiro vincule sua equipe aos turnos. Seus horários e a cobertura serão preservados.</p>}
+                    {feasibility.findings.length > 0 && !needsTeam && (
+                      <ul className="space-y-2 pl-4 list-disc">
+                        {feasibility.findings.map((f) => (
+                          <li key={f.code} className="space-y-1.5">
+                            <span>{f.message}</span>
+                            {f.alternatives && f.alternatives.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {f.alternatives.map((alt) => (
+                                  <Button
+                                    key={alt.id}
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    className="h-auto py-1 px-2.5 text-[11px] whitespace-normal text-left"
+                                    title={alt.impact}
+                                    disabled={saving}
+                                    onClick={() => change(applyFeasibilityAlternative(answers, alt))}
+                                  >
+                                    <span>
+                                      <strong className="font-semibold">{alt.label}</strong>
+                                      <span className="block text-[10px] opacity-80 font-normal">{alt.impact}</span>
+                                    </span>
+                                  </Button>
+                                ))}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {!ok && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {answers.employee_ids.length > 0 && answers.shifts.length > 0 && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="default"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              try {
+                                const nextMonday = format(
+                                  startOfWeek(addDays(new Date(), 7), { weekStartsOn: 1 }),
+                                  'yyyy-MM-dd',
+                                );
+                                const report = optimizeScaleStrategically(nextMonday, {
+                                  answers,
+                                  employees: employees.map((e) => ({
+                                    id: e.id,
+                                    display_name: e.display_name,
+                                    active: e.active !== false,
+                                  })),
+                                  existing: [],
+                                  availability: [],
+                                  absences: [],
+                                  vacations: [],
+                                  timezone: 'America/Sao_Paulo',
+                                  setup_version: version,
+                                  rules: {
+                                    daily: answers.daily_minutes,
+                                    weekly: answers.weekly_minutes,
+                                    rest: Math.round((answers.union_cct?.min_interjourney_hours ?? 11) * 60),
+                                    pause: answers.union_cct?.min_intrajourney_minutes ?? 60,
+                                    weeklyRest: 1440,
+                                    restDay: 'flexible',
+                                  },
+                                });
+                                change(report.bestZeroHireScenario.recommendedContext.answers);
+                              } catch {
+                                // ignore if setup is still incomplete
+                              }
+                            }}
+                          >
+                            <Sparkles className="h-3.5 w-3.5 mr-1" />
+                            Reorganizar horários sem contratar
+                          </Button>
+                        )}
+                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => void goToStep(2)}>
+                          Ajustar Turnos e Cobertura (Etapa 3)
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => void goToStep(3)}>
+                          Ajustar Equipe e Folgas (Etapa 4)
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <details className="rounded-xl border border-border p-3 space-y-3">
+                <summary className="cursor-pointer text-sm font-medium">Ver horários, setores e detalhes da configuração</summary>
               {(() => {
                 const est = estimateMinimumTeamSize(answers);
                 const estBySector = new Map((est.bySector || []).map((s) => [s.sector, s]));
@@ -702,128 +776,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                   </>
                 );
               })()}
-              <p className="text-xs text-muted-foreground">Ao confirmar, você vai direto para o planejamento para gerar sua escala.</p>
-
-              {(() => {
-                const feasibility = reviewFeasibility ?? diagnoseScaleFeasibility(answers, employees);
-                const ok = feasibility.isLikelyFeasible && issues.length === 0;
-                return (
-                  <div
-                    role="status"
-                    className={cn(
-                      'rounded-xl border p-4 space-y-2 text-xs',
-                      ok
-                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-950 dark:text-emerald-200'
-                        : 'border-amber-500/40 bg-amber-500/10 text-amber-950 dark:text-amber-200',
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <strong className="flex items-center gap-1.5 text-sm">
-                        {ok ? (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                        ) : (
-                          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-                        )}
-                        {ok
-                          ? 'Diagnóstico 5x2: pronto para gerar a escala'
-                          : 'Diagnóstico 5x2: pontos para ajustar antes de gerar'}
-                      </strong>
-                      <span className="font-mono text-[11px] opacity-90">
-                        Demanda: {feasibility.weeklyDemandSlots} posto(s)/sem · Equipe: {feasibility.weeklyCapacitySlots} posto(s)/sem
-                      </span>
-                    </div>
-                    <p className="text-[11px] opacity-80">
-                      Cada "posto/sem" equivale a 1 turno preenchido em 1 dia da semana (soma de todos os turnos × dias abertos — não é o número de pessoas necessárias).
-                    </p>
-                    {needsTeam && <p className="text-sm font-medium">Primeiro vincule sua equipe aos turnos. Seus horários e a cobertura serão preservados.</p>}
-                    {feasibility.findings.length > 0 && !needsTeam && (
-                      <ul className="space-y-2 pl-4 list-disc">
-                        {feasibility.findings.map((f) => (
-                          <li key={f.code} className="space-y-1.5">
-                            <span>{f.message}</span>
-                            {f.alternatives && f.alternatives.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                                {f.alternatives.map((alt) => (
-                                  <Button
-                                    key={alt.id}
-                                    type="button"
-                                    size="sm"
-                                    variant="secondary"
-                                    className="h-auto py-1 px-2.5 text-[11px] whitespace-normal text-left"
-                                    title={alt.impact}
-                                    disabled={saving}
-                                    onClick={() => change(applyFeasibilityAlternative(answers, alt))}
-                                  >
-                                    <span>
-                                      <strong className="font-semibold">{alt.label}</strong>
-                                      <span className="block text-[10px] opacity-80 font-normal">{alt.impact}</span>
-                                    </span>
-                                  </Button>
-                                ))}
-                              </div>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {!ok && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {answers.employee_ids.length > 0 && answers.shifts.length > 0 && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="default"
-                            className="h-7 text-xs"
-                            onClick={() => {
-                              try {
-                                const nextMonday = format(
-                                  startOfWeek(addDays(new Date(), 7), { weekStartsOn: 1 }),
-                                  'yyyy-MM-dd',
-                                );
-                                const report = optimizeScaleStrategically(nextMonday, {
-                                  answers,
-                                  employees: employees.map((e) => ({
-                                    id: e.id,
-                                    display_name: e.display_name,
-                                    active: e.active !== false,
-                                  })),
-                                  existing: [],
-                                  availability: [],
-                                  absences: [],
-                                  vacations: [],
-                                  timezone: 'America/Sao_Paulo',
-                                  setup_version: version,
-                                  rules: {
-                                    daily: answers.daily_minutes,
-                                    weekly: answers.weekly_minutes,
-                                    rest: Math.round((answers.union_cct?.min_interjourney_hours ?? 11) * 60),
-                                    pause: answers.union_cct?.min_intrajourney_minutes ?? 60,
-                                    weeklyRest: 1440,
-                                    restDay: 'flexible',
-                                  },
-                                });
-                                change(report.bestZeroHireScenario.recommendedContext.answers);
-                              } catch {
-                                // ignore if setup is still incomplete
-                              }
-                            }}
-                          >
-                            <Sparkles className="h-3.5 w-3.5 mr-1" />
-                            Reorganizar horários sem contratar
-                          </Button>
-                        )}
-                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => void goToStep(2)}>
-                          Ajustar Turnos e Cobertura (Etapa 3)
-                        </Button>
-                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => void goToStep(3)}>
-                          Ajustar Equipe e Folgas (Etapa 4)
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
+              </details>
               {issues.map((i) => (
                 <p key={i} className="text-destructive text-sm">
                   {i}
@@ -859,6 +812,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                 </button>
               </div>
             )}
+            {step === 3 && !hasTeam && <p role="status" className="mb-2 text-sm text-muted-foreground">Selecione ou cadastre pelo menos um colaborador para continuar. Você pode salvar e sair a qualquer momento.</p>}
             <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <Button
                 variant="ghost"
@@ -877,7 +831,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                 <Button
                   size="sm"
                   className="sm:h-9"
-                  disabled={saving || (review && !needsTeam && issues.length > 0)}
+                  disabled={saving || (step === 3 && !hasTeam) || (review && !needsTeam && issues.length > 0)}
                   onClick={async () => {
                     if (review) {
                       if (needsTeam) { await goToStep(3); return; }
@@ -889,9 +843,9 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                 >
                   {review ? <Check className="h-4 w-4" /> : null}
                   {saving ? 'Salvando…' : review
-                    ? needsTeam ? 'Configurar minha equipe' : 'Confirmar e ir gerar escala'
+                    ? needsTeam ? 'Configurar minha equipe' : 'Ir para o planejamento'
                     : step === 3
-                    ? 'Ir para Etapa 5: Revisar'
+                    ? 'Revisar configuração'
                     : 'Confirmar e continuar'}
                 </Button>
               </div>
