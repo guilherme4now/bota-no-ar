@@ -441,7 +441,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
               />
             </div>
 
-            {!review && step >= 3 && (() => {
+            {!review && (() => {
               const est = estimateMinimumTeamSize(answers);
               const teamOk = est.selectedTeam >= est.recommendedMinTeam;
               const missing = Math.max(0, est.recommendedMinTeam - est.selectedTeam);
@@ -462,13 +462,13 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                       {formatEngineHoursMinutes(answers.weekly_minutes)}/sem · {formatMinutesLabel(answers.daily_minutes)}/dia
                     </strong>
                   </div>
-                  <div>
+                  <div className={step < 3 ? "hidden" : undefined}>
                     <span className="block text-muted-foreground">Equipe mín. estimada</span>
                     <strong className="font-semibold text-foreground tabular-nums">
                       {est.recommendedMinTeam} {est.recommendedMinTeam === 1 ? 'pessoa' : 'pessoas'}
                     </strong>
                   </div>
-                  <div>
+                  <div className={step < 3 ? "hidden" : undefined}>
                     <span className="block text-muted-foreground">Selecionados</span>
                     <strong
                       className={cn(
