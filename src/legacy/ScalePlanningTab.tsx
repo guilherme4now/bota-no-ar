@@ -351,8 +351,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
   // Geração semanal
   async function generateWeek() {
-    if (busy) return;
+    if (busy || applyingStrategy) return;
     const startedAt = performance.now();
+    setPreview(null);
+    setPreviewContext(null);
     setMonthlyProgress('Calculando escala semanal…');
     setCompletion(null);
     setDemo(null);
@@ -365,7 +367,16 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     try {
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 45000);
-      const data = await action({ action: 'generate', period_start: monday, variation }, controller.signal).finally(() => window.clearTimeout(timeout));
+      // Bound the UI wait even if the transport fails to propagate AbortSignal.
+      let rejectOnAbort: (() => void) | undefined;
+      const aborted = new Promise<never>((_, reject) => {
+        rejectOnAbort = () => reject(new DOMException('Calculation timed out', 'AbortError'));
+        controller.signal.addEventListener('abort', rejectOnAbort, { once: true });
+      });
+      const data = await Promise.race([action({ action: 'generate', period_start: monday, variation }, controller.signal), aborted]).finally(() => {
+        window.clearTimeout(timeout);
+        if (rejectOnAbort) controller.signal.removeEventListener('abort', rejectOnAbort);
+      });
       if (!data.summary?.assignments?.length) throw new Error(data.summary?.issues?.[0] || 'Nenhum turno gerado. Confira a equipe e a cobertura.');
       setPreview(data.summary);
       setPreviewContext(data.context);
