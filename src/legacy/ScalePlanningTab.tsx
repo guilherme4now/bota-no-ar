@@ -765,6 +765,31 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
       </div>
       </section>
+      {error && (
+        <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 space-y-2.5 text-sm">
+          <h4 className="font-semibold text-foreground">Não foi possível concluir o cálculo</h4>
+          <p className="text-destructive font-medium">{error}</p>
+          <Button type="button" variant="outline" size="sm" disabled={busy || applyingStrategy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>
+          {c.answers.employee_ids.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={busy || applyingStrategy}
+                onClick={() => runStrategicOptimization()}
+              >
+                <Sparkles className="size-3.5 mr-1.5" />
+                Reorganizar horários com a equipe atual
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                O sistema simula alternativas com a equipe cadastrada. Confira as regras e a cobertura antes de publicar.
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Visualização da Escala e Ações */}
       {preview && (() => {
         const activeStrategicScenario = strategicReport
@@ -1100,7 +1125,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       {!preview && !completion && <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><h4 className="font-semibold">{!teamReady ? 'Comece pela sua equipe' : !coverageReady ? 'Defina turnos e cobertura' : 'Escolha o período da escala'}</h4>
-          <p className="text-sm text-muted-foreground">{!teamReady ? 'Adicione ou selecione os funcionários ativos da unidade.' : !coverageReady ? 'Vincule os colaboradores aos turnos e informe quantas pessoas são necessárias.' : `${activeEmployees.length} funcionário(s) · ${c.answers.shifts.length} turno(s). Escolha o período abaixo.`}</p></div>
+          <p className="text-sm text-muted-foreground">{!teamReady ? 'Adicione ou selecione os funcionários ativos da unidade.' : !coverageReady ? 'Vincule os colaboradores aos turnos e informe quantas pessoas são necessárias.' : `${activeEmployees.length} funcionário(s) · ${c.answers.shifts.length} turno(s). Escolha o período na área de cálculo acima.`}</p></div>
           {!teamReady && onOpenTeam && <Button onClick={onOpenTeam}>Abrir equipe</Button>}
           {!teamReady && onOpenSetup && <Button variant="outline" onClick={onOpenSetup}>Selecionar equipe</Button>}
           {teamReady && !coverageReady && <Button onClick={() => c.answers.shifts.length ? setCoverage(true) : onOpenSetup?.()}>Configurar turnos e folgas</Button>}
@@ -1170,28 +1195,6 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </div>
       )}
 
-      {error && (
-        <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 space-y-2.5 text-sm">
-          <p className="text-destructive font-medium">{error}</p>
-          {c.answers.employee_ids.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                disabled={busy || applyingStrategy}
-                onClick={() => runStrategicOptimization()}
-              >
-                <Sparkles className="size-3.5 mr-1.5" />
-                Reorganizar horários com a equipe atual
-              </Button>
-              <span className="text-xs text-muted-foreground">
-                O sistema simula alternativas com a equipe cadastrada. Confira as regras e a cobertura antes de publicar.
-              </span>
-            </div>
-          )}
-        </div>
-      )}
       {!c.answers.coverage.length && (
         <p className="text-muted-foreground">Cobertura mínima e ideal ainda não definidas. Configure em 'Cobertura e equipe'.</p>
       )}
