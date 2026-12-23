@@ -441,9 +441,11 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     }
   }
 
+  const commitInFlight = useRef(false);
   async function commit() {
-    if (!preview || !confirmation) return;
+    if (commitInFlight.current || !preview || !confirmation) return;
     if (setupVersion !== query.data?.context.setup_version) { setError('A equipe ou a configuração mudou. Gere a escala novamente antes de confirmar.'); return; }
+    commitInFlight.current = true;
     setBusy(true);
     setError('');
     let completedWeeks = 0;
@@ -451,6 +453,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       if (planningMode === 'month' && monthlyPreview) {
         const latest = await query.refetch();
         if (!latest.data || latest.error) throw new Error('Não foi possível conferir o histórico antes de confirmar. Tente novamente.');
+        if (latest.data.context.setup_version !== setupVersion) throw new Error('A configuração mudou. Gere novamente antes de confirmar. Nenhuma semana foi confirmada nesta tentativa.');
         const historyRes = await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}&result_month=${selectedMonth}`);
         const history = await historyRes.json().catch(() => ({}));
         if (!historyRes.ok || !Array.isArray(history.data?.plans)) throw new Error('Não foi possível conferir as escalas do mês. Nenhuma semana foi confirmada nesta tentativa.');
@@ -503,6 +506,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       await qc.invalidateQueries({ queryKey: ['scale-results', companyId, unitId] });
       if (completedWeeks && confirmation === 'publish') onPublished();
     } finally {
+      commitInFlight.current = false;
       setBusy(false);
     }
   }
