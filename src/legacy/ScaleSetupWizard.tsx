@@ -41,7 +41,7 @@ export interface ScaleSetupWizardProps {
   companyName: string;
   initialMode?: 'visual' | 'chat';
   onClose: () => void;
-  onComplete: () => void;
+  onComplete: (calculate?: boolean) => void;
 }
 
 const STEP_LABELS = [
