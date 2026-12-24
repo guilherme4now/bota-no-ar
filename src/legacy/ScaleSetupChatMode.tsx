@@ -402,7 +402,7 @@ export default function ScaleSetupChatMode({
     if (!(await onSaveNow(updated, 3))) return;
     pushMessages(
       `Incluir todos ativos (${allIds.length} colaboradores)`,
-      `Show! Os **${allIds.length} colaboradores ativos** foram vinculados ao turno principal e salvos. Se quiser ajustar setores, horários por setor, folgas fixas ou regra de domingo 1×1 (CLT Art. 386), clique em **Ver no modo cards**; ou clique abaixo para **Confirmar e gerar escala 5x2**.`,
+      `Show! Os **${allIds.length} colaboradores ativos** foram vinculados ao turno principal e salvos. Se quiser ajustar setores, horários por setor, folgas fixas ou regra de domingo 1×1 (CLT Art. 386), clique em **Ver no modo cards**; ou clique abaixo para **Confirmar e ir ao planejamento**.`,
     );
     setStage('done');
   }
@@ -601,6 +601,27 @@ export default function ScaleSetupChatMode({
     if (!raw || saving || creatingTeam) return;
     setInput('');
 
+    // Treat calculation requests as commands, never as employee names or schedule answers.
+    const command = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (/\b(?:calcul\w*|ger\w*|mont\w*)\b.*\bescala\b/.test(command) && !/\b(?:nao|como|quando|por que)\b/.test(command)) {
+      const pending = completionIssues(answers);
+      if (pending.length || missingTeam) {
+        pushMessages(raw, pending[0] || 'Vincule sua equipe antes de calcular a escala.');
+        return;
+      }
+      setCreatingTeam(true);
+      try {
+        if (await onSaveNow(answers, 4, true)) {
+          onComplete();
+        } else {
+          pushMessages(raw, 'Não consegui confirmar a configuração. Tente novamente antes de calcular.');
+        }
+      } finally {
+        setCreatingTeam(false);
+      }
+      return;
+    }
+
     // Interpretação local inteligente (zero tokens, resposta instantânea com sensação natural de especialista).
     setCreatingTeam(true);
     try {
@@ -692,7 +713,7 @@ export default function ScaleSetupChatMode({
       return;
     }
 
-    pushMessages(raw, 'Tudo já está salvo! Clique em **Confirmar e gerar escala 5x2** ou alterne para o **Modo cards** se quiser revisar algum detalhe.');
+    pushMessages(raw, 'Para confirmar a configuração, clique em **Confirmar e gerar escala 5x2** ou alterne para o **Modo cards** se quiser revisar algum detalhe.');
   }
 
   const issues = completionIssues(answers);
