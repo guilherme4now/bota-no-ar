@@ -72,7 +72,7 @@ export default function ScalePlanPreview({
   const [selectedSector, setSelectedSector] = useState('all');
   const [selectedShiftId, setSelectedShiftId] = useState('all');
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
-  const [scheduleView, setScheduleView] = useState<'grid' | 'employee' | 'kanban'>(defaultViewMode);
+  const [scheduleView, setScheduleView] = useState<'grid' | 'employee' | 'kanban'>(isMonthly ? 'kanban' : defaultViewMode);
   const [gapTarget, setGapTarget] = useState<{date:string;shiftId:string} | null>(null);
   const [showUnionAudit, setShowUnionAudit] = useState(false);
   const [mobileDate, setMobileDate] = useState<string>(() => rawDates[0] || '');
@@ -764,7 +764,28 @@ export default function ScalePlanPreview({
 
       {scheduleView === 'kanban' && <section className="space-y-4 print:hidden rounded-2xl border border-border bg-card p-4 md:p-5" aria-label="Kanban de cobertura">
         <h3 className="text-lg font-semibold">Cobertura por dia</h3>
-        <p className="text-sm text-muted-foreground">Escolha um dia para ver os turnos que precisam de pessoas. A cobertura considera toda a equipe.</p>
+        <p className="text-sm text-muted-foreground">Selecione um dia para abrir os turnos e revisar a cobertura de toda a equipe.</p>
+        {isMonthly && <div className="space-y-4" aria-label="Visão mensal por semanas">
+          {Array.from(new Set(dates.map(date => format(startOfWeek(parseISO(date), {weekStartsOn:1}), 'yyyy-MM-dd')))).map((week, index) => (
+            <div key={week} className="rounded-2xl border border-border bg-muted/20 p-3 sm:p-4">
+              <h4 className="mb-3 text-base font-semibold">Semana {index + 1}</h4>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+                {dates.filter(date => format(startOfWeek(parseISO(date), {weekStartsOn:1}), 'yyyy-MM-dd') === week).map(date => {
+                  const closed = closedDate(c.answers, date);
+                  const rows = closed ? [] : summary.coverage.filter(row => row.date === date);
+                  const missing = rows.reduce((sum,row) => sum + Math.max(0,row.minimum-row.actual),0);
+                  const selected = date === (dates.includes(mobileDate) ? mobileDate : dates[0]);
+                  return <button key={date} type="button" aria-pressed={selected} onClick={() => setMobileDate(date)} className={cn('min-w-0 rounded-xl border bg-card p-3 text-left transition hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary', selected && 'border-primary ring-1 ring-primary')}>
+                    <span className="block text-sm font-medium text-muted-foreground">{['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][parseISO(date).getDay()]}</span>
+                    <strong className="block text-2xl font-semibold tabular-nums">{format(parseISO(date),'dd/MM')}</strong>
+                    <span className={cn('mt-2 block text-sm font-medium', missing ? 'text-destructive' : rows.length ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground')}>{closed ? 'Fechado' : !rows.length ? 'Sem cobertura' : missing ? `Faltam ${missing}` : 'Atendido'}</span>
+                    <span className="mt-1 block text-sm text-muted-foreground">{rows.length} turnos</span>
+                  </button>;
+                })}
+              </div>
+            </div>
+          ))}
+        </div>}
         <select aria-label="Dia do Kanban" className="admin-select w-full sm:w-auto" value={dates.includes(mobileDate) ? mobileDate : dates[0] || ''} onChange={e => setMobileDate(e.target.value)}>
           {dates.map(date => <option key={date} value={date}>{format(parseISO(date), 'dd/MM/yyyy')}</option>)}
         </select>
@@ -780,8 +801,8 @@ export default function ScalePlanPreview({
                 <h4 className="flex items-center justify-between gap-2 text-sm font-semibold"><span>{lane.title}</span><span className="rounded-full bg-background border px-2 py-0.5 tabular-nums">{items.length}</span></h4>
                 {!items.length && <p className="text-sm text-muted-foreground">Nenhum turno nesta coluna.</p>}
                 {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-xl border border-border bg-card p-4 space-y-2 shadow-sm">
-                  <strong className="block text-sm">{shift?.name || 'Turno'}</strong>
-                  <p className="text-xs text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
+                  <strong className="block text-base">{shift?.name || 'Turno'}</strong>
+                  <p className="text-sm text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
                   <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
                   {!locked && !published && lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca com a Tina</Button>}
                   {!locked && <Button size="sm" variant="outline" onClick={() => setScheduleView('grid')}>Editar na grade</Button>}

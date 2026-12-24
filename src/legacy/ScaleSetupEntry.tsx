@@ -10,7 +10,7 @@ export interface ScaleSetupEntryProps {
   companyId: string;
   unitId: string;
   companyName: string;
-  onComplete: () => void;
+  onComplete: (calculate?: boolean) => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   showLauncher?: boolean;
@@ -66,9 +66,9 @@ export default function ScaleSetupEntry({
             companyName={companyName}
             initialMode={preferredMode}
             onClose={() => setOpen(false)}
-            onComplete={() => {
+            onComplete={(calculate) => {
               setOpen(false);
-              onComplete();
+              onComplete(calculate);
             }}
           />
         </div>

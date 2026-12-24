@@ -25,7 +25,7 @@ interface ScaleSetupChatModeProps {
   onCreateEmployees: (names: string[]) => Promise<Array<string | null>>;
   onOpenCrmModal: () => void;
   onSwitchToVisual: () => void;
-  onComplete: () => void;
+  onComplete: (calculate?: boolean) => void;
 }
 
 type Stage = 'segment' | 'schedule' | 'workload' | 'period' | 'team' | 'done';
@@ -612,7 +612,7 @@ export default function ScaleSetupChatMode({
       setCreatingTeam(true);
       try {
         if (await onSaveNow(answers, 4, true)) {
-          onComplete();
+          onComplete(true);
         } else {
           pushMessages(raw, 'Não consegui confirmar a configuração. Tente novamente antes de calcular.');
         }
@@ -966,7 +966,7 @@ export default function ScaleSetupChatMode({
                 type="button"
                 disabled={saving || issues.length > 0 || missingTeam}
                 onClick={async () => {
-                  if (await onSaveNow(answers, 4, true)) onComplete();
+                  if (await onSaveNow(answers, 4, true)) onComplete(true);
                 }}
               >
                 <Check className="h-4 w-4 mr-1" /> Confirmar e gerar escala 5x2
