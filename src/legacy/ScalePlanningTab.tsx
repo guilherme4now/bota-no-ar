@@ -377,7 +377,12 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         window.clearTimeout(timeout);
         if (rejectOnAbort) controller.signal.removeEventListener('abort', rejectOnAbort);
       });
-      if (!data.summary?.assignments?.length) throw new Error(data.summary?.issues?.[0] || 'Nenhum turno gerado. Confira a equipe e a cobertura.');
+      if (!data.summary || !Array.isArray(data.summary.assignments)) throw new Error('O cálculo não retornou um diagnóstico válido. Tente novamente.');
+      // Keep the server's diagnostic, even when no legal assignment exists.
+      // An empty preview is never publishable or saveable.
+      if (!data.summary.assignments.length) {
+        setError(data.summary.issues?.join(' ') || 'Nenhum turno gerado. Revise a cobertura e as folgas na prévia abaixo.');
+      }
       setPreview(data.summary);
       setPreviewContext(data.context);
       setSetupVersion(data.setup_version);
@@ -456,7 +461,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
   const commitInFlight = useRef(false);
   async function commit() {
-    if (commitInFlight.current || !preview || !confirmation) return;
+    if (commitInFlight.current || !preview || !preview.assignments.length || !confirmation) return;
     if (setupVersion !== query.data?.context.setup_version) { setError('A equipe ou a configuração mudou. Gere a escala novamente antes de confirmar.'); return; }
     commitInFlight.current = true;
     setBusy(true);
@@ -816,7 +821,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
+                <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview || !preview.assignments.length} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
                 <Button disabled={!canPublish} onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
               </div>
             </div>
