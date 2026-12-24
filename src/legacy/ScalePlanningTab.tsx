@@ -428,7 +428,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       });
       if (controller.signal.aborted) return;
       if (!monthResult.allAssignments.some(a => monthResult.dates.includes(a.date))) {
-        throw new Error(monthResult.issues[0] || 'Nenhum turno pôde ser gerado. Confira os colaboradores ativos, os horários e a cobertura em Cobertura e equipe.');
+        setError(monthResult.issues[0] || 'Nenhum turno pôde ser gerado. Confira a cobertura e as folgas na prévia abaixo.');
       }
       const combinedSummary: PlanResult = {
         assignments: monthResult.allAssignments,
