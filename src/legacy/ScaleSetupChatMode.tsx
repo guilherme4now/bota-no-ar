@@ -759,7 +759,7 @@ export default function ScaleSetupChatMode({
 
       {/* Chat Body */}
       <div
-        className="flex min-h-[280px] max-h-[48dvh] flex-col gap-4 overflow-y-auto bg-background px-4 py-5 sm:min-h-[340px] sm:px-6"
+        className="flex min-h-[100px] max-h-[34dvh] flex-col gap-3 overflow-y-auto bg-background px-3 py-3 sm:px-5"
       >
         {messages.map((m) => {
           const isUser = m.role === 'user';
