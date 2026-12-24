@@ -164,8 +164,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       ...(signal ? { signal } : {}),
       body: JSON.stringify({ ...values, company_id: companyId, unit_id: unitId }),
     });
-    const body = await res.json();
-    if (!res.ok) throw new Error([body.error, ...(Array.isArray(body.issues) ? body.issues : [])].filter(Boolean).join(' '));
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body || body.error || body.data == null) {
+      throw new Error([body?.error, ...(Array.isArray(body?.issues) ? body.issues : [])].filter(Boolean).join(' ') || `Não foi possível confirmar a operação (HTTP ${res.status}). Confira o histórico antes de tentar novamente.`);
+    }
     return body.data;
   }
 
@@ -470,6 +472,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     setBusy(true);
     setError('');
     let completedWeeks = 0;
+    const commitStartedAt = performance.now();
     try {
       if (planningMode === 'month' && monthlyPreview) {
         const latest = await query.refetch();
@@ -527,6 +530,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       await qc.invalidateQueries({ queryKey: ['scale-results', companyId, unitId] });
       if (completedWeeks && confirmation === 'publish') onPublished();
     } finally {
+      console.info('[scale] commit elapsed ms', Math.round(performance.now() - commitStartedAt));
       commitInFlight.current = false;
       setBusy(false);
     }
