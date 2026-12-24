@@ -36,6 +36,8 @@ export interface ScalePlanningTabProps {
   onOpenAgenda?: () => void;
   onOpenResults?: (month: string) => void;
   active?: boolean;
+  autoCalculate?: boolean;
+  onAutoCalculateConsumed?: () => void;
 }
 
 // A date picker selects a calendar day, not necessarily a Monday. Keep the
@@ -46,7 +48,7 @@ function mondayForDate(value: string): string | null {
   return format(startOfWeek(date, { weekStartsOn: 1 }), 'yyyy-MM-dd');
 }
 
-export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpenSetup, onOpenTeam, onOpenAgenda, onOpenResults, active = true }: ScalePlanningTabProps) {
+export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpenSetup, onOpenTeam, onOpenAgenda, onOpenResults, active = true, autoCalculate = false, onAutoCalculateConsumed }: ScalePlanningTabProps) {
   const qc = useQueryClient();
   const queryKey = ['scale-planning', companyId, unitId];
   const [specialDates, setSpecialDates] = useState(false);
@@ -144,6 +146,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const query = useQuery<{ context: PlanningContext; plans: StoredPlan[] }>({
     queryKey,
     staleTime: 10000,
+    refetchOnMount: autoCalculate ? 'always' : true,
     retry: false,
     queryFn: async ({ signal }) => {
       const timeoutSignal = typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(15000) : undefined;
@@ -532,14 +535,36 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [syncedSetup, setSyncedSetup] = useState(false);
 
   useEffect(() => {
-    if (!query.data || syncedSetup) return;
+    if (!query.data || syncedSetup || (autoCalculate && query.isFetching)) return;
     const ans = query.data.context.answers;
     if (ans.planning_mode) setPlanningMode(ans.planning_mode);
     if (ans.planning_month && monthOptions.some(option => option.value === ans.planning_month)) setSelectedMonth(ans.planning_month);
     const configuredMonday = mondayForDate(ans.planning_week || '');
     if (configuredMonday) setMonday(configuredMonday);
     setSyncedSetup(true);
-  }, [query.data, syncedSetup]);
+  }, [query.data, syncedSetup, autoCalculate, query.isFetching]);
+
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoCalculate || autoStarted.current || !active || !syncedSetup || query.isFetching || !query.data || query.error || busy || applyingStrategy) return;
+    autoStarted.current = true;
+    onAutoCalculateConsumed?.();
+    const ctx = query.data.context;
+    const employees = ctx.employees.filter(e => e.active && ctx.answers.employee_ids.includes(e.id));
+    if (!employees.length || !ctx.answers.shifts.length || !ctx.answers.coverage.length || !completeCoverage(ctx.answers) || !employees.every(e => ctx.answers.employee_shifts[e.id]?.length)) {
+      setError('Complete a equipe e a cobertura antes de calcular.');
+      return;
+    }
+    if (planningMode === 'week') {
+      if (query.data.plans.some(p => p.period_start === monday)) {
+        setError('Já existe uma escala para esta semana. Abra a proposta existente antes de recalcular.');
+        return;
+      }
+      void generateWeek();
+    } else {
+      void generateMonth();
+    }
+  }, [autoCalculate, active, syncedSetup, query.isFetching, query.data, query.error, busy, applyingStrategy, planningMode, monday, selectedMonth]);
 
   if (query.isPending) return <p role="status">Preparando planejamento…</p>;
   if (query.error || !query.data) {

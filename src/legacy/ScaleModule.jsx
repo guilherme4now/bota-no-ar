@@ -112,6 +112,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const [showRules, setShowRules] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupHandoff, setSetupHandoff] = useState('');
+  const [calculationRequest, setCalculationRequest] = useState({ unit: '', sequence: 0 });
   useEffect(() => {
     if (!setupOpen && tab === 'planning' && setupHandoff === selectedUnit) {
       document.getElementById('scale-setup-handoff')?.scrollIntoView?.({ block: 'start' });
@@ -299,7 +300,7 @@ export default function ScaleModule({ activeOrg, initialSection }) {
       {error && <div className="auth-error" style={{ marginBottom: 12 }}>{error}</div>}
       {!selectedUnit && units && units.length === 0 && <p className="empty-state">Nenhuma empresa/unidade cadastrada. Clique em "+ Nova empresa / unidade" acima para começar.</p>}
       {selectedUnit && <>
-        <ScaleSetupEntry onPlan={() => setTab('planning')} showLauncher={tab === 'overview'} onImportTeam={() => setTab('crm')} key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupHandoff(selectedUnit); setSetupOpen(false); refreshData(); setTab('planning'); }} />
+        <ScaleSetupEntry onPlan={() => setTab('planning')} showLauncher={tab === 'overview'} onImportTeam={() => setTab('crm')} key={selectedUnit} companyId={companyId} unitId={selectedUnit} companyName={`${activeOrg?.companies?.name || 'Sua empresa'} · ${units?.find(u => u.id === selectedUnit)?.name || 'Unidade'}`} open={setupOpen} onOpenChange={setSetupOpen} onComplete={() => { setSetupHandoff(selectedUnit); setCalculationRequest(previous => ({ unit: selectedUnit, sequence: previous.sequence + 1 })); setSetupOpen(false); refreshData(); setTab('planning'); }} />
         <ModuleNavigation items={tabs} value={groupForTab(tab)} onSelect={setTab} label="Escala" />
         {groupForTab(tab) === 'planning' && (
           <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -342,8 +343,8 @@ export default function ScaleModule({ activeOrg, initialSection }) {
         )}
         {tab === 'crm' && <ScaleCrmTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} onContinue={() => setTab('planning')} />}
         {tab === 'chat' && <Suspense fallback={<p className="loading-text">Abrindo assistente…</p>}><AgentModule key={`${companyId}:${selectedUnit}`} activeOrg={activeOrg} unitId={selectedUnit} scaleOnly compact initialContext="escala" initialInput={scaleChatPrompt} /></Suspense>}
-        {tab === 'planning' && setupHandoff === selectedUnit && <div id="scale-setup-handoff" role="status" className="mb-4 rounded-xl border border-border bg-card p-4"><strong>Configuração salva</strong><p className="text-sm text-muted-foreground">Escolha o período e gere sua escala abaixo. Você poderá revisar antes de publicar.</p></div>}
-        {(tab === 'planning' || visitedPlanningUnit === selectedUnit) && <div hidden={tab !== 'planning'}><ScalePlanningTab active={tab === 'planning'} key={`${companyId}:${selectedUnit}`} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} onOpenTeam={() => setTab('crm')} onOpenAgenda={() => setTab('agenda')} onOpenResults={(month) => { setResultMonth(month); setTab('results'); }} /></div>}
+        {tab === 'planning' && setupHandoff === selectedUnit && <div id="scale-setup-handoff" role="status" className="mb-4 rounded-xl border border-border bg-card p-4"><strong>Configuração salva</strong><p className="text-sm text-muted-foreground">O cálculo usa o período configurado. Revise a proposta antes de salvar ou publicar.</p></div>}
+        {(tab === 'planning' || visitedPlanningUnit === selectedUnit) && <div hidden={tab !== 'planning'}><ScalePlanningTab active={tab === 'planning'} key={`${companyId}:${selectedUnit}:${calculationRequest.sequence}`} autoCalculate={calculationRequest.unit === selectedUnit} onAutoCalculateConsumed={() => setCalculationRequest(previous => ({ ...previous, unit: '' }))} companyId={companyId} unitId={selectedUnit} onPublished={refreshData} onOpenSetup={() => setSetupOpen(true)} onOpenTeam={() => setTab('crm')} onOpenAgenda={() => setTab('agenda')} onOpenResults={(month) => { setResultMonth(month); setTab('results'); }} /></div>}
         {tab === 'results' && <ScaleSavedResults key={`${companyId}:${selectedUnit}:${resultMonth || 'current'}`} companyId={companyId} unitId={selectedUnit} timezone={unitTimezone} initialMonth={resultMonth} onPlan={() => setTab('planning')} />}
         {tab === 'vacations' && <ScaleVacationsTab key={selectedUnit} companyId={companyId} unitId={selectedUnit} />}
 
