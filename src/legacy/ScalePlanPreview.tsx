@@ -298,7 +298,15 @@ export default function ScalePlanPreview({
       if (!assignmentAllowed(next,ctx) || approvedFullDayOff(c,source.employee_id,date) || vacationOnDate(c.vacations || [],source.employee_id,date)) continue;
       const rows = [...summary.assignments.filter(a=>a!==source),next];
       const after = analyzePlan(rows.filter(a=>weekSet.has(a.date)),week,ctx);
-      if (after.issues.some(issue=>!baseline.issues.includes(issue))) continue;
+      // Coverage messages change as a deficit shrinks; compare those numerically below.
+      const coverageMessages = (plan: typeof baseline) => new Set(plan.coverage
+        .filter(row => row.actual < row.minimum)
+        .map(row => `${row.date} · ${c.answers.shifts.find(sh => sh.id === row.shift_id)?.name}: faltam ${row.minimum-row.actual} pessoa(s) para a cobertura mínima.`));
+      const beforeCoverageMessages = coverageMessages(baseline);
+      const afterCoverageMessages = coverageMessages(after);
+      const beforeIssues = baseline.issues.filter(issue => !beforeCoverageMessages.has(issue));
+      const afterIssues = after.issues.filter(issue => !afterCoverageMessages.has(issue));
+      if (afterIssues.some(issue => afterIssues.filter(x => x === issue).length > beforeIssues.filter(x => x === issue).length)) continue;
       if ((after.warnings??[]).some(w=>!(baseline.warnings??[]).some(old=>old.message===w.message&&old.severity===w.severity))) continue;
       if (after.coverage.some(row=>Math.max(0,row.minimum-row.actual)>Math.max(0,row.minimum-(baseline.coverage.find(old=>old.date===row.date&&old.shift_id===row.shift_id)?.actual??0)))) continue;
       results.push({employeeId:source.employee_id,from:source.date,rows});
