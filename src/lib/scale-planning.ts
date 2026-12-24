@@ -103,6 +103,8 @@ export function assignmentAllowed(a:PlanAssignment,c:PlanningContext):boolean {
  if(c.absences.some(r=>r.requester_employee_id===a.employee_id&&r.requested_starts_at&&r.requested_ends_at&&overlap(a,{starts_at:r.requested_starts_at,ends_at:r.requested_ends_at})))return false;
  for(const s of c.existing.filter(s=>s.employee_id===a.employee_id&&s.status!=='cancelled')){if(overlap(a,s))return false;const gap=Date.parse(a.starts_at)>=Date.parse(s.ends_at)?(Date.parse(a.starts_at)-Date.parse(s.ends_at))/60000:(Date.parse(s.starts_at)-Date.parse(a.ends_at))/60000;if(gap<limits.minRestMinutes)return false;}
  // Availability uses Sunday=0. Split an overnight shift across both local dates.
+ // No recurring restrictions means there is nothing to check in local time.
+ if(!c.availability.some(r=>r.employee_id===a.employee_id))return true;
  for(let offset=0;offset<2;offset++){
   const date=format(addDays(parseISO(a.date),offset),'yyyy-MM-dd');const start=offset===0?formatInTimeZone(a.starts_at,c.timezone,'HH:mm'):'00:00';const end=offset===0&&formatInTimeZone(a.ends_at,c.timezone,'yyyy-MM-dd')!==a.date?'24:00':formatInTimeZone(a.ends_at,c.timezone,'HH:mm');
   if(offset===1&&formatInTimeZone(a.ends_at,c.timezone,'yyyy-MM-dd')===a.date)continue;
