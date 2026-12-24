@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import MealBreakPreview from './MealBreakPreview';
 import { format, parseISO, startOfWeek } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import { ShieldCheck, AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck, Sparkles, Users, Table2, CheckCircle2 } from 'lucide-react';
@@ -784,6 +785,8 @@ export default function ScalePlanPreview({
         })()}
       </section>}
 
+      <MealBreakPreview summary={summary} context={c} dates={rawDates} />
+      
       {/* Visão Completa Organizada por Colaborador (Entrada, Saída, Intervalo, Dias Trabalhados e Folgas) */}
       {scheduleView === 'employee' && (
         <div className="space-y-3" aria-label="Escala organizada por colaborador">
