@@ -337,17 +337,17 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
 
   return (
     <>
-      <header ref={headerRef} className="flex items-center justify-between gap-4 mb-4">
+      <header ref={headerRef} className="sticky top-0 z-30 flex items-center justify-between gap-2 mb-2 bg-background py-2 border-b border-border">
         <div>
-          <span className="module-kicker">{companyName}</span>
-          <h3>{review && mode === 'visual' ? 'Revise sua configuração' : 'Vamos configurar sua escala 5x2'}</h3>
+          <span className="module-kicker text-xs">{companyName}</span>
+          <h3 className="text-base font-semibold">{review && mode === 'visual' ? 'Revise sua configuração' : 'Vamos configurar sua escala 5x2'}</h3>
         </div>
         <Button variant="ghost" size="icon" aria-label="Salvar e sair" disabled={saving} onClick={() => void leave()}>
           <X />
         </Button>
       </header>
 
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium">{mode === 'visual' ? 'Configuração passo a passo' : 'Com a Tina'}</span>
           <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setMode(mode === 'visual' ? 'chat' : 'visual')}>
@@ -367,7 +367,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
       )}
 
       {mode === 'chat' ? (
-        <div className="pb-6">
+        <div className="pb-2">
           <ScaleSetupChatMode
             companyName={companyName}
             answers={answers}
