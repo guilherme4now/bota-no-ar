@@ -152,7 +152,7 @@ function PublicSite({ onAuth }) {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div className="public-shell">
-      <header className="public-header"><Brand /><nav className={menuOpen ? 'is-open' : ''} aria-label="Principal" onClick={() => setMenuOpen(false)}><a href="#modulos">Módulos</a><a href="#planos">Planos</a><a href="#depoimentos">Depoimentos</a><a href="#cobertura">Brasil</a></nav><div className="header-actions"><button className="header-login" onClick={() => onAuth('login')}>Entrar</button><button className="menu-toggle" aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Icon name={menuOpen ? 'x' : 'menu'} size={20} /></button></div></header>
+      <header className="public-header"><Brand /><nav className={menuOpen ? 'is-open' : ''} aria-label="Principal" onClick={() => setMenuOpen(false)}><a href="#modulos">Módulos</a><a href="#planos">Planos</a><a href="#depoimentos">Depoimentos</a><a href="#cobertura">Brasil</a></nav><div className="header-actions"><a className="header-login" href="/?auth=login">Entrar</a><button className="menu-toggle" aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Icon name={menuOpen ? 'x' : 'menu'} size={20} /></button></div></header>
       <main>
         <section className="public-hero">
           <div className="public-copy">
@@ -198,7 +198,7 @@ function PublicSite({ onAuth }) {
   );
 }
 
-function AuthPanel({ mode, onModeChange, onClose, plan }) {
+function AuthPanel({ mode, onModeChange, onClose, plan, standalone = false, onAuthenticated }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -224,8 +224,10 @@ function AuthPanel({ mode, onModeChange, onClose, plan }) {
         if (signupError) throw signupError;
         setMessage(data.session ? 'Conta criada.' : 'Conta criada. Verifique seu e-mail para continuar.');
       } else {
-        const { error: loginError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        const { data, error: loginError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
         if (loginError) throw loginError;
+        if (!data?.session) throw new Error('Authentication returned no session');
+        onAuthenticated(data.session);
       }
     } catch (caughtError) {
       const authMessage = caughtError?.message || '';
@@ -241,7 +243,28 @@ function AuthPanel({ mode, onModeChange, onClose, plan }) {
     } finally { setLoading(false); }
   }
 
-  return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}><DialogContent className="entry-dialog"><DialogHeader><span className="intro-kicker">{isRecovery ? 'Recupere seu acesso' : isSignup ? (plan === 'wallet' ? 'Comece com o Bolso' : plan === 'scale' ? 'Comece com a Escala' : plan === 'protege' ? 'Comece com o Protege' : 'Comece pelo Atentai') : 'Bem-vindo de volta'}</span><DialogTitle>{isRecovery ? 'Redefina sua senha.' : isSignup ? 'Crie sua conta.' : 'Entre na sua conta.'}</DialogTitle><DialogDescription>{isRecovery ? 'Enviaremos instruções de recuperação para o seu e-mail.' : isSignup ? 'Depois do cadastro, conheça seu assistente antes de conectar o WhatsApp.' : 'Acesse sua área privada com segurança.'}</DialogDescription></DialogHeader><form onSubmit={handleSubmit} className="auth-form"><label>E-mail<input type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="voce@empresa.com" /></label>{!isRecovery && <div className="auth-password-field"><label htmlFor="entry-password">Senha</label><div className="auth-password-input"><input id="entry-password" type={showPassword ? 'text' : 'password'} autoComplete={isSignup ? 'new-password' : 'current-password'} required minLength={isSignup ? 6 : undefined} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSignup ? 'Mínimo de 6 caracteres' : 'Sua senha'} /><button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}>{showPassword ? <EyeOff size={20} /> : <Eye size={20} />}</button></div></div>}{error && <div className="auth-error" role="alert">{error}</div>}{message && <div className="auth-message" role="status">{message}</div>}<Button type="submit" size="lg" disabled={loading}>{loading ? 'Aguarde...' : isRecovery ? 'Enviar instruções' : isSignup ? 'Criar conta' : 'Entrar'}</Button></form><div className="auth-links">{!isRecovery && !isSignup && <Button variant="link" onClick={() => onModeChange('recovery')}>Esqueci minha senha</Button>}{isRecovery && <Button variant="link" onClick={() => onModeChange('login')}>Voltar para entrar</Button>}{!isRecovery && <Button variant="link" onClick={() => onModeChange(isSignup ? 'login' : 'signup')}>{isSignup ? 'Já tenho uma conta' : 'Criar uma conta'}</Button>}</div></DialogContent></Dialog>;
+  const kicker = isRecovery ? 'Recupere seu acesso' : isSignup ? (plan === 'wallet' ? 'Comece com o Bolso' : plan === 'scale' ? 'Comece com a Escala' : plan === 'protege' ? 'Comece com o Protege' : 'Comece pelo Atentai') : 'Bem-vindo de volta';
+  const title = isRecovery ? 'Redefina sua senha.' : isSignup ? 'Crie sua conta.' : 'Entre na sua conta.';
+  const description = isRecovery ? 'Enviaremos instruções de recuperação para o seu e-mail.' : isSignup ? 'Depois do cadastro, conheça seu assistente antes de conectar o WhatsApp.' : 'Acesse sua área privada com segurança.';
+  const body = <><form onSubmit={handleSubmit} className="auth-form"><label>E-mail<input type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="voce@empresa.com" /></label>{!isRecovery && <div className="auth-password-field"><label htmlFor="entry-password">Senha</label><div className="auth-password-input"><input id="entry-password" type={showPassword ? 'text' : 'password'} autoComplete={isSignup ? 'new-password' : 'current-password'} required minLength={isSignup ? 6 : undefined} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSignup ? 'Mínimo de 6 caracteres' : 'Sua senha'} /><button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}>{showPassword ? <EyeOff size={20} /> : <Eye size={20} />}</button></div></div>}{error && <div className="auth-error" role="alert">{error}</div>}{message && <div className="auth-message" role="status">{message}</div>}<Button type="submit" size="lg" disabled={loading}>{loading ? 'Aguarde...' : isRecovery ? 'Enviar instruções' : isSignup ? 'Criar conta' : 'Entrar'}</Button></form><div className="auth-links">{!isRecovery && !isSignup && <Button variant="link" onClick={() => onModeChange('recovery')}>Esqueci minha senha</Button>}{isRecovery && <Button variant="link" onClick={() => onModeChange('login')}>Voltar para entrar</Button>}{!isRecovery && <Button variant="link" onClick={() => onModeChange(isSignup ? 'login' : 'signup')}>{isSignup ? 'Já tenho uma conta' : 'Criar uma conta'}</Button>}</div></>;
+
+  // Direct entry avoids relying on a portal/modal to reach authentication.
+  if (standalone) return (
+    <main className="auth-entry-page">
+      <Brand compact />
+      <section className="auth-card entry-dialog" aria-labelledby="auth-entry-title">
+        <div className="auth-heading">
+          <span className="intro-kicker">{kicker}</span>
+          <h1 id="auth-entry-title">{title}</h1>
+          <p>{description}</p>
+        </div>
+        {body}
+        <a className="auth-entry-back" href="/">Voltar ao início</a>
+      </section>
+    </main>
+  );
+
+  return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}><DialogContent className="entry-dialog"><DialogHeader><span className="intro-kicker">{kicker}</span><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>{body}</DialogContent></Dialog>;
 }
 
 export function Onboarding({ session, pendingPlan: initialPlan, onCreated, onInviteAccept, onSignOut }) {
@@ -454,13 +477,14 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
 
 function App() {
   const [session, setSession] = useState(undefined);
-  const [authMode, setAuthMode] = useState(null);
+  const [standaloneAuth, setStandaloneAuth] = useState(() => window.location.pathname === '/' && new URLSearchParams(window.location.search).get('auth') === 'login');
+  const [authMode, setAuthMode] = useState(() => standaloneAuth ? 'login' : null);
   const [pendingPlan, setPendingPlan] = useState(null);
   const [recovering, setRecovering] = useState(false);
 
   useEffect(() => {
     let mounted = true;
-    supabase.auth.getSession().then(({ data }) => { if (mounted) setSession(data.session); });
+    supabase.auth.getSession().then(({ data }) => { if (mounted) setSession(data.session); }).catch(() => { if (mounted) setSession((current) => current === undefined ? null : current); });
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
       if (event === 'PASSWORD_RECOVERY') setRecovering(true);
@@ -469,6 +493,15 @@ function App() {
     });
     return () => { mounted = false; listener.subscription.unsubscribe(); };
   }, []);
+
+  useEffect(() => {
+    if (!session || !standaloneAuth) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('auth');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    setStandaloneAuth(false);
+    setAuthMode(null);
+  }, [session, standaloneAuth]);
 
   async function handleSignOut() {
     try {
@@ -484,7 +517,8 @@ function App() {
   if (window.location.pathname === '/termos') return <TermsPage />;
   if (session === undefined) return <div className="loading-screen"><Brand compact /><p>Preparando seu espaço...</p></div>;
   if (session && recovering) return <PasswordUpdateScreen onDone={() => setRecovering(false)} />;
-  return <>{session ? <Suspense fallback={<div className="loading-screen"><Brand compact /><p>Carregando...</p></div>}><PrivateDashboard key={session.user.id} session={session} onSignOut={handleSignOut} pendingPlan={validOnboardingPlan(session.user.user_metadata?.onboarding_plan)} /></Suspense> : <><PublicSite onAuth={(mode, p) => { setAuthMode(mode); setPendingPlan(validOnboardingPlan(p)); }} />{authMode && <AuthPanel mode={authMode} onModeChange={setAuthMode} onClose={() => setAuthMode(null)} plan={pendingPlan} />}</>}</>;
+  if (!session && standaloneAuth) return <AuthPanel mode={authMode || 'login'} onModeChange={setAuthMode} plan={pendingPlan} standalone onAuthenticated={setSession} />;
+  return <>{session ? <Suspense fallback={<div className="loading-screen"><Brand compact /><p>Carregando...</p></div>}><PrivateDashboard key={session.user.id} session={session} onSignOut={handleSignOut} pendingPlan={validOnboardingPlan(session.user.user_metadata?.onboarding_plan)} /></Suspense> : <><PublicSite onAuth={(mode, p) => { setAuthMode(mode); setPendingPlan(validOnboardingPlan(p)); }} />{authMode && <AuthPanel mode={authMode} onModeChange={setAuthMode} onClose={() => setAuthMode(null)} plan={pendingPlan} onAuthenticated={setSession} />}</>}</>;
 }
 
 export default App;

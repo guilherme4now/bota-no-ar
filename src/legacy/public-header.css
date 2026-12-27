@@ -139,3 +139,12 @@
   .public-scale-preview { margin-top: 26px; }
   .wa2 { margin: 50px auto; gap: 24px; }
 }
+
+/* Entrar is a real link so the dedicated form remains reachable without a modal. */
+.public-header a.header-login { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; cursor: pointer; }
+.auth-entry-page { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 24px 14px; background: var(--background); color: var(--foreground); }
+.auth-entry-page .auth-card { width: min(100%, 440px); max-width: 100%; max-height: none; overflow: visible; }
+.auth-entry-page .auth-heading h1 { margin: 8px 0; color: var(--foreground); font-size: clamp(23px, 5vw, 28px); line-height: 1.25; font-weight: 700; }
+.auth-entry-page .auth-entry-back { display: flex; justify-content: center; align-items: center; min-height: 44px; margin-top: 12px; color: var(--primary); font-size: 13px; text-decoration: none; }
+.auth-entry-page .auth-entry-back:hover { text-decoration: underline; }
+.auth-entry-page .auth-entry-back:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
