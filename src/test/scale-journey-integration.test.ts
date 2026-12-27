@@ -72,6 +72,28 @@ describe('Jornada 5x2: API real com persistência simulada',()=>{
   expect((await request('publish',publishPayload)).status).toBe(400);
   expect(adminRpc).toHaveBeenCalledTimes(2);
  });
+ it('generates and saves an understaffed weekly draft but refuses publication',async()=>{
+  const {request,state}=fixture();
+  state['scale_setup_configs']={status:'completed',version:3,answers:{...answers,coverage:answers.coverage.map(r=>({...r,minimum:3,ideal:3}))}};
+  const generated=await request('generate');
+  expect(generated.status).toBe(200);
+  const {data}=await generated.json();
+  const rows:PlanAssignment[]=data.summary.assignments;
+  expect(rows).toHaveLength(10);
+  expect(data.summary.coverage_percent).toBe(67);
+  expect(data.summary.issues).toHaveLength(5);
+  expect(data.summary.issues).toEqual(data.summary.coverage_issues);
+  expect(adminRpc).not.toHaveBeenCalled();
+  const payload={setup_version:3,assignments:rows};
+  adminRpc.mockResolvedValueOnce({data:PLAN,error:null});
+  expect((await request('save',payload)).status).toBe(200);
+  expect(adminRpc).toHaveBeenLastCalledWith('commit_scale_week',expect.objectContaining({p_publish:false}));
+  state['scale_weekly_plans']=[{id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null}];
+  const res=await request('publish',{...payload,plan_id:PLAN,version:1});
+  expect(res.status).toBe(400);
+  expect((await res.json()).error).toContain('Resolva os conflitos');
+  expect(adminRpc).toHaveBeenCalledTimes(1);
+ });
  it('blocks new drafts and publication without the identity of an existing proposal, and refuses duplicates',async()=>{
   const {request,state}=fixture();
   const generated=await request('generate');

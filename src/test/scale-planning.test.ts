@@ -1,12 +1,40 @@
 import {describe,it,expect} from 'vitest';
 import {setupAnswersSchema} from '../lib/scale-setup';
 import {analyzePlan,employeeEffectiveLimits,makeAssignment,weekDates,type PlanningContext} from '../lib/scale-planning';
-import {generatePlan} from '../lib/scale-generator';
+import {generatePlan,generatePlanWithCoverageFallback} from '../lib/scale-generator';
 const employee='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
 function context():PlanningContext {return {answers:setupAnswersSchema.parse({sectors:['Operação'],shifts:[{id:shift,name:'Comercial',sector:'Operação',start:'08:00',end:'17:00',pause:60}],employee_ids:[employee],employee_shifts:{[employee]:[shift]},coverage:[0,1,2,3,4].map(day=>({day,shift_id:shift,minimum:1,ideal:1}))}),employees:[{id:employee,display_name:'Aline',active:true}],existing:[],availability:[],absences:[],timezone:'America/Sao_Paulo',setup_version:1,rules:{daily:480,weekly:2400,rest:660,pause:60,weeklyRest:1440,restDay:'flexible'}};}
 describe('5x2 planning',()=>{
  it('generates exactly five workdays and two rest days',()=>{const result=generatePlan('2026-11-23',context());expect(result.assignments).toHaveLength(5);expect(result.preferences[0]?.off).toEqual([5,6]);expect(result.issues).toEqual([]);});
  it('does not create a sixth workday to satisfy seven-day minimum coverage',()=>{const c=context();c.answers.operating_days=[0,1,2,3,4,5,6];c.answers.coverage=weekDates('2026-11-23').map((_,day)=>({day,shift_id:shift,minimum:1,ideal:1}));expect(()=>generatePlan('2026-11-23',c)).toThrow('Não há uma solução');});
+ it('returns an unpublishable coverage proposal without sacrificing the 5x2 or fixed days off',()=>{
+  const c=context();c.answers.operating_days=[0,1,2,3,4,5,6];c.answers.coverage=weekDates('2026-11-23').map((_,day)=>({day,shift_id:shift,minimum:1,ideal:1}));c.answers.rest_mode='fixed';c.answers.fixed_rest_days[employee]=[5,6];
+  const r=generatePlanWithCoverageFallback('2026-11-23',c);
+  expect(r.assignments).toHaveLength(5);expect(r.total_minutes).toBe(2400);expect(r.preferences[0]?.off).toEqual([5,6]);
+  expect(r.coverage_percent).toBe(71);expect(r.coverage_issues).toHaveLength(2);expect(r.issues).toEqual(r.coverage_issues);
+  expect(r.coverage.filter(row=>row.actual<row.minimum).map(row=>row.date)).toEqual(['2026-11-28','2026-11-29']);
+  expect(c.answers.coverage.every(row=>row.minimum===1)).toBe(true);
+ });
+ it('reports unmet hourly coverage even when every shift meets its headcount',()=>{
+  const c=context();c.answers.period_demands=[{day:0,start:'08:00',end:'10:00',minimum:2,ideal:2,sector:'Operação'}];
+  expect(()=>generatePlan('2026-11-23',c)).toThrow();
+  const r=generatePlanWithCoverageFallback('2026-11-23',c);
+  expect(r.assignments).toHaveLength(5);expect(r.coverage_percent).toBe(100);
+  expect(r.coverage_issues?.length).toBeGreaterThan(0);expect(r.issues).toEqual(r.coverage_issues);
+ });
+ it('retains all mandatory rules even for the coverage fallback',()=>{
+  const c=context();c.rules.weekly=60;
+  expect(()=>generatePlanWithCoverageFallback('2026-11-23',c)).toThrow();
+  const missing=context();missing.answers.employee_shifts[employee]=[];
+  expect(()=>generatePlanWithCoverageFallback('2026-11-23',missing)).toThrow('Vincule');
+  const rest=context();rest.answers.rest_mode='fixed';rest.answers.fixed_rest_days[employee]=[5];
+  expect(()=>generatePlanWithCoverageFallback('2026-11-23',rest)).toThrow('Confirme as folgas fixas');
+ });
+ it('uses the ordinary strict result whenever coverage is feasible',()=>{
+  const r=generatePlanWithCoverageFallback('2026-11-23',context());
+  expect(r).toEqual(generatePlan('2026-11-23',context()));
+  expect(r.coverage_issues).toBeUndefined();
+ });
  it('does not turn three preferred alternatives into three weekly days off',()=>{const c=context();c.answers.preferences[employee]={days:[0,1,2],mode:'alternatives',start:null,end:null};const r=generatePlan('2026-11-23',c);expect(r.assignments).toHaveLength(5);expect(r.preferences[0]?.met).toBe(false);});
  it('honors approved unavailability instead of minimum coverage',()=>{const c=context();c.absences=[{requester_employee_id:employee,request_type:'unavailability',requested_starts_at:'2026-11-23T00:00:00Z',requested_ends_at:'2026-11-24T03:00:00Z'}];expect(()=>generatePlan('2026-11-23',c)).toThrow();});
  it('subtracts a stated break from the weekly hours',()=>{const r=generatePlan('2026-11-23',context());expect(r.total_minutes).toBe(2400);});

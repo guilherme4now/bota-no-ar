@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { addDays, format, parseISO, endOfMonth, startOfWeek } from 'date-fns';
 import { completionIssues, setupAnswersSchema, type SetupAnswers } from '../../../lib/scale-setup';
 import { analyzePlan, assignmentSchema, completeCoverage, coverageSchema, weekDates, type PlanningContext } from '../../../lib/scale-planning';
-import { generatePlan } from '../../../lib/scale-generator';
+import { generatePlanWithCoverageFallback } from '../../../lib/scale-generator';
 import { restConfigurationIssues } from '../../../lib/scale-rest';
 import { specialDateIssues } from '../../../lib/scale-special-dates';
 import { publicationCompatibilityIssues } from '../../../lib/scale-publication';
@@ -79,7 +79,7 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   }
   if(!body.period_start)throw new Error('Selecione a semana.');weekDates(body.period_start);
   if(!c.answers.coverage.length)throw new Error('Configure a cobertura mínima e ideal antes de gerar.');
-  if(body.action==='generate')return Response.json({data:{summary:generatePlan(body.period_start,c,body.variation,body.week_index),context:c,setup_version:c.setup_version}});
+  if(body.action==='generate')return Response.json({data:{summary:generatePlanWithCoverageFallback(body.period_start,c,body.variation,body.week_index),context:c,setup_version:c.setup_version}});
   if(body.setup_version!==c.setup_version)throw new Error('A configuração mudou. Gere uma nova prévia.');
   const assignments=body.assignments;if(!assignments)throw new Error('Prévia ausente.');
   // Check the exact week, not merely an optional client-provided identity.

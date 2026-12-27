@@ -3,6 +3,7 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { formatInTimeZone } from 'date-fns-tz';
 import { createScaleDemoContext } from '../lib/scale-demo';
+import { analyzePlan } from '../lib/scale-planning';
 import { generateMonthlyPlan } from '../lib/scale-monthly';
 import ScalePlanningTab from '../legacy/ScalePlanningTab';
 import { apiFetch } from '../legacy/lib/api';
@@ -111,6 +112,27 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(await screen.findByRole('button', { name: 'Salvar Proposta' })).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Gerar outra sugestão' }) as HTMLButtonElement).disabled).toBe(false);
     expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
+    client.clear();
+  }, 30_000);
+  it('shows the understaffed weekly proposal, allows saving and blocks publication', async () => {
+    const context = createScaleDemoContext();
+    context.answers.planning_mode = 'week';
+    context.answers.planning_week = '2026-12-21';
+    const complete = generateMonthlyPlan('2026-12', context, 0).weeklySummaries['2026-12-21']!;
+    context.answers.coverage = context.answers.coverage.map(row => ({...row, minimum: 20, ideal: 20}));
+    const summary = analyzePlan(complete.assignments, '2026-12-21', context);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
+    vi.mocked(apiFetch).mockImplementation(async (_url, init) => new Response(JSON.stringify({
+      data: init?.method === 'POST' ? { summary, context, setup_version: context.setup_version } : { context, plans: [] },
+    }), {status: 200}));
+    const published = vi.fn();
+    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={published} /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar Sugestão Semanal' }));
+    expect(await screen.findByText('Proposta com cobertura pendente.')).toBeTruthy();
+    expect((screen.getByRole('button', {name: 'Salvar Proposta'}) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', {name: 'Publicar Escala'}) as HTMLButtonElement).disabled).toBe(true);
+    expect(published).not.toHaveBeenCalled();
     client.clear();
   }, 30_000);
   it('normaliza qualquer dia para segunda, preserva a semana ao limpar e não envia data inválida', async () => {

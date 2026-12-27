@@ -640,6 +640,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const strategyNeedsApply = Boolean(strategicReport && (strategicReport.scenarios.find(sc => sc.id === selectedScenarioId) || strategicReport.bestZeroHireScenario).requiresScheduleChange);
   const blockingMessages = preview ? [...new Set([...preview.issues, ...publicationIssues, ...(preview.warnings ?? []).filter(w => w.severity === 'block').map(w => w.message)])] : [];
   const blockerCount = blockingMessages.length;
+  const missingCoverageSlots = preview?.coverage.reduce((total,row)=>total+Math.max(0,row.minimum-row.actual),0) ?? 0;
   const hasCriticalWarning = preview?.warnings?.some(w => w.severity === 'block') ?? false;
   const canPublish = Boolean(preview && !publishedView && !busy && !applyingStrategy && !stalePreview && !strategyNeedsApply && !blockerCount && !hasCriticalWarning && preview.assignments.length > 0);
   void effectiveMode;
@@ -854,6 +855,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 <Button disabled={!canPublish} onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
               </div>
             </div>
+            {!publishedView && (missingCoverageSlots > 0 || (preview.coverage_issues?.length ?? 0) > 0) && <p role="status" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-foreground"><strong>Proposta com cobertura pendente.</strong> {missingCoverageSlots > 0 ? `${missingCoverageSlots} alocação(ões) mínima(s) em aberto. Confira os postos em vermelho.` : 'Confira as faixas horárias com cobertura insuficiente.'} Revise as pendências antes de publicar.</p>}
             {blockerCount > 0 && <details className="text-sm text-destructive"><summary className="cursor-pointer font-medium">Ver {blockerCount} pendência(s)</summary><ul className="list-disc pl-5 mt-2 space-y-1">{blockingMessages.map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
             {onOpenTeam && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onOpenTeam}>Conferir equipe</Button>}
             {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>}

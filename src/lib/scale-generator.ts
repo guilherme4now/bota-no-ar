@@ -7,7 +7,23 @@ import { fixedRestDays, restConfigurationIssues } from './scale-rest';
 import { detectUnitRuleConflicts, assignmentCovers } from './scale-unit-rules';
 import { closedDate, coverageForDate, specialDateIssues } from './scale-special-dates';
 import { analyzePlan, assignmentAllowed, employeeEffectiveLimits, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
+// Only coverage demand can be relaxed for an unpublishable draft; all staffing and
+// scheduling constraints are identical in both modes.
+class InfeasiblePlanError extends Error {}
+
 export function generatePlan(monday:string,c:PlanningContext,variation=0,weekIndex=0):PlanResult {
+ return solvePlan(monday,c,variation,weekIndex,false);
+}
+
+export function generatePlanWithCoverageFallback(monday:string,c:PlanningContext,variation=0,weekIndex=0):PlanResult {
+ try {return solvePlan(monday,c,variation,weekIndex,false);}
+ catch(error){
+  if(!(error instanceof InfeasiblePlanError))throw error;
+  return solvePlan(monday,c,variation,weekIndex,true);
+ }
+}
+
+function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:number,allowCoverageShortfall:boolean):PlanResult {
  const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  if(!employees.length)throw new Error('Selecione colaboradores ativos na configuração.');
  if(employees.length>40||c.answers.shifts.length>16)throw new Error('Gere por unidade com até 40 colaboradores e 16 turnos.');
@@ -19,7 +35,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
  const sundayMaxWeeks=c.answers.union_cct?.sunday_rotation_max_weeks??3;
  const candidates=new Map<string,PlanAssignment>();
  const shiftById=new Map(c.answers.shifts.map(s=>[s.id,s]));
- for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
+ for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};if(allowCoverageShortfall&&r.minimum>0)model.variables[`short_${key}`]={[key]:1,score:-1000000};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
  for(const e of employees){
   const limits=employeeEffectiveLimits(e.id,dates,c,weekIndex);const targetWorkdays=limits.requiredWorkdays;const maxWeeklyMinutes=limits.maxWeeklyMinutes;
   model.constraints[`week_${e.id}`]=limits.flexibleWorkdays?{max:targetWorkdays}:{equal:targetWorkdays};model.constraints[`hours_${e.id}`]={max:maxWeeklyMinutes};
@@ -68,7 +84,7 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
    for(const [idx,slice]of slices.entries()){
     if(slice.minimum<=0&&slice.ideal<=0)continue;
     const pKey=`pslot_${day}_${idx}`;
-    if(slice.minimum>0)model.constraints[pKey]={min:slice.minimum};
+    if(slice.minimum>0){model.constraints[pKey]={min:slice.minimum};if(allowCoverageShortfall)model.variables[`short_${pKey}`]={[pKey]:1,score:-1000000};}
     if(slice.ideal>slice.minimum){
      model.constraints[`ideal_${pKey}`]={max:slice.ideal};
      model.constraints[`linked_${pKey}`]={max:0};
@@ -145,7 +161,12 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
   const ruleConflicts=[...detectRuleConflicts(c.answers,c.rules),...detectUnitRuleConflicts(c.answers.unit_rules,c.answers.shifts,c.answers.employee_shifts,new Map(employees.map(e=>[e.id,e.display_name])))];
   const diagnosis=diagnoseScaleFeasibility(c.answers,employees,{dailyLimitMinutes:c.rules.daily,weeklyLimitMinutes:c.rules.weekly,minBreakAbove6h:c.rules.pause,strictShiftLinks:true});
   const detail=[...ruleConflicts,...diagnosis.findings.filter(f=>f.severity==='error').map(f=>f.message)].slice(0,2).join(' ');
-  throw new Error(detail?`Não há uma solução 5x2 com estas regras. ${detail} Nenhum turno foi criado.`:'Não há uma solução 5x2 com estas regras. Revise cobertura, equipe, turnos, folgas e indisponibilidades. Nenhum turno foi criado.');
+  throw new InfeasiblePlanError(detail?`Não há uma solução 5x2 com estas regras. ${detail} Nenhum turno foi criado.`:'Não há uma solução 5x2 com estas regras. Revise cobertura, equipe, turnos, folgas e indisponibilidades. Nenhum turno foi criado.');
  }
- const rows=entries.filter(([key])=>Number(solved[key])>0.5).map(([,a])=>a);const summary=analyzePlan(rows,monday,c,weekIndex);if(summary.issues.length)throw new Error(`Não foi possível gerar uma escala válida: ${summary.issues.join(' ')}`);return summary;
+ const rows=entries.filter(([key])=>Number(solved[key])>0.5).map(([,a])=>a);const summary=analyzePlan(rows,monday,c,weekIndex);
+ const coverageIssues=new Set(summary.coverage_issues??[]);
+ const nonCoverageIssues=summary.issues.filter(issue=>!coverageIssues.has(issue));
+ if(nonCoverageIssues.length)throw new Error(`Não foi possível gerar uma escala válida: ${summary.issues.join(' ')}`);
+ if(!allowCoverageShortfall&&summary.issues.length)throw new InfeasiblePlanError(`Não foi possível gerar uma escala válida: ${summary.issues.join(' ')}`);
+ return summary;
 }
