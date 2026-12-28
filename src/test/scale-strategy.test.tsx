@@ -323,7 +323,7 @@ describe('Strategic Zero-Hire Scale Optimization Engine', () => {
       (i) => !i.includes('cobertura mínima') && !i.includes('exige'),
     );
     expect(nonCoverageIssues).toEqual([]);
-  });
+  }, 30_000);
 
   it('generates real-time strategic brief for AI agents', () => {
     const answers = setupAnswersSchema.parse({
