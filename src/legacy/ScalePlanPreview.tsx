@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { format, parseISO, startOfWeek } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import { ShieldCheck, AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck, Sparkles, Users, Table2, CheckCircle2 } from 'lucide-react';
@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { cn } from '@/lib/utils';
 import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-setup';
 import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
-import { closedDate, coverageForDate } from '@/lib/scale-special-dates';
+import { closedDate } from '@/lib/scale-special-dates';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { analyzePlan, assignmentAllowed, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
@@ -72,7 +72,7 @@ export default function ScalePlanPreview({
   const [selectedSector, setSelectedSector] = useState('all');
   const [selectedShiftId, setSelectedShiftId] = useState('all');
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
-  const [scheduleView, setScheduleView] = useState<'grid' | 'employee' | 'kanban'>(isMonthly ? 'kanban' : defaultViewMode);
+  const [scheduleView, setScheduleView] = useState<'grid' | 'employee' | 'kanban'>(defaultViewMode);
   const [gapTarget, setGapTarget] = useState<{date:string;shiftId:string} | null>(null);
   const [showUnionAudit, setShowUnionAudit] = useState(false);
   const [mobileDate, setMobileDate] = useState<string>(() => rawDates[0] || '');
@@ -102,6 +102,33 @@ export default function ScalePlanPreview({
     if (dayView === 'holidays') return specialDateSet.has(d);
     return true;
   });
+
+  const activeDay = dates.includes(mobileDate) ? mobileDate : dates[0] || '';
+  const weekOf = (date: string) => format(startOfWeek(parseISO(date), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  const visibleWeeks = [...new Set(dates.map(weekOf))];
+  const activeWeek = activeDay ? weekOf(activeDay) : '';
+  const gridDates = isMonthly ? dates.filter(date => weekOf(date) === activeWeek) : dates;
+  const gridDateSet = new Set(gridDates);
+  const gridAnchor = useRef<HTMLDivElement>(null);
+  const jumpToGrid = useRef(false);
+  useEffect(() => {
+    if (scheduleView === 'grid' && jumpToGrid.current) {
+      jumpToGrid.current = false;
+      gridAnchor.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    }
+  }, [scheduleView]);
+  const dayCoverage = (date: string) => summary.coverage.filter(row => {
+    if (row.date !== date || closedDate(c.answers, date)) return false;
+    const shift = c.answers.shifts.find(sh => sh.id === row.shift_id);
+    return (selectedShiftId === 'all' || row.shift_id === selectedShiftId)
+      && (selectedSector === 'all' || shift?.sector.toLowerCase() === selectedSector.toLowerCase());
+  });
+  const isClosedDay = (date: string) => Boolean(closedDate(c.answers, date)) ||
+    !c.answers.operating_days.includes((parseISO(date).getDay() + 6) % 7);
+  const coverageLabel = (date: string, rows: PlanResult['coverage']) => {
+    const missing = rows.reduce((total, row) => total + Math.max(0, row.minimum - row.actual), 0);
+    return { missing, label: missing > 0 ? `Faltam ${missing}` : rows.length > 0 ? 'Atendido' : isClosedDay(date) ? 'Fechado' : 'Sem dados neste filtro' };
+  };
 
   // Colaboradores da configuração
   const allEmployees = c.employees.filter((e) => e.active && c.answers.employee_ids.includes(e.id));
@@ -268,7 +295,7 @@ export default function ScalePlanPreview({
     }
   }
   const displayIssues = Array.from(new Set([...summary.issues, ...periodDemandIssues]));
-  const distributionExplanation = explainPlanDistribution(summary, c, rawDates, strategicChanges);
+  const distributionExplanation = explainPlanDistribution(summary, c, rawDates, strategicChanges, unionAudit);
   const filteredEmployeeIds = new Set(employees.map((e) => e.id));
   const employeeSheets = buildEmployeeScheduleSheets(summary.assignments, dates, c).filter((s) =>
     filteredEmployeeIds.has(s.employeeId),
@@ -316,7 +343,7 @@ export default function ScalePlanPreview({
   }, [gapTarget, locked, published, c, summary]);
 
   return (
-    <div className="space-y-6 scale-print-area">
+    <div className="space-y-4 scale-print-area">
       {/* Cabeçalho exclusivo para impressão em paisagem */}
       <div className="hidden print:block border-b border-black pb-2 mb-3">
         <h2 className="text-base font-bold">
@@ -330,6 +357,19 @@ export default function ScalePlanPreview({
       <div className="sticky top-0 z-30 bg-background/95 backdrop-blur py-2 print:hidden flex flex-wrap items-center justify-between gap-2 border-b border-border">
         <span className="font-semibold text-sm">Visualização da escala</span>
           <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
+            <button
+              type="button"
+              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                scheduleView === 'grid'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Table2 className="size-3.5" />
+              Grade por Dia
+            </button>
             <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
             <button
               type="button"
@@ -344,27 +384,14 @@ export default function ScalePlanPreview({
               <Users className="size-3.5" />
               Por Colaborador
             </button>
-            <button
-              type="button"
-              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
-                scheduleView === 'grid'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Table2 className="size-3.5" />
-              Grade por Dia
-            </button>
           </div>
       </div>
       {/* Cards de Métricas Principais */}
       <div className="rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-subtle)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border/60 overflow-hidden no-print">
         <div className="p-4 sm:p-5">
           <span className="text-xs text-muted-foreground font-medium">Cobertura Mínima</span>
-          <strong className="mt-1.5 block text-2xl sm:text-3xl tracking-tight text-foreground font-semibold tabular-nums">{summary.coverage_percent}%</strong>
-          <small className="mt-0.5 block text-[11px] text-muted-foreground">Postos garantidos</small>
+          <strong className="mt-1.5 block text-2xl sm:text-3xl tracking-tight text-foreground font-semibold tabular-nums">{summary.coverage.some(row => rawDates.includes(row.date)) ? `${summary.coverage_percent}%` : '—'}</strong>
+          <small className="mt-0.5 block text-[11px] text-muted-foreground">Alocações mínimas atendidas</small>
         </div>
 
         <div className="p-4 sm:p-5">
@@ -433,15 +460,15 @@ export default function ScalePlanPreview({
           <span className="inline-flex items-center gap-1 rounded-full border border-current/25 px-2.5 py-0.5 text-[11px] font-semibold">
             <Sparkles className="size-3" />
             {distributionExplanation.status === 'structural_deficit'
-              ? 'Modo equipe exclusiva (0 contratações)'
-              : 'Diagnóstico: Equipe atual suficiente'}
+              ? 'Equipe atual · revisar cobertura'
+              : 'Mínimos avaliados atendidos'}
           </span>
         </summary>
         <p className="font-medium">{distributionExplanation.headline}</p>
         <p className="opacity-90 leading-relaxed">{distributionExplanation.summary}</p>
         <div className="pt-1 border-t border-current/15 space-y-1">
           <span className="font-semibold block text-[11px] uppercase tracking-wide opacity-80">
-            Por que esta distribuição é a mais adequada
+            Como esta proposta foi avaliada
           </span>
           <ul className="list-disc pl-4 space-y-1 opacity-95">
             {distributionExplanation.reasons.map((reason) => (
@@ -463,7 +490,7 @@ export default function ScalePlanPreview({
       >
         <summary className="flex flex-wrap items-center justify-between gap-2 cursor-pointer list-none">
           <strong className="font-medium">
-            {transitionEval.classification} · Ref. {transitionEval.referenceRule.reference_weekly_hours}h/sem ({transitionEval.referenceRule.stage_label})
+            Referência de jornada · {transitionEval.classification} · Ref. {transitionEval.referenceRule.reference_weekly_hours}h/sem ({transitionEval.referenceRule.stage_label})
           </strong>
           <span className="rounded-full border border-current/20 px-2.5 py-0.5 text-[10px] font-medium tabular-nums">
             Escala: {plannedWeeklyHours}h/sem · Início {(rawDates[0] || monday).split('-').reverse().join('/')}
@@ -666,7 +693,7 @@ export default function ScalePlanPreview({
             value={selectedSector}
             onChange={(e) => setSelectedSector(e.target.value)}
           >
-            <option value="all">Todos os Setores ({allEmployees.length})</option>
+            <option value="all">Todos os setores</option>
             {availableSectors.map((s) => (
               <option key={s} value={s}>
                 {s} ({allEmployees.filter((e) => getEmpSector(e.id).toLowerCase() === s.toLowerCase()).length})
@@ -679,7 +706,7 @@ export default function ScalePlanPreview({
             value={selectedShiftId}
             onChange={(e) => setSelectedShiftId(e.target.value)}
           >
-            <option value="all">Todos os Turnos</option>
+            <option value="all">Todos os turnos</option>
             {c.answers.shifts.map((sh) => (
               <option key={sh.id} value={sh.id}>{sh.name} ({sh.start}–{sh.end})</option>
             ))}
@@ -762,57 +789,65 @@ export default function ScalePlanPreview({
         </div>
       )}
 
-      {scheduleView === 'kanban' && <section className="space-y-4 print:hidden rounded-2xl border border-border bg-card p-4 md:p-5" aria-label="Kanban de cobertura">
-        <h3 className="text-lg font-semibold">Cobertura por dia</h3>
-        <p className="text-sm text-muted-foreground">Selecione um dia para abrir os turnos e revisar a cobertura de toda a equipe.</p>
-        {isMonthly && <div className="space-y-4" aria-label="Visão mensal por semanas">
-          {Array.from(new Set(dates.map(date => format(startOfWeek(parseISO(date), {weekStartsOn:1}), 'yyyy-MM-dd')))).map((week, index) => (
-            <div key={week} className="rounded-2xl border border-border bg-muted/20 p-3 sm:p-4">
-              <h4 className="mb-3 text-base font-semibold">Semana {index + 1}</h4>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
-                {dates.filter(date => format(startOfWeek(parseISO(date), {weekStartsOn:1}), 'yyyy-MM-dd') === week).map(date => {
-                  const closed = closedDate(c.answers, date);
-                  const rows = closed ? [] : summary.coverage.filter(row => row.date === date);
-                  const missing = rows.reduce((sum,row) => sum + Math.max(0,row.minimum-row.actual),0);
-                  const selected = date === (dates.includes(mobileDate) ? mobileDate : dates[0]);
-                  return <button key={date} type="button" aria-pressed={selected} onClick={() => setMobileDate(date)} className={cn('min-w-0 rounded-xl border bg-card p-3 text-left transition hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary', selected && 'border-primary ring-1 ring-primary')}>
-                    <span className="block text-sm font-medium text-muted-foreground">{['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][parseISO(date).getDay()]}</span>
-                    <strong className="block text-2xl font-semibold tabular-nums">{format(parseISO(date),'dd/MM')}</strong>
-                    <span className={cn('mt-2 block text-sm font-medium', missing ? 'text-destructive' : rows.length ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground')}>{closed ? 'Fechado' : !rows.length ? 'Sem cobertura' : missing ? `Faltam ${missing}` : 'Atendido'}</span>
-                    <span className="mt-1 block text-sm text-muted-foreground">{rows.length} turnos</span>
-                  </button>;
-                })}
-              </div>
-            </div>
-          ))}
-        </div>}
-        <select aria-label="Dia do Kanban" className="admin-select w-full sm:w-auto" value={dates.includes(mobileDate) ? mobileDate : dates[0] || ''} onChange={e => setMobileDate(e.target.value)}>
-          {dates.map(date => <option key={date} value={date}>{format(parseISO(date), 'dd/MM/yyyy')}</option>)}
-        </select>
+      {/* As semanas limitam a visualização, não a validação nem os totais. */}
+      {isMonthly && scheduleView !== 'employee' && <div className="rounded-xl border border-border bg-card p-3 space-y-2 no-print" aria-label="Visão mensal por semanas">
+        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Semana do mês</h3><span className="text-xs text-muted-foreground">Indicadores consideram o mês inteiro</span></div>
+        {visibleWeeks.length ? <div className="flex flex-wrap gap-1.5" role="group" aria-label="Selecionar semana do mês">
+          {visibleWeeks.map(week => {
+            const days = rawDates.filter(date => weekOf(date) === week);
+            const first = dates.find(date => weekOf(date) === week) || week;
+            return <button key={week} type="button" aria-pressed={week === activeWeek} onClick={() => setMobileDate(first)} className={cn('rounded-lg border px-3 py-2 text-xs font-medium tabular-nums transition', week === activeWeek ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-border hover:border-primary')}>{format(parseISO(days[0] || first), 'dd/MM')} – {format(parseISO(days[days.length - 1] || first), 'dd/MM')}</button>;
+          })}
+        </div> : <p className="text-sm text-muted-foreground">Nenhuma data para este filtro.</p>}
+      </div>}
+
+      {scheduleView === 'kanban' && <section className="space-y-3 print:hidden rounded-xl border border-border bg-card p-3 sm:p-4" aria-label="Kanban de cobertura">
+        <h3 className="text-base font-semibold">Cobertura por dia</h3>
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-1.5" role="group" aria-label="Selecionar dia da cobertura">
+          {gridDates.map(date => {
+            const rows = dayCoverage(date);
+            const { missing, label } = coverageLabel(date, rows);
+            return <button key={date} type="button" aria-pressed={date === activeDay} onClick={() => setMobileDate(date)} className={cn('min-w-0 rounded-lg border bg-background p-2.5 text-left transition hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary', date === activeDay && 'border-primary ring-1 ring-primary')}>
+              <span className="block text-xs text-muted-foreground">{['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][parseISO(date).getDay()]}</span>
+              <strong className="block text-lg font-semibold tabular-nums">{format(parseISO(date),'dd/MM')}</strong>
+              <span className={cn('block text-xs font-medium', missing ? 'text-destructive' : rows.length ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground')}>{label}</span>
+            </button>;
+          })}
+        </div>
         {(() => {
-          const date = dates.includes(mobileDate) ? mobileDate : dates[0];
-          if (!date) return <p>Nenhuma data neste filtro.</p>;
-          const rows = closedDate(c.answers, date) ? [] : coverageForDate(c.answers, date);
-          const cards = rows.map(row => ({row, shift: c.answers.shifts.find(sh => sh.id === row.shift_id), actual: summary.assignments.filter(a => a.date === date && a.shift_id === row.shift_id).length}));
-          return <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {[{title:'Precisa de cobertura', deficit:true},{title:'Cobertura mínima atendida',deficit:false}].map(lane => {
-              const items = cards.filter(card => (card.actual < card.row.minimum) === lane.deficit);
-              return <div key={lane.title} className={cn('rounded-xl border p-3 space-y-3', lane.deficit ? 'border-destructive/25 bg-destructive/5' : 'border-emerald-500/25 bg-emerald-500/5')}>
-                <h4 className="flex items-center justify-between gap-2 text-sm font-semibold"><span>{lane.title}</span><span className="rounded-full bg-background border px-2 py-0.5 tabular-nums">{items.length}</span></h4>
-                {!items.length && <p className="text-sm text-muted-foreground">Nenhum turno nesta coluna.</p>}
-                {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-xl border border-border bg-card p-4 space-y-2 shadow-sm">
-                  <strong className="block text-base">{shift?.name || 'Turno'}</strong>
-                  <p className="text-sm text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
-                  <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
-                  {!locked && !published && lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca com a Tina</Button>}
-                  {!locked && <Button size="sm" variant="outline" onClick={() => setScheduleView('grid')}>Editar na grade</Button>}
-                </div>)}
-              </div>;
-            })}
+          const date = activeDay;
+          if (!date) return <p className="text-sm text-muted-foreground">Nenhuma data neste filtro.</p>;
+          const rows = dayCoverage(date);
+          const { missing, label } = coverageLabel(date, rows);
+          const cards = rows.map(row => ({row, shift: c.answers.shifts.find(sh => sh.id === row.shift_id), actual: row.actual}));
+          if (!rows.length) return <p className="rounded-lg border p-3 text-sm text-muted-foreground">{label} · {format(parseISO(date), 'dd/MM/yyyy')}</p>;
+          return <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-sm">{format(parseISO(date),'dd/MM/yyyy')} · {rows.length} turno(s)</h4><span className={cn('text-xs font-medium', missing ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{missing ? `${missing} alocação(ões) em aberto` : 'Todos os turnos exibidos atendidos'}</span></div>
+            <div className={cn('grid grid-cols-1 gap-3', missing > 0 && cards.some(card => card.actual >= card.row.minimum) && 'md:grid-cols-2')}>
+              {[{title:'Precisa de cobertura', deficit:true},{title:'Cobertura mínima atendida',deficit:false}].map(lane => {
+                const items = cards.filter(card => (card.actual < card.row.minimum) === lane.deficit);
+                if (!items.length) return null;
+                return <div key={lane.title} className={cn('rounded-lg border p-2.5 space-y-2', lane.deficit ? 'border-destructive/25 bg-destructive/5' : 'border-emerald-500/25 bg-emerald-500/5')}>
+                  <h4 className="flex items-center justify-between gap-2 text-sm font-semibold"><span>{lane.title}</span><span className="rounded-full bg-background border px-2 py-0.5 tabular-nums">{items.length}</span></h4>
+                  <div className={cn('grid gap-2', missing === 0 && 'sm:grid-cols-2 lg:grid-cols-3')}>
+                    {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-lg border border-border bg-card p-3 space-y-1.5">
+                      <strong className="block text-sm">{shift?.name || 'Turno'}</strong>
+                      <p className="text-xs text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
+                      <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
+                      {!locked && !published && <div className="flex flex-wrap gap-1.5">
+                        {lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca com a Tina</Button>}
+                        <Button size="sm" variant="outline" onClick={() => { setMobileDate(date); jumpToGrid.current = true; setScheduleView('grid'); }}>Editar na grade</Button>
+                      </div>}
+                    </div>)}
+                  </div>
+                </div>;
+              })}
+            </div>
           </div>;
         })()}
       </section>}
 
+      <div ref={gridAnchor} className="scroll-mt-20" />
       {/* Visão Completa Organizada por Colaborador (Entrada, Saída, Intervalo, Dias Trabalhados e Folgas) */}
       {scheduleView === 'employee' && (
         <div className="space-y-3" aria-label="Escala organizada por colaborador">
@@ -949,9 +984,9 @@ export default function ScalePlanPreview({
       )}
 
       {/* Visão Mobile em Cards por Dia (< 640px) */}
-      <div className={cn('hidden space-y-3 no-print')}>
+      <div className={cn('space-y-3 no-print', scheduleView === 'grid' ? 'block sm:hidden' : 'hidden')}>
         <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Selecionar dia da escala">
-          {dates.map((d) => {
+          {gridDates.map((d) => {
             const activeDay = dates.includes(mobileDate) ? mobileDate : (dates[0] || '');
             const dayIndex = (new Date(d + 'T12:00:00').getDay() + 6) % 7;
             const isSelected = activeDay === d;
@@ -978,13 +1013,13 @@ export default function ScalePlanPreview({
         {(() => {
           const activeDay = dates.includes(mobileDate) ? mobileDate : (dates[0] || '');
           if (!activeDay) return <p className="text-xs text-muted-foreground">Nenhuma data para o filtro selecionado.</p>;
-          const dayCoverageRows = coverageForDate(c.answers, activeDay);
+          const dayCoverageRows = dayCoverage(activeDay);
           return (
             <div className="space-y-2">
               {dayCoverageRows.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 rounded-lg border border-border bg-muted/30 p-2 text-[11px]">
                   {dayCoverageRows.map((row) => {
-                    const actual = summary.assignments.filter((a) => a.date === activeDay && a.shift_id === row.shift_id).length;
+                    const actual = row.actual;
                     const shiftName = c.answers.shifts.find((s) => s.id === row.shift_id)?.name || 'Turno';
                     const ok = actual >= row.minimum;
                     return (
@@ -1066,7 +1101,7 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem e impressão paisagem) */}
-      <div className={cn('print:block scale-crm-table overflow-auto max-h-[70vh] print:max-h-none print:overflow-visible border border-border rounded-lg', scheduleView === 'grid' ? 'block' : 'hidden')}>
+      <div className={cn('print:block scale-crm-table overflow-auto max-h-[70vh] print:max-h-none print:overflow-visible border border-border rounded-lg', scheduleView === 'grid' ? 'hidden sm:block' : 'hidden')}>
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
@@ -1082,6 +1117,7 @@ export default function ScalePlanPreview({
                     key={d}
                     className={cn(
                       'min-w-36 text-center px-2 py-2 font-medium',
+                      !gridDateSet.has(d) && 'hidden print:table-cell',
                       isSunday && 'bg-red-500/10 text-red-600 dark:text-red-400',
                       isSaturday && 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
                     )}
@@ -1133,7 +1169,7 @@ export default function ScalePlanPreview({
                     const assignedShift = shiftVis?.shift;
 
                     return (
-                      <td key={date} className="p-1 text-center align-top">
+                      <td key={date} className={cn("p-1 text-center align-top", !gridDateSet.has(date) && "hidden print:table-cell")}>
                         <span className="hidden print:block text-[9px] leading-tight font-medium">
                           {a && (vacation || absence)
                             ? 'Turno em conflito com ausência/férias'
@@ -1204,22 +1240,18 @@ export default function ScalePlanPreview({
                 Cobertura (real / mín.)
               </th>
               {dates.map((date) => {
-                const dayIdx = (new Date(`${date}T12:00:00`).getDay() + 6) % 7;
-                const isOpen = c.answers.operating_days.includes(dayIdx);
-                const covRows = isOpen ? coverageForDate(c.answers, date) : [];
+                const covRows = dayCoverage(date);
                 const dayTotalPeople = new Set(
                   summary.assignments.filter((a) => a.date === date).map((a) => a.employee_id),
                 ).size;
                 return (
-                  <td key={date} className="px-1.5 py-1.5 align-top">
-                    {!isOpen || covRows.length === 0 ? (
-                      <span className="block text-center text-[10px] text-muted-foreground">Fechado</span>
+                  <td key={date} className={cn("px-1.5 py-1.5 align-top", !gridDateSet.has(date) && "hidden print:table-cell")}>
+                    {covRows.length === 0 ? (
+                      <span className="block text-center text-[10px] text-muted-foreground">{coverageLabel(date, covRows).label}</span>
                     ) : (
                       <div className="space-y-1">
                         {covRows.map((row) => {
-                          const actual = summary.assignments.filter(
-                            (a) => a.date === date && a.shift_id === row.shift_id,
-                          ).length;
+                          const actual = row.actual;
                           const sh = c.answers.shifts.find((s) => s.id === row.shift_id);
                           const shortName = (sh?.name || 'Turno').slice(0, 10);
                           const met = actual >= row.minimum;
@@ -1269,7 +1301,7 @@ export default function ScalePlanPreview({
               <h4 className="flex items-center justify-between gap-2 text-sm font-semibold">{lane.title}<span className="rounded-full bg-background px-2 py-1 tabular-nums">{rows.length}</span></h4>
               {!rows.length && <p className="text-sm text-muted-foreground">{lane.empty}</p>}
               {rows.slice(0, 4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}
-              {rows.length > 4 && <details><summary className="cursor-pointer py-2 text-sm font-medium">Ver mais {rows.length - 4}</summary><div className="space-y-2">{rows.slice(4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}</div></details>}
+              {rows.length > 4 && <details><summary className="cursor-pointer py-2 text-sm font-medium">Ver mais {rows.length - 4}</summary><div className="max-h-64 overflow-y-auto space-y-2">{rows.slice(4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}</div></details>}
             </section>;
           })}
         </div>

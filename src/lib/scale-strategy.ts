@@ -34,7 +34,7 @@ import {
   type SetupAnswers,
 } from './scale-setup';
 import { closedDate, coverageForDate } from './scale-special-dates';
-import { auditUnionCompliance, type EmployeeContractRegime } from './scale-union-compliance';
+import { auditUnionCompliance, type EmployeeContractRegime, type UnionAuditReport } from './scale-union-compliance';
 import { assignmentCovers } from './scale-unit-rules';
 import { vacationOnDate } from './scale-vacations';
 
@@ -965,6 +965,7 @@ export function explainPlanDistribution(
   context: PlanningContext,
   dates: string[],
   changes?: StrategicChangeSummary,
+  periodAudit?: UnionAuditReport,
 ): PlanDistributionExplanation {
   const activeEmps = context.employees.filter(
     (e) => e.active && context.answers.employee_ids.includes(e.id),
@@ -976,8 +977,9 @@ export function explainPlanDistribution(
       : 0;
 
   const regimes = buildEmployeeRegimesMap(context);
-  const unionAudit = auditUnionCompliance(
-    summary.assignments,
+  const dateSet = new Set(dates);
+  const unionAudit = periodAudit ?? auditUnionCompliance(
+    summary.assignments.filter(a => dateSet.has(a.date)),
     dates,
     activeEmps,
     regimes,
@@ -999,7 +1001,14 @@ export function explainPlanDistribution(
   const minSun = sundayCounts.length ? Math.min(...sundayCounts) : 0;
   const sundaysBalanced = maxSun - minSun <= 1;
 
-  const uncovered = collectUncoveredSlots(summary, context);
+  const periodCoverage = summary.coverage.filter(row => dateSet.has(row.date));
+  const uncovered = collectUncoveredSlots({ ...summary, coverage: periodCoverage }, context);
+  const missing = uncovered.reduce((total, row) => total + row.missing, 0);
+  const hasPeriodCoverageIssue = (summary.coverage_issues ?? []).some(issue => {
+    const issueDate = issue.match(/^\s*(\d{4}-\d{2}-\d{2})\b/)?.[1];
+    return !issueDate || dateSet.has(issueDate);
+  });
+  const coveragePending = missing > 0 || summary.coverage_percent < 100 || !periodCoverage.length || hasPeriodCoverageIssue;
   const hasReorg = Boolean(
     changes &&
       (changes.linksExpandedSameSector > 0 ||
@@ -1009,7 +1018,7 @@ export function explainPlanDistribution(
   );
 
   const status: OperationalCapacityStatus =
-    uncovered.length > 0
+    coveragePending
       ? 'structural_deficit'
       : hasReorg
         ? 'meets_with_reorganization'
@@ -1017,15 +1026,7 @@ export function explainPlanDistribution(
 
   const reasons: string[] = [];
 
-  if (uncovered.length === 0) {
-    reasons.push(
-      `Zero contratações necessárias: os ${activeEmps.length} colaborador(es) cadastrado(s) cobrem 100% dos postos mínimos exigidos com aproveitamento médio de ${avgUtil}% da jornada contratada.`,
-    );
-  } else {
-    reasons.push(
-      `Máximo aproveitamento sem contratar: os ${activeEmps.length} colaborador(es) cadastrado(s) atingem ${summary.coverage_percent}% da cobertura mínima (${avgUtil}% de uso da jornada legal), priorizando dias úteis e horários de maior demanda.`,
-    );
-  }
+  reasons.push(`Equipe cadastrada: ${activeEmps.length} colaborador(es) · aproveitamento médio estimado de ${avgUtil}% da jornada contratada.`);
 
   if (changes?.highlights.length) {
     for (const h of changes.highlights.slice(0, 3)) {
@@ -1033,23 +1034,14 @@ export function explainPlanDistribution(
     }
   }
 
-  if (unionAudit.totalOvertimeHours === 0) {
-    reasons.push(
-      'Custo controlado com 0h extras previstas: cada colaborador permanece estritamente dentro do limite diário e semanal contratual.',
-    );
-  } else {
-    reasons.push(
-      `Horas extras minimizadas (${unionAudit.totalOvertimeHours}h no período), concentradas apenas onde a operação exige cobertura contínua.`,
-    );
-  }
-
-  reasons.push(
-    `100% aderente às travas legais da CLT: descanso mínimo de ${formatHM(context.rules.rest)} entre jornadas, repouso semanal com 35h contínuas (Súmula 110 TST) e intervalo intrajornada mínimo de ${context.rules.pause} min em jornadas acima de 6h (Art. 71 CLT).`,
-  );
+  reasons.push(`Horas extras estimadas no período: ${unionAudit.totalOvertimeHours}h.`);
+  reasons.push(unionAudit.isCompliant && !summary.issues.some(i => !i.includes('cobertura mínima'))
+    ? 'As verificações automáticas de jornada não identificaram bloqueios. Revise a auditoria antes de publicar.'
+    : 'Existem regras de jornada ou outras pendências a revisar. Consulte a auditoria antes de publicar.');
 
   if (sundaysBalanced && maxSun > 0) {
     reasons.push(
-      `Rodízio equilibrado de domingos: diferença máxima de ${maxSun - minSun} domingo(s) entre os colaboradores (respeitando Lei 10.101/00 e CLT Art. 386).`,
+      `Rodízio equilibrado de domingos: diferença máxima de ${maxSun - minSun} domingo(s) entre os colaboradores.`,
     );
   } else if (maxSun === 0) {
     reasons.push('Operação sem sobrecarga aos domingos: toda a equipe preserva o repouso dominical.');
@@ -1057,23 +1049,25 @@ export function explainPlanDistribution(
 
   if (prefsWithRequest.length > 0) {
     reasons.push(
-      `Preferências individuais consideradas: ${prefsMet} de ${prefsWithRequest.length} pedido(s) de folga atendido(s) sem comprometer a cobertura mínima.`,
+      `Preferências individuais consideradas: ${prefsMet} de ${prefsWithRequest.length} pedido(s) de folga atendido(s) no planejamento.`,
     );
   }
 
   const headline =
     status === 'meets_operation'
-      ? 'A equipe atual atende 100% da operação sem novas contratações'
+      ? 'Cobertura mínima atendida nos turnos avaliados'
       : status === 'meets_with_reorganization'
-        ? 'Equipe atual atende 100% da operação com reorganização inteligente — zero contratações'
-        : `Melhor escala possível sem contratar (${summary.coverage_percent}% de cobertura mínima)`;
+        ? 'Cobertura mínima atendida com reorganização'
+        : periodCoverage.length ? `Cobertura a revisar (${summary.coverage_percent}% da demanda mínima)` : 'Dados de cobertura a revisar';
 
   const summaryText =
     status === 'meets_operation'
-      ? `A distribuição atual aproveita ${avgUtil}% da capacidade da equipe cadastrada (${activeEmps.length} pessoa(s)), garante todos os postos mínimos e mantém conformidade trabalhista.`
+      ? 'Os turnos avaliados atingiram os mínimos cadastrados. Confira as demais regras e a publicação.'
       : status === 'meets_with_reorganization'
-        ? `Ao reorganizar horários, turnos e/ou folgas dos ${activeEmps.length} colaborador(es) já cadastrado(s), o sistema cobriu 100% da operação evitando novas contratações e mantendo 100% de conformidade com a CLT.`
-        : `Mesmo no aproveitamento máximo legal dos ${activeEmps.length} colaborador(es) cadastrado(s), faltam ${uncovered.reduce((acc, u) => acc + u.missing, 0)} posto(s) na semana. Veja abaixo os horários descobertos e as alternativas operacionais antes de contratar.`;
+        ? 'A reorganização proposta atende os mínimos dos turnos avaliados. Confira as demais regras e a publicação.'
+        : missing > 0
+          ? `Faltam ${missing} alocação(ões) mínima(s) no período (soma por dia e turno, não por pessoa). Confira os horários descobertos abaixo.`
+          : 'Revise as faixas de cobertura e a disponibilidade dos dados antes de publicar.';
 
   return {
     status,

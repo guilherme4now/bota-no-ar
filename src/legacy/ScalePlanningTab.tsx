@@ -178,7 +178,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         assignments: monthResult.allAssignments,
         issues: monthResult.issues,
         warnings: monthResult.warnings,
-        coverage: Object.values(monthResult.weeklySummaries).flatMap((s) => s.coverage),
+        coverage: Object.values(monthResult.weeklySummaries).flatMap((s) => s.coverage).filter(row => monthResult.dates.includes(row.date)),
+        coverage_issues: Object.values(monthResult.weeklySummaries).flatMap(s => s.coverage_issues ?? []),
         preferences: Object.values(monthResult.weeklySummaries).flatMap((s) => s.preferences),
         total_minutes: monthResult.totalMinutes,
         coverage_percent: monthResult.overallCoveragePercent,
@@ -249,6 +250,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       issues: monthResult.issues,
       warnings: monthResult.warnings,
       coverage: allCoverage,
+      coverage_issues: Object.values(weeklySummaries).flatMap(s => s.coverage_issues ?? []),
       preferences: Object.values(weeklySummaries).flatMap((s) => s.preferences),
       total_minutes: monthOnlyMinutes,
       coverage_percent: coveragePercent,
@@ -437,6 +439,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         issues: monthResult.issues,
         warnings: monthResult.warnings,
         coverage: Object.values(monthResult.weeklySummaries).flatMap((week) => week.coverage).filter(row => monthResult.dates.includes(row.date)),
+        coverage_issues: Object.values(monthResult.weeklySummaries).flatMap(week => week.coverage_issues ?? []),
         preferences: Object.values(monthResult.weeklySummaries).flatMap((week) => week.preferences),
         total_minutes: monthResult.totalMinutes,
         coverage_percent: monthResult.overallCoveragePercent,
@@ -640,6 +643,14 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const strategyNeedsApply = Boolean(strategicReport && (strategicReport.scenarios.find(sc => sc.id === selectedScenarioId) || strategicReport.bestZeroHireScenario).requiresScheduleChange);
   const blockingMessages = preview ? [...new Set([...preview.issues, ...publicationIssues, ...(preview.warnings ?? []).filter(w => w.severity === 'block').map(w => w.message)])] : [];
   const blockerCount = blockingMessages.length;
+  const visibleMonthDates = monthlyPreview ? new Set(monthlyPreview.dates) : null;
+  const isTransitionIssue = (issue: string) => {
+    const date = issue.match(/^\s*(\d{4}-\d{2}-\d{2})\b/)?.[1];
+    return Boolean(date && visibleMonthDates && !visibleMonthDates.has(date));
+  };
+  const periodBlockers = blockingMessages.filter(issue => !isTransitionIssue(issue));
+  const transitionBlockers = blockingMessages.filter(isTransitionIssue);
+  const formatIssue = (issue: string) => issue.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, '$3/$2/$1');
   const missingCoverageSlots = preview?.coverage.reduce((total,row)=>total+Math.max(0,row.minimum-row.actual),0) ?? 0;
   const hasCriticalWarning = preview?.warnings?.some(w => w.severity === 'block') ?? false;
   const canPublish = Boolean(preview && !publishedView && !busy && !applyingStrategy && !stalePreview && !strategyNeedsApply && !blockerCount && !hasCriticalWarning && preview.assignments.length > 0);
@@ -845,18 +856,24 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         return (
         <>
           <div ref={previewAnchor} className="scroll-mt-24" />
-          {!publishedView && <section aria-label="Próximo passo da escala" className="rounded-xl border border-border bg-card p-4 space-y-3">
+          {!publishedView && <section aria-label="Próximo passo da escala" className="rounded-xl border border-border bg-card p-3 sm:p-4 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><h4 className="font-semibold">{stalePreview ? 'Gere a escala novamente' : strategyNeedsApply ? 'Confirme a reorganização' : blockerCount || hasCriticalWarning ? 'Ajustes necessários antes de publicar' : 'Revise e conclua sua escala'}</h4>
                 <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto">
                 <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview || !preview.assignments.length} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
                 <Button disabled={!canPublish} onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
               </div>
             </div>
             {!publishedView && (missingCoverageSlots > 0 || (preview.coverage_issues?.length ?? 0) > 0) && <p role="status" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-foreground"><strong>Proposta com cobertura pendente.</strong> {missingCoverageSlots > 0 ? `${missingCoverageSlots} alocação(ões) mínima(s) em aberto. Confira os postos em vermelho.` : 'Confira as faixas horárias com cobertura insuficiente.'} Revise as pendências antes de publicar.</p>}
-            {blockerCount > 0 && <details className="text-sm text-destructive"><summary className="cursor-pointer font-medium">Ver {blockerCount} pendência(s)</summary><ul className="list-disc pl-5 mt-2 space-y-1">{blockingMessages.map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
+            {blockerCount > 0 && <details className="rounded-lg border border-border text-sm">
+              <summary className="cursor-pointer px-3 py-2.5 font-medium text-destructive">Ver {blockerCount} pendência(s){transitionBlockers.length > 0 && <span className="ml-2 text-xs font-normal text-muted-foreground">· {transitionBlockers.length} de semanas de transição</span>}</summary>
+              <div className="max-h-56 overflow-y-auto px-3 pb-3 space-y-3">
+                {periodBlockers.length > 0 && <div><h5 className="font-semibold text-foreground mb-1">{monthlyPreview ? 'No mês e regras gerais' : 'No período'}</h5><ul className="list-disc pl-4 space-y-1">{periodBlockers.map(issue => <li key={issue}>{formatIssue(issue)}</li>)}</ul></div>}
+                {transitionBlockers.length > 0 && <div><h5 className="font-semibold text-foreground mb-1">Semanas de transição</h5><p className="text-xs text-muted-foreground mb-1">Dias fora do mês pertencem às semanas necessárias para validar a escala. Também bloqueiam a publicação.</p><ul className="list-disc pl-4 space-y-1">{transitionBlockers.map(issue => <li key={issue}>{formatIssue(issue)}</li>)}</ul></div>}
+              </div>
+            </details>}
             {onOpenTeam && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onOpenTeam}>Conferir equipe</Button>}
             {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>}
             {confirmation && <div ref={confirmationAnchor} className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
@@ -899,6 +916,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   issues: [...new Set(weeklyResults.flatMap((r) => r.issues))],
                   warnings: [...new Map(weeklyResults.flatMap((r) => r.warnings || []).map((w) => [w.message, w])).values()],
                   coverage: combinedCoverage,
+                  coverage_issues: weeklyResults.flatMap(r => r.coverage_issues ?? []),
                   preferences: weeklyResults.flatMap((r) => r.preferences),
                   total_minutes: monthOnlyMinutes,
                   coverage_percent: coveragePercent,

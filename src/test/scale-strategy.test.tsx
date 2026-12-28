@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { setupAnswersSchema } from '../lib/scale-setup';
 import { analyzePlan, makeAssignment, netMinutes, type PlanningContext } from '../lib/scale-planning';
 import { generateMonthlyPlan } from '../lib/scale-monthly';
 import {
   buildEmployeeScheduleSheets,
+  explainPlanDistribution,
   buildStrategicContextBrief,
   generateBestEffortPlan,
   optimizeScaleStrategically,
@@ -385,7 +386,7 @@ describe('Strategic Zero-Hire Scale Optimization Engine', () => {
       />,
     );
 
-    expect(screen.getByText(/Por que esta distribuição é a mais adequada/i)).toBeInTheDocument();
+    expect(screen.getByText(/Como esta proposta foi avaliada/i)).toBeInTheDocument();
     const sheetSection = screen.getByLabelText(/Escala organizada por colaborador/i);
     expect(sheetSection).toHaveTextContent(/Mariana Souza/i);
     expect(sheetSection).toHaveTextContent(/Entrada \/ Saída/i);
@@ -496,5 +497,81 @@ describe('Strategic Zero-Hire Scale Optimization Engine', () => {
     const tfoot = screen.getByLabelText('Cobertura por dia e turno');
     expect(tfoot).toHaveTextContent('08:00–17:24');
     expect(tfoot).toHaveTextContent('1 pessoa no dia');
+  });
+
+  it('uses one period for the diagnosis and overtime, and never claims legal certification', () => {
+    const ctx: PlanningContext = {
+      answers: setupAnswersSchema.parse({
+        model: '5x2', daily_minutes: 504, weekly_minutes: 2520,
+        operating_days: [0, 1, 2, 3, 4], sectors: ['Atendimento'],
+        shifts: [{ id: SHIFT_A, name: 'Comercial', sector: 'Atendimento', start: '08:00', end: '17:24', pause: 60 }],
+        employee_ids: [EMP_1], employee_shifts: { [EMP_1]: [SHIFT_A] },
+        coverage: [0, 1, 2, 3, 4].map(day => ({ day, shift_id: SHIFT_A, minimum: 1, ideal: 1 })),
+      }),
+      employees: [{ id: EMP_1, display_name: 'Mariana', active: true }],
+      existing: [], availability: [], absences: [], vacations: [],
+      timezone: 'America/Sao_Paulo', setup_version: 1, rules: baseRules(),
+    };
+    const dates = ['2026-12-01', '2026-12-02'];
+    const shift = ctx.answers.shifts[0]!;
+    const outside = makeAssignment(EMP_1, shift, '2026-11-30', ctx.timezone);
+    const summary = {
+      ...analyzePlan([], '2026-11-30', ctx),
+      assignments: [{ ...outside, ends_at: new Date(Date.parse(outside.ends_at) + 2 * 3600000).toISOString() }],
+      coverage: [
+        { date: '2026-11-30', shift_id: SHIFT_A, actual: 0, minimum: 9, ideal: 9 },
+        { date: dates[0]!, shift_id: SHIFT_A, actual: 0, minimum: 1, ideal: 1 },
+      ],
+      coverage_percent: 0,
+    };
+    const diagnosis = explainPlanDistribution(summary, ctx, dates);
+    expect(diagnosis.metrics.overtimeHours).toBe(0);
+    expect(diagnosis.summary).toContain('Faltam 1 alocação(ões) mínima(s) no período');
+    expect(diagnosis.reasons.join(' ')).not.toMatch(/100% aderente|horas extras minimizadas/i);
+    render(<ScalePlanPreview summary={summary} context={ctx} monday="2026-11-30" datesOverride={dates} isMonthly locked published={false} onChange={() => {}} />);
+    expect(screen.getByText('Horas extras estimadas no período: 0h.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Grade por Dia' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('navigates a monthly result by week and applies the same shift filter to Kanban days and cards', () => {
+    const ctx: PlanningContext = {
+      answers: setupAnswersSchema.parse({
+        model: '5x2', daily_minutes: 504, weekly_minutes: 2520,
+        operating_days: [0, 1, 2, 3, 4], sectors: ['Atendimento'],
+        shifts: [
+          { id: SHIFT_A, name: 'Comercial', sector: 'Atendimento', start: '08:00', end: '17:24', pause: 60 },
+          { id: SHIFT_B, name: 'Tarde', sector: 'Atendimento', start: '12:00', end: '21:24', pause: 60 },
+        ],
+        employee_ids: [EMP_1], employee_shifts: { [EMP_1]: [SHIFT_A, SHIFT_B] },
+        coverage: [0, 1, 2, 3, 4].flatMap(day => [SHIFT_A, SHIFT_B].map(shift_id => ({ day, shift_id, minimum: 1, ideal: 1 }))),
+      }),
+      employees: [{ id: EMP_1, display_name: 'Mariana', active: true }],
+      existing: [], availability: [], absences: [], vacations: [],
+      timezone: 'America/Sao_Paulo', setup_version: 1, rules: baseRules(),
+    };
+    const dates = ['2026-12-01', '2026-12-07'];
+    const summary = {
+      ...analyzePlan([], '2026-11-30', ctx),
+      coverage: dates.flatMap(date => [
+        { date, shift_id: SHIFT_A, actual: 1, minimum: 1, ideal: 1 },
+        { date, shift_id: SHIFT_B, actual: 0, minimum: 1, ideal: 1 },
+      ]),
+      coverage_percent: 50,
+    };
+    render(<ScalePlanPreview summary={summary} context={ctx} monday="2026-11-30" datesOverride={dates} isMonthly locked={false} published={false} onChange={() => {}} />);
+    const weeks = screen.getByRole('group', { name: 'Selecionar semana do mês' });
+    fireEvent.click(within(weeks).getByRole('button', { name: '07/12 – 07/12' }));
+    expect(within(weeks).getByRole('button', { name: '07/12 – 07/12' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
+    const board = screen.getByLabelText('Kanban de cobertura');
+    expect(within(board).getByText('07/12/2026 · 2 turno(s)')).toBeInTheDocument();
+    expect(within(board).getByText('Precisa de cobertura')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filtrar por turno'), { target: { value: SHIFT_A } });
+    expect(within(board).getByText('07/12/2026 · 1 turno(s)')).toBeInTheDocument();
+    expect(within(board).queryByText('Precisa de cobertura')).not.toBeInTheDocument();
+    expect(within(board).getByText('Todos os turnos exibidos atendidos')).toBeInTheDocument();
+    fireEvent.click(within(board).getByRole('button', { name: 'Editar na grade' }));
+    expect(screen.getByRole('button', { name: 'Grade por Dia' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(weeks).getByRole('button', { name: '07/12 – 07/12' })).toHaveAttribute('aria-pressed', 'true');
   });
 });
