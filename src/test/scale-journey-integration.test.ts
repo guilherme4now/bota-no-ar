@@ -41,7 +41,7 @@ describe('Jornada 5x2: API real com persistência simulada',()=>{
  beforeEach(()=>adminRpc.mockReset());
  it('consulta todo o histórico paginado do mês planejado, sem gravar dados',async()=>{
   const {state,client}=fixture();
-  state.scale_shifts=Array.from({length:1201},(_,i)=>({employee_id:EMP,starts_at:new Date(Date.UTC(2026,11,1,0,i)).toISOString(),ends_at:new Date(Date.UTC(2026,11,1,1,i)).toISOString(),break_minutes:0,status:'published'}));
+  state['scale_shifts']=Array.from({length:1201},(_,i)=>({employee_id:EMP,starts_at:new Date(Date.UTC(2026,11,1,0,i)).toISOString(),ends_at:new Date(Date.UTC(2026,11,1,1,i)).toISOString(),break_minutes:0,status:'published'}));
   const response=await handleScalePlanning(new Request(`https://test.invalid/scale/planning?company_id=${COMPANY}&unit_id=${UNIT}&planning_month=2027-01`),client,EMP);
   expect(response.status).toBe(200);
   expect((await response.json()).data.context.existing).toHaveLength(1201);

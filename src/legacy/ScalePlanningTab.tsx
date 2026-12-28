@@ -172,7 +172,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   }
 
   async function loadMonthlySnapshot(monthKey: string, signal?: AbortSignal): Promise<{context: PlanningContext; plans: StoredPlan[]}> {
-    const res = await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}&planning_month=${monthKey}`, {signal});
+    const res = await apiFetch(`/scale/planning?company_id=${companyId}&unit_id=${unitId}&planning_month=${monthKey}`, signal ? {signal} : {});
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !body.data?.context || !Array.isArray(body.data?.plans)) throw new Error(body.error || 'Não foi possível conferir o histórico do mês. Tente novamente.');
     return body.data;
@@ -186,7 +186,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   async function buildMonthlyFromContext(monthKey: string, ctx: PlanningContext, signal: AbortSignal): Promise<{ monthResult: MonthlyPlanResult; combined: PlanResult }> {
     const snapshot = await loadMonthlySnapshot(monthKey, signal);
     if (snapshot.context.setup_version !== ctx.setup_version) throw new Error('A configuração mudou. Gere novamente.');
-    const calculationContext = {...ctx, existing:snapshot.context.existing, planningStart:SCALE_PLANNING_START, launchCutoffPublicationReady:snapshot.context.launchCutoffPublicationReady};
+    const calculationContext = {...ctx, existing:snapshot.context.existing, planningStart:SCALE_PLANNING_START, launchCutoffPublicationReady:snapshot.context.launchCutoffPublicationReady===true};
     const monthResult = await calculateMonthlyInWorker(monthKey, calculationContext, variation, signal, (done, total) => {
       setMonthlyProgress(`Calculando semana ${done} de ${total}…`);
     }, snapshot.plans);
