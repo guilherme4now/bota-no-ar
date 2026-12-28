@@ -10,6 +10,7 @@ import {
   resolveEmployeeEffectiveOpenDays,
   resolveOperatingSchedule,
   resolveSectorOperatingSchedule,
+  shiftCoversSliceOnDay,
 } from './scale-operating-engine';
 import {
   approvedFullDayOff,
@@ -382,8 +383,11 @@ function buildExpandedLinksAnswers(
       answers.shifts.some((s) => s.id === id),
     );
     const empSector = (answers.employees_config?.[emp.id]?.sector || '').trim().toLocaleLowerCase('pt-BR');
+    // Without an explicit sector, only infer sectors from already-authorized
+    // shifts. Missing metadata never means qualification for every role.
+    const knownSectors = new Set(empSector ? [empSector] : answers.shifts.filter(s=>current.includes(s.id)).map(s=>s.sector.trim().toLocaleLowerCase('pt-BR')));
     const sameSectorShifts = answers.shifts
-      .filter((s) => !empSector || s.sector.trim().toLocaleLowerCase('pt-BR') === empSector)
+      .filter((s) => knownSectors.has(s.sector.trim().toLocaleLowerCase('pt-BR')))
       .map((s) => s.id);
 
     const ordered = [...current];
@@ -436,6 +440,34 @@ function remapSpecialDatesForRebuiltShifts(
  * Quando `compactCltBreak` está ativo, aproveita o intervalo legal de até 2h (Art. 71 CLT)
  * para cobrir janelas de até `jornada_diária + 2h` com 1 turno contínuo em vez de 2.
  */
+/** A redesign is not a coverage improvement if it silently removes required
+ * people, overlapping posts, or dated exceptions from the original demand. */
+function preservesOriginalDemand(before: SetupAnswers, after: SetupAnswers): boolean {
+  if (before.special_dates?.some(date=>!date.closed)) return false;
+  const sectorKey=(value:string)=>value.trim().toLocaleLowerCase('pt-BR');
+  const sectors=new Set(before.shifts.map(shift=>sectorKey(shift.sector)));
+  const rows=(answers:SetupAnswers,sector:string)=>answers.coverage.flatMap(row=>{
+    const shift=answers.shifts.find(s=>s.id===row.shift_id);
+    return shift&&sectorKey(shift.sector)===sector&&row.minimum>0?[{...row,shift}]:[];
+  });
+  for(const sector of sectors){
+    const oldRows=rows(before,sector), nextRows=rows(after,sector);
+    for(let day=0;day<7;day++){
+      // Preserve the explicitly requested daily post count as well as
+      // simultaneous staffing. A reduced count requires separate approval.
+      const minimum=(list:typeof oldRows)=>list.filter(r=>r.day===day).reduce((n,r)=>n+r.minimum,0);
+      if(minimum(nextRows)<minimum(oldRows))return false;
+      const bounds=[...new Set([0,1440,...[...oldRows,...nextRows].flatMap(r=>[parseTimeMinutes(r.shift.start,false),parseTimeMinutes(r.shift.end,true)]).filter(n=>Number.isFinite(n)&&n>=0&&n<=1440)])].sort((a,b)=>a-b);
+      for(let i=0;i<bounds.length-1;i++){
+        const start=bounds[i]!,end=bounds[i+1]!;
+        const people=(list:typeof oldRows)=>list.filter(r=>shiftCoversSliceOnDay(r.shift,r.day,day,start,end)).reduce((n,r)=>n+r.minimum,0);
+        if(people(nextRows)<people(oldRows))return false;
+      }
+    }
+  }
+  return true;
+}
+
 function buildRebuiltShiftsAnswers(
   answers: SetupAnswers,
   employees: FeasibilityEmployee[],
@@ -600,6 +632,7 @@ function buildRebuiltShiftsAnswers(
     fixed_rest_days: {},
   };
 
+  if(!preservesOriginalDemand(answers,baseRebuilt))return {answers,rebuilt:false,shiftDiffDescriptions:[]};
   const expanded = buildExpandedLinksAnswers(baseRebuilt, employees, allowCrossSector);
   return {
     answers: expanded.answers,
@@ -803,7 +836,7 @@ export function optimizeScaleStrategically(
       hiresNeeded,
       hiresAvoided,
       teamUtilizationPercent: explanation.metrics.utilizationPercent,
-      requiresScheduleChange: tier > 0,
+      requiresScheduleChange: changes.linksExpandedSameSector>0 || changes.linksExpandedCrossSector>0 || changes.restModeSwitchedToVariable || changes.shiftsRebuilt,
       changes,
       reasons: explanation.reasons,
       tradeoffs,
@@ -1020,13 +1053,20 @@ export function optimizeScaleStrategically(
       rebuilt: boolean;
       shiftDiffs: string[];
       crossCount: number;
+      sameCount: number;
+      restChanged: boolean;
     }> = [
-      {
+      {ctx:baseContext,rebuilt:false,shiftDiffs:[],crossCount:0,sameCount:0,restChanged:false},
+      ...(tier1Exp.sameSectorAdded>0?[{ctx:{...baseContext,answers:tier1Exp.answers},rebuilt:false,shiftDiffs:[],crossCount:0,sameCount:tier1Exp.sameSectorAdded,restChanged:false}]:[]),
+      ...(hadFixedRest?[{ctx:{...baseContext,answers:{...tier1Exp.answers,rest_mode:'variable' as const,fixed_rest_days:{}}},rebuilt:false,shiftDiffs:[],crossCount:0,sameCount:tier1Exp.sameSectorAdded,restChanged:true}]:[]),
+      ...(tier3CrossExp.crossSectorAdded>0?[{
         ctx: { ...baseContext, answers: tier3CrossExp.answers },
         rebuilt: false,
         shiftDiffs: [],
         crossCount: tier3CrossExp.crossSectorAdded,
-      },
+        sameCount: tier3CrossExp.sameSectorAdded,
+        restChanged: hadFixedRest,
+      }]:[]),
     ];
 
     for (const compact of [false, true]) {
@@ -1043,6 +1083,8 @@ export function optimizeScaleStrategically(
           rebuilt: true,
           shiftDiffs: rebuiltForBestEffort.shiftDiffDescriptions,
           crossCount: activeEmps.length,
+          sameCount: 0,
+          restChanged: hadFixedRest,
         });
       }
     }
@@ -1053,6 +1095,8 @@ export function optimizeScaleStrategically(
       rebuilt: boolean;
       shiftDiffs: string[];
       crossCount: number;
+      sameCount: number;
+      restChanged: boolean;
     } | null = null;
 
     for (const cand of candidateContexts) {
@@ -1062,7 +1106,7 @@ export function optimizeScaleStrategically(
           !bestAttempt ||
           plan.coverage_percent > bestAttempt.plan.coverage_percent ||
           (plan.coverage_percent === bestAttempt.plan.coverage_percent &&
-            plan.assignments.length > bestAttempt.plan.assignments.length)
+            collectUncoveredSlots(plan,cand.ctx).reduce((n,x)=>n+x.missing,0)<collectUncoveredSlots(bestAttempt.plan,bestAttempt.ctx).reduce((n,x)=>n+x.missing,0))
         ) {
           bestAttempt = {
             ctx: cand.ctx,
@@ -1070,6 +1114,8 @@ export function optimizeScaleStrategically(
             rebuilt: cand.rebuilt,
             shiftDiffs: cand.shiftDiffs,
             crossCount: cand.crossCount,
+            sameCount: cand.sameCount,
+            restChanged: cand.restChanged,
           };
         }
       } catch {
@@ -1089,20 +1135,20 @@ export function optimizeScaleStrategically(
         bestAttempt.ctx,
         bestAttempt.plan,
         {
-          linksExpandedSameSector: tier3CrossExp.sameSectorAdded,
+          linksExpandedSameSector: bestAttempt.sameCount,
           linksExpandedCrossSector: bestAttempt.crossCount,
-          restModeSwitchedToVariable: hadFixedRest,
+          restModeSwitchedToVariable: bestAttempt.restChanged,
           shiftsRebuilt: bestAttempt.rebuilt,
           coverageBestEffort: true,
           highlights: [
-            'Modo "Não contratar ninguém": aproveita toda a capacidade legal da equipe atual priorizando dias úteis e postos essenciais.',
+            'Modo "Não contratar ninguém": aproveita toda a capacidade legal da equipe atual buscando distribuir as lacunas sem alterar a demanda.',
             ...bestAttempt.shiftDiffs.slice(0, 2),
           ],
         },
         missingTotal > 0
           ? [
-              `Ficam ${missingTotal} posto(s) descoberto(s) na semana por limite matemático da legislação trabalhista (sem extrapolar jornada nem folgas).`,
-              'Você pode ajustar o horário de funcionamento/mínimo nesses dias específicos para fechar 100% sem contratar.',
+              `Ficam ${missingTotal} posto(s) descoberto(s) na melhor proposta encontrada, sem extrapolar jornada nem folgas.`,
+              'Revise a capacidade e as necessidades desses dias; somente altere a demanda se a operação realmente permitir.',
             ]
           : [],
       );
@@ -1156,7 +1202,7 @@ export function optimizeScaleStrategically(
   if (status === 'structural_deficit') {
     const uncoveredDays = Array.from(new Set(bestZeroHireScenario.uncoveredSlots.map((u) => u.dayLabel)));
     operationalAlternativesBeforeHiring.push(
-      `Reduzir em 1 pessoa o mínimo nos horários de menor movimento (${uncoveredDays.slice(0, 3).join(', ')}) fecha o déficit sem novas contratações.`,
+      `Revisar a necessidade mínima nos horários descobertos (${uncoveredDays.slice(0, 3).join(', ') || 'ver faixas pendentes'}). Qualquer redução exige aprovação e novo cálculo.`,
     );
     operationalAlternativesBeforeHiring.push(
       'Avaliar fechar para intervalo de almoço ou encurtar abertura/fechamento em 1h nos dias de menor fluxo para encaixar a operação em menos turnos.',
@@ -1184,14 +1230,14 @@ export function optimizeScaleStrategically(
       ? `A equipe atual (${activeEmps.length} pessoa(s)) atende 100% da operação`
       : status === 'meets_with_reorganization'
         ? `A equipe atual (${activeEmps.length} pessoa(s)) atende 100% reorganizando horários — 0 contratações`
-        : `Equipe atual cobre até ${bestZeroHireScenario.coveragePercent}% sem contratar — déficit estrutural de ${bestZeroHireScenario.uncoveredSlots.reduce((s, u) => s + u.missing, 0)} posto(s)/sem`;
+        : `Melhor cobertura encontrada com a equipe atual: ${bestZeroHireScenario.coveragePercent}% — faltam ${bestZeroHireScenario.uncoveredSlots.reduce((s, u) => s + u.missing, 0)} alocação(ões)/sem`;
 
   const diagnosisSummary =
     status === 'meets_operation'
       ? `Demanda mínima de ${baseDiagnosis.weeklyDemandSlots} posto(s)/sem atendida integralmente pela capacidade atual (${baseDiagnosis.weeklyCapacitySlots} posto(s)/sem) sem necessidade de novas contratações ou mudanças drásticas de horário.`
       : status === 'meets_with_reorganization'
         ? `A configuração original travava por gargalo de turnos/folgas, mas o motor estratégico encontrou uma reorganização 100% CLT usando exclusivamente os ${activeEmps.length} colaborador(es) cadastrados — evitando ${Math.max(1, bestZeroHireScenario.hiresAvoided)} contratação(ões).`
-        : `Mesmo no aproveitamento máximo legal (${bestZeroHireScenario.teamUtilizationPercent}% da jornada contratada) dos ${activeEmps.length} colaborador(es) cadastrados, a demanda semanal (${baseDiagnosis.weeklyDemandSlots} posto(s)) excede o teto permitido pela CLT (${baseDiagnosis.weeklyCapacitySlots} posto(s)). A melhor escala possível sem contratar já foi montada abaixo.`;
+        : `A melhor proposta encontrada usa ${bestZeroHireScenario.teamUtilizationPercent}% da jornada contratada. Capacidade estimada: ${baseDiagnosis.weeklyCapacitySlots} alocação(ões)/sem; demanda cadastrada: ${baseDiagnosis.weeklyDemandSlots}. Revise vínculos, folgas e cobertura antes de decidir sobre reforço; o cálculo limitado não certifica impossibilidade de todas as alternativas.`;
 
   return {
     status,

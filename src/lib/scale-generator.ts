@@ -36,7 +36,11 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  if(employees.length>40||c.answers.shifts.length>16)throw new Error('Gere por unidade com até 40 colaboradores e 16 turnos.');
  const restIssues=restConfigurationIssues(c.answers,employees.map(e=>e.id),new Map(employees.map(e=>[e.id,e.display_name])));
  if(restIssues.length)throw new Error(`Confirme as folgas fixas de cada colaborador (${restIssues[0]}).`);
- const model:Model={optimize:'score',opType:'max',constraints:{},variables:{},binaries:{},options:{timeout:1800,tolerance:0.01,presolve:true}};
+ const model:Model={optimize:'score',opType:'max',constraints:{},variables:{},binaries:{},options:{timeout:allowCoverageShortfall?3000:1800,tolerance:allowCoverageShortfall?0.001:0.01,presolve:true}};
+ // Missing minimum seats take priority over convenience and smoothing; the
+ // bounded smoothing term then spreads shortages instead of concentrating days.
+ const shortagePenalty=2_000_000;
+ const dailyShortfalls=new Map<number,{minimum:number;keys:string[]}>();
  if(!completeCoverage(c.answers))throw new Error('Complete a cobertura de todos os dias e turnos.');
  if(specialDateIssues(c.answers).length)throw new Error('Confira a cobertura das datas especiais.');
  const sundayMaxWeeks=c.answers.union_cct?.sunday_rotation_max_weeks??3;
@@ -62,7 +66,21 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  const prevSunDate=format(addDays(parseISO(monday),-1),'yyyy-MM-dd');
  const priorSundays=Array.from({length:6},(_,i)=>format(addDays(parseISO(monday),-1-i*7),'yyyy-MM-dd'));
  const limitsByEmp=new Map(employees.map(e=>[e.id,employeeEffectiveLimits(e.id,dates,c,weekIndex)]));
- for(const [day,date]of dates.entries())if(isPlanningDate(date,c.planningStart)&&c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};if(allowCoverageShortfall&&r.minimum>0)model.variables[`short_${key}`]={[key]:1,score:-1000000};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
+ for(const [day,date]of dates.entries())if(isPlanningDate(date,c.planningStart)&&c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};if(allowCoverageShortfall&&r.minimum>0){const shortKey=`short_${key}`;model.variables[shortKey]={[key]:1,score:-shortagePenalty};const daily=dailyShortfalls.get(day)||{minimum:0,keys:[]};daily.minimum+=r.minimum;daily.keys.push(shortKey);dailyShortfalls.set(day,daily);}model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
+ // Convex incremental cost for avoidable daily shortage. A fixed baseline
+ // (demand above all active staff) needs no slack variables. This changes
+ // only the objective of an unpublishable best-effort draft, never the rules.
+ if(allowCoverageShortfall)for(const [day,daily] of dailyShortfalls){
+  const baseline=Math.max(0,daily.minimum-employees.length);
+  const balance=`daily_short_balance_${day}`;
+  model.constraints[balance]={max:baseline};
+  for(const key of daily.keys)model.variables[key]![balance]=1;
+  for(let index=0;index<Math.min(daily.minimum,employees.length);index++){
+   const cap=`daily_short_cap_${day}_${index}`;
+   model.constraints[cap]={max:1};
+   model.variables[`daily_short_level_${day}_${index}`]={[balance]:-1,[cap]:1,score:-(index+1)*100};
+  }
+ }
  for(const e of employees){
   const limits=limitsByEmp.get(e.id)!;const targetWorkdays=limits.requiredWorkdays;const maxWeeklyMinutes=Math.max(0,limits.maxWeeklyMinutes-(limits.historicalWeeklyMinutes??0));
   model.constraints[`week_${e.id}`]=limits.flexibleWorkdays?{max:targetWorkdays}:{equal:targetWorkdays};model.constraints[`hours_${e.id}`]={max:maxWeeklyMinutes};
@@ -109,7 +127,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
    for(const [idx,slice]of slices.entries()){
     if(slice.minimum<=0&&slice.ideal<=0)continue;
     const pKey=`pslot_${day}_${idx}`;
-    if(slice.minimum>0){model.constraints[pKey]={min:slice.minimum};if(allowCoverageShortfall)model.variables[`short_${pKey}`]={[pKey]:1,score:-1000000};}
+    if(slice.minimum>0){model.constraints[pKey]={min:slice.minimum};if(allowCoverageShortfall)model.variables[`short_${pKey}`]={[pKey]:1,score:-shortagePenalty};}
     if(slice.ideal>slice.minimum){
      model.constraints[`ideal_${pKey}`]={max:slice.ideal};
      model.constraints[`linked_${pKey}`]={max:0};
