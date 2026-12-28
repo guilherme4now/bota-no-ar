@@ -621,8 +621,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     const date = issue.match(/^\s*(\d{4}-\d{2}-\d{2})\b/)?.[1];
     return Boolean(date && visibleMonthDates && !visibleMonthDates.has(date));
   };
-  const periodBlockers = blockingMessages.filter(issue => !isTransitionIssue(issue));
-  const transitionBlockers = blockingMessages.filter(isTransitionIssue);
+  const publicationBlockers = blockingMessages.filter(issue => publicationIssues.includes(issue));
+  const periodBlockers = blockingMessages.filter(issue => !publicationIssues.includes(issue) && !isTransitionIssue(issue));
+  const transitionBlockers = blockingMessages.filter(issue => !publicationIssues.includes(issue) && isTransitionIssue(issue));
   const formatIssue = (issue: string) => issue.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, '$3/$2/$1');
   const missingCoverageSlots = preview?.coverage.reduce((total,row)=>total+Math.max(0,row.minimum-row.actual),0) ?? 0;
   const hasCriticalWarning = preview?.warnings?.some(w => w.severity === 'block') ?? false;
@@ -836,21 +837,31 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
               <div><h4 className="font-semibold">{stalePreview ? 'Gere a escala novamente' : strategyNeedsApply ? 'Confirme a reorganização' : blockerCount || hasCriticalWarning ? 'Ajustes necessários antes de publicar' : 'Revise e conclua sua escala'}</h4>
                 <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
               </div>
-              <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto">
+              <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2 w-full sm:flex sm:w-auto">
                 <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview || !preview.assignments.length} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
                 <Button disabled={!canPublish} onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
               </div>
             </div>
             {!publishedView && (missingCoverageSlots > 0 || (preview.coverage_issues?.length ?? 0) > 0) && <p role="status" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-foreground"><strong>Proposta com cobertura pendente.</strong> {missingCoverageSlots > 0 ? `${missingCoverageSlots} alocação(ões) mínima(s) em aberto. Confira os postos em vermelho.` : 'Confira as faixas horárias com cobertura insuficiente.'} Revise as pendências antes de publicar.</p>}
             {blockerCount > 0 && <details className="rounded-lg border border-border text-sm">
-              <summary className="cursor-pointer px-3 py-2.5 font-medium text-destructive">Ver {blockerCount} pendência(s){transitionBlockers.length > 0 && <span className="ml-2 text-xs font-normal text-muted-foreground">· {transitionBlockers.length} de semanas de transição</span>}</summary>
-              <div className="max-h-56 overflow-y-auto px-3 pb-3 space-y-3">
-                {periodBlockers.length > 0 && <div><h5 className="font-semibold text-foreground mb-1">{monthlyPreview ? 'No mês e regras gerais' : 'No período'}</h5><ul className="list-disc pl-4 space-y-1">{periodBlockers.map(issue => <li key={issue}>{formatIssue(issue)}</li>)}</ul></div>}
-                {transitionBlockers.length > 0 && <div><h5 className="font-semibold text-foreground mb-1">Semanas de transição</h5><p className="text-xs text-muted-foreground mb-1">Dias fora do mês pertencem às semanas necessárias para validar a escala. Também bloqueiam a publicação.</p><ul className="list-disc pl-4 space-y-1">{transitionBlockers.map(issue => <li key={issue}>{formatIssue(issue)}</li>)}</ul></div>}
+              <summary className="cursor-pointer px-3 py-3 font-medium text-destructive break-words">Ver {blockerCount} pendência(s)</summary>
+              <div className="px-3 pb-3 space-y-3">
+                {[
+                  {title:monthlyPreview?'No mês e regras gerais':'No período',rows:periodBlockers,description:''},
+                  {title:'Semanas de transição',rows:transitionBlockers,description:'Dias fora do mês pertencem às semanas necessárias para validar a escala. Também bloqueiam a publicação.'},
+                  {title:'Compatibilidade com a publicação',rows:publicationBlockers,description:'A configuração e as proteções do banco precisam ser compatíveis antes de publicar.'}
+                ].filter(group=>group.rows.length>0).map(group=><section key={group.title} className="rounded-lg border border-border p-3 space-y-2 min-w-0">
+                  <h5 className="font-semibold text-foreground">{group.title} <span className="font-normal text-muted-foreground">({group.rows.length})</span></h5>
+                  {group.description&&<p className="text-xs text-muted-foreground">{group.description}</p>}
+                  <ul className="list-disc pl-4 space-y-1 break-words">{group.rows.slice(0,5).map(issue=><li key={issue}>{formatIssue(issue)}</li>)}</ul>
+                  {group.rows.length>5&&<details><summary className="font-medium cursor-pointer text-primary py-1">Ver outras {group.rows.length-5} pendências</summary><ul className="list-disc pl-4 mt-1 space-y-1 break-words">{group.rows.slice(5).map(issue=><li key={issue}>{formatIssue(issue)}</li>)}</ul></details>}
+                </section>)}
               </div>
             </details>}
-            {onOpenTeam && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onOpenTeam}>Conferir equipe</Button>}
-            {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>}
+            <div className="flex flex-wrap gap-2">
+              {onOpenTeam && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onOpenTeam}>Conferir equipe</Button>}
+              {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>}
+            </div>
             {confirmation && <div ref={confirmationAnchor} className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
               <p className="text-sm">{confirmation === 'publish' ? `Publicar a escala para ${activeEmployees.length} colaborador(es)? ${monthlyPreview ? 'As semanas serão confirmadas separadamente.' : ''} A versão ficará bloqueada para edições.` : 'Salvar a prévia como proposta sem publicar?'}</p>
               <div className="flex gap-2"><Button disabled={busy || stalePreview || (confirmation === 'publish' && !canPublish)} onClick={() => void commit()}>{busy ? 'Confirmando…' : confirmation === 'publish' ? 'Confirmar Publicação' : 'Confirmar Salvamento'}</Button><Button variant="ghost" disabled={busy} onClick={() => setConfirmation(null)}>Voltar à revisão</Button></div>

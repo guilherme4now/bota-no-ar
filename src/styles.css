@@ -691,3 +691,33 @@
 .module-navigation .module-navigation-more span { min-width: 0; overflow-wrap: anywhere; }
 .module-navigation .module-navigation-link:focus-visible, .module-navigation .module-navigation-more:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 @media (max-width: 480px) { .module-navigation { grid-template-columns: 1fr; } .module-navigation-more { justify-self: end; min-height: 40px; } .module-navigation .module-navigation-link { min-height: 44px; } }
+
+
+/* Coverage setup is a portalled modal; only its content scrolls. */
+.scale-coverage-dialog { box-sizing: border-box; max-width: min(896px, calc(100vw - 24px)); }
+.scale-coverage-dialog > header, .scale-coverage-dialog > footer { min-width: 0; }
+.scale-print-report { display: none; }
+@media print {
+  /* The dedicated report is independent of active filters, scrollbar width and view mode. */
+  body:has(.scale-print-area) *:not(.scale-print-area):not(.scale-print-area *):not(:has(.scale-print-area)) { display: none !important; }
+  body:has(.scale-print-area) *:has(.scale-print-area) {
+    display: block !important; overflow: visible !important; position: static !important;
+    width: auto !important; max-width: none !important; min-width: 0 !important;
+    height: auto !important; max-height: none !important; margin: 0 !important; padding: 0 !important;
+    transform: none !important; background: white !important;
+  }
+  .scale-print-area > :not(.scale-print-report) { display: none !important; }
+  .scale-print-area { display: block !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
+  .scale-print-report { display: block !important; color: #111; background: white; font: 10px/1.3 Arial, sans-serif; }
+  .scale-print-report .scale-print-week + .scale-print-week { break-before: page; }
+  .scale-print-report header { margin-bottom: 8px; }
+  .scale-print-report h2 { font-size: 15px; font-weight: 700; margin: 0 0 4px; }
+  .scale-print-report h3 { font-size: 12px; font-weight: 600; margin: 8px 0 4px; }
+  .scale-print-report table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+  .scale-print-report thead { display: table-header-group; }
+  .scale-print-report tfoot { display: table-row-group; }
+  .scale-print-report tr { break-inside: avoid; }
+  .scale-print-report th, .scale-print-report td { border: 1px solid #bbb; padding: 4px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .scale-print-report th { background: #f4f4f5; }
+  .scale-print-report td span, .scale-print-report td strong { display: block; }
+}

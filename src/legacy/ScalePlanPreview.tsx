@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-setup';
 import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
 import { closedDate } from '@/lib/scale-special-dates';
+import ScalePrintReport from './ScalePrintReport';
 import { getNationalHolidaysBR } from '@/lib/scale-holidays';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { analyzePlan, assignmentAllowed, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
@@ -348,19 +349,11 @@ export default function ScalePlanPreview({
 
   return (
     <div className="space-y-4 scale-print-area">
-      {/* Cabeçalho exclusivo para impressão em paisagem */}
-      <div className="hidden print:block border-b border-black pb-2 mb-3">
-        <h2 className="text-base font-bold">
-          Escala 5x2 — {isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}
-        </h2>
-        <p className="text-xs">
-          {published ? 'ESCALA PUBLICADA' : 'PRÉVIA NÃO PUBLICADA'} · {allEmployees.length} colaboradores · Cobertura mínima: {summary.coverage_percent}% · {Math.round((summary.total_minutes / 60) * 10) / 10}h previstas
-        </p>
-      </div>
+      <ScalePrintReport summary={summary} context={c} dates={rawDates} title={`Escala 5x2 — ${isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}`} published={published}/>
 
-      <div className="sticky top-0 z-30 bg-background/95 backdrop-blur py-2 print:hidden flex flex-wrap items-center justify-between gap-2 border-b border-border">
+      <div className="bg-background py-2 print:hidden flex flex-wrap items-center justify-between gap-2 border-b border-border">
         <span className="font-semibold text-sm">Visualização da escala</span>
-          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
+          <div className="flex flex-wrap max-w-full rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
             <button
               type="button"
               aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
@@ -1105,7 +1098,7 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem e impressão paisagem) */}
-      <div className={cn('print:block scale-crm-table overflow-auto max-h-[70vh] print:max-h-none print:overflow-visible border border-border rounded-lg', scheduleView === 'grid' ? 'hidden sm:block' : 'hidden')}>
+      <div className={cn('scale-crm-table isolate overflow-auto max-h-[70vh] border border-border rounded-lg print:hidden', scheduleView === 'grid' ? 'hidden sm:block' : 'hidden')}>
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
@@ -1121,7 +1114,7 @@ export default function ScalePlanPreview({
                     key={d}
                     className={cn(
                       'min-w-36 text-center px-2 py-2 font-medium',
-                      !gridDateSet.has(d) && 'hidden print:table-cell',
+                      !gridDateSet.has(d) && 'hidden',
                       isSunday && 'bg-red-500/10 text-red-600 dark:text-red-400',
                       isSaturday && 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
                     )}
@@ -1173,16 +1166,7 @@ export default function ScalePlanPreview({
                     const assignedShift = shiftVis?.shift;
 
                     return (
-                      <td key={date} className={cn("p-1 text-center align-top", !gridDateSet.has(date) && "hidden print:table-cell")}>
-                        <span className="hidden print:block text-[9px] leading-tight font-medium">
-                          {a && (vacation || absence)
-                            ? 'Turno em conflito com ausência/férias'
-                            : vacation
-                            ? 'Férias'
-                            : a
-                            ? `${formatInTimeZone(a.starts_at, c.timezone, 'HH:mm')}–${formatInTimeZone(a.ends_at, c.timezone, 'HH:mm')} · ${assignedShift?.name || 'Turno'}`
-                            : absence ? 'Ausência aprovada' : 'Folga'}
-                        </span>
+                      <td key={date} className={cn("p-1 text-center align-top", !gridDateSet.has(date) && "hidden")}>
                         <select
                           disabled={locked || ((!a) && (Boolean(vacation) || absence))}
                           aria-label={`${e.display_name} em ${date}`}
@@ -1249,7 +1233,7 @@ export default function ScalePlanPreview({
                   summary.assignments.filter((a) => a.date === date).map((a) => a.employee_id),
                 ).size;
                 return (
-                  <td key={date} className={cn("px-1.5 py-1.5 align-top", !gridDateSet.has(date) && "hidden print:table-cell")}>
+                  <td key={date} className={cn("px-1.5 py-1.5 align-top", !gridDateSet.has(date) && "hidden")}>
                     {covRows.length === 0 ? (
                       <span className="block text-center text-[10px] text-muted-foreground">{coverageLabel(date, covRows).label}</span>
                     ) : (
