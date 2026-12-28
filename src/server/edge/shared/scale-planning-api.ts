@@ -72,6 +72,20 @@ async function loadContext(client:SupabaseClient,companyId:string,unitId:string,
  }
  return {planningStart:SCALE_PLANNING_START,launchCutoffPublicationReady,answers,employees:normalizedEmployees,availability:availability.data||[],absences:requests.data||[],vacations:vacationResult.data||[],existing,timezone:unit.data.timezone,setup_version:setup.data.version,rules:{daily:Math.min(answers.daily_minutes,r?.daily_max_minutes??answers.daily_minutes),weekly:Math.min(answers.weekly_minutes,r?.weekly_max_minutes??answers.weekly_minutes),rest:r?.min_rest_minutes??660,pause:r?.min_intrajourney_break_minutes??60,weeklyRest:r?.weekly_rest_minutes??1440,restDay:r?.rest_day??'flexible'}};
 }
+/** Keep internal database messages private while giving managers actionable failure information. */
+export function scaleCommitFailure(error: {code?:string;message?:string}, publish:boolean, monday:string): string {
+ const code=typeof error.code==='string'&&/^[A-Z0-9]{5,8}$/.test(error.code)?error.code:'';
+ const message=error.message||'';
+ const operation=publish?'publicar a escala':'salvar a proposta';
+ const ref=code?` (código ${code})`:'';
+ if(/already published/i.test(message))return 'Esta semana já foi publicada. Consulte Minhas escalas.';
+ if(code==='PGRST202'||code==='42883')return `O banco não disponibiliza a função de confirmação da escala. A atualização do Supabase é necessária antes de ${operation}.${ref}`;
+ if(code==='42501')return `O banco recusou a autorização para ${operation}. Verifique as permissões da função com o suporte.${ref}`;
+ if(code==='23505'||code==='23P01')return `O banco detectou um registro duplicado ou turno conflitante. Confira Minhas escalas antes de tentar novamente.${ref}`;
+ if(code==='40001'||code==='40P01'||/version|stale|setup.*changed/i.test(message))return `A escala ou configuração pode ter mudado. Atualize o histórico e tente novamente.${ref}`;
+ if(isPartialLaunchWeek(weekDates(monday),SCALE_PLANNING_START))return `O banco recusou ${operation} na semana inicial de 16 a 20/12/2026. Precisamos conferir se a proteção transacional aceita a semana parcial sem criar turnos anteriores a 16/12.${ref}`;
+ return `O banco recusou ${operation}. Confira a versão da proposta e os turnos existentes; se persistir, informe o código ao suporte.${ref}`;
+}
 export async function handleScalePlanning(req:Request,client:SupabaseClient,userId:string,commitClient?:Pick<SupabaseClient,'rpc'>):Promise<Response>{
  try{
   const url=new URL(req.url);const raw=req.method==='GET'?Object.fromEntries(url.searchParams):await req.json();const s=scope.parse(raw);
@@ -150,7 +164,7 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   // Optional server-side dependency for integration tests; never derived from a request.
   const privileged=commitClient??(await import('../../../integrations/supabase/client.server')).supabaseAdmin;
   const result=await privileged.rpc('commit_scale_week',{p_company:s.company_id,p_unit:s.unit_id,p_actor:userId,p_start:body.period_start,p_assignments:JSON.parse(JSON.stringify(assignments)) as Json,p_summary:JSON.parse(JSON.stringify(summary)) as Json,p_setup_version:c.setup_version,p_plan:body.plan_id||null,p_version:body.version||0,p_publish:body.action==='publish'});
-  if(result.error)throw new Error(result.error.message.includes('already published')?'Esta semana já foi publicada.': 'Não foi possível confirmar a proposta: revise se ela mudou ou se há turnos existentes.');
+  if(result.error)throw new Error(scaleCommitFailure(result.error,body.action==='publish',body.period_start));
   return Response.json({data:{id:result.data,summary}});
  }catch(e){return Response.json({error:e instanceof z.ZodError?'Confira os campos da configuração.':e instanceof Error?e.message:'Não foi possível planejar a escala.'},{status:400});}
 }
