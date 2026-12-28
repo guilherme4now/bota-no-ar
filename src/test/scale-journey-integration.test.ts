@@ -32,7 +32,7 @@ function fixture(){
    return chain;
   },
  } as unknown as SupabaseClient;
- const request=(action:string,extra:Record<string,unknown>={})=>handleScalePlanning(new Request('https://test.invalid/scale/planning',{method:'POST',body:JSON.stringify({company_id:COMPANY,unit_id:UNIT,period_start:monday,action,confirmed:true,...extra})}),client,EMP);
+ const request=(action:string,extra:Record<string,unknown>={},actor=EMP)=>handleScalePlanning(new Request('https://test.invalid/scale/planning',{method:'POST',body:JSON.stringify({company_id:COMPANY,unit_id:UNIT,period_start:monday,action,confirmed:true,...extra})}),client,actor);
  return {state,request};
 }
 
@@ -93,6 +93,35 @@ describe('Jornada 5x2: API real com persistência simulada',()=>{
   expect(res.status).toBe(400);
   expect((await res.json()).error).toContain('Resolva os conflitos');
   expect(adminRpc).toHaveBeenCalledTimes(1);
+ });
+ it('handles two managers saving concurrently: one succeeds and the losing request never reports success',async()=>{
+  const {request,state}=fixture();
+  const generated=await request('generate');
+  const {data}=await generated.json();
+  const payload={setup_version:3,assignments:data.summary.assignments};
+  // Test double for the atomic DB lock; both requests have already passed preflight.
+  // It deliberately rejects the second writer. Real PostgreSQL locking is not tested here.
+  let arrived=0;let release!:()=>void;
+  const bothArrived=new Promise<void>(resolve=>{release=resolve;});
+  adminRpc.mockImplementation(async (_name,args)=>{
+   const ticket=++arrived;
+   if(arrived===2)release();
+   await bothArrived;
+   if(ticket!==1)return {data:null,error:{message:'draft already exists'}};
+   state['scale_weekly_plans']=[{id:PLAN,period_start:monday,status:'draft',version:1,deleted_at:null,summary:args.p_summary,assignments:args.p_assignments}];
+   return {data:PLAN,error:null};
+  });
+  const results=await Promise.all([request('save',payload,EMP),request('save',payload,OTHER)]);
+  expect(results.map(r=>r.status).sort()).toEqual([200,400]);
+  expect(adminRpc).toHaveBeenCalledTimes(2);
+  expect(adminRpc.mock.calls.map(([,args])=>args.p_actor).sort()).toEqual([EMP,OTHER].sort());
+  expect(state['scale_weekly_plans']).toHaveLength(1);
+  const success=results.find(r=>r.status===200)!;
+  expect((await success.json()).data.id).toBe(PLAN);
+  const failed=results.find(r=>r.status===400)!;
+  expect((await failed.json()).error).toContain('Não foi possível confirmar a proposta');
+  expect((await request('save',payload,OTHER)).status).toBe(400);
+  expect(adminRpc).toHaveBeenCalledTimes(2);
  });
  it('blocks new drafts and publication without the identity of an existing proposal, and refuses duplicates',async()=>{
   const {request,state}=fixture();

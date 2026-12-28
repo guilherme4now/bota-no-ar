@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import { generatePlan, generatePlanWithCoverageFallback } from '../lib/scale-generator';
+import { generateMonthlyPlan } from '../lib/scale-monthly';
+import { analyzePlan, netMinutes, weekDates, type PlanResult, type PlanningContext } from '../lib/scale-planning';
+import { setupAnswersSchema } from '../lib/scale-setup';
+
+const monday = '2027-01-04';
+const uuid = (n: number) => 'aaa00000-0000-4000-8000-' + String(n).padStart(12, '0');
+const days = [0,1,2,3,4,5,6];
+function context(fixed = true, minimum = 6): PlanningContext {
+  const shifts = [
+    {id: uuid(101), name: 'Manhã', sector:'Operação', start:'06:00', end:'15:00', pause:60},
+    {id: uuid(102), name: 'Tarde', sector:'Operação', start:'13:00', end:'22:00', pause:60},
+  ];
+  const employees = Array.from({length:40}, (_, i) => ({id:uuid(i+1), display_name:'Pessoa teste '+(i+1), active:true}));
+  return {
+    answers: setupAnswersSchema.parse({
+      model:'5x2', sectors:['Operação'], shifts, operating_days:days,
+      daily_minutes:480, weekly_minutes:2400, rest_mode:fixed?'fixed':'variable',
+      employee_ids:employees.map(e=>e.id),
+      employee_shifts:Object.fromEntries(employees.map((e,i)=>[e.id,[shifts[Math.floor(i/20)]!.id]])),
+      fixed_rest_days:fixed?Object.fromEntries(employees.map((e,i)=>[e.id,[i%20%7,(i%20%7+1)%7]])): {},
+      coverage:days.flatMap(day=>shifts.map(s=>({day,shift_id:s.id,minimum,ideal:minimum}))),
+    }),
+    employees, existing:[], availability:[], absences:[], vacations:[],
+    timezone:'America/Sao_Paulo', setup_version:1,
+    rules:{daily:480,weekly:2400,rest:660,pause:60,weeklyRest:1440,restDay:'flexible'},
+  };
+}
+function assertWorkdays(result: PlanResult, ctx: PlanningContext, date:string) {
+  expect(result.assignments).toHaveLength(200);
+  expect(result.total_minutes).toBe(96000);
+  for (const e of ctx.employees) {
+    const rows=result.assignments.filter(a=>a.employee_id===e.id);
+    expect(new Set(rows.map(a=>a.date)).size).toBe(5);
+    expect(rows.reduce((n,a)=>n+netMinutes(a),0)).toBe(2400);
+    expect(rows.every(a=>a.break_minutes===60 && ctx.answers.employee_shifts[e.id]?.includes(a.shift_id))).toBe(true);
+    if(ctx.answers.rest_mode==='fixed')expect(result.preferences.find(p=>p.employee_id===e.id)?.off).toEqual(
+      [...ctx.answers.fixed_rest_days[e.id]!].sort((a,b)=>a-b));
+  }
+  expect(result.assignments.every(a=>weekDates(date).includes(a.date))).toBe(true);
+}
+function log(name:string,start:number,result:object) {
+  const elapsed=Math.round(performance.now()-start);
+  console.info('[stress-40] '+name+' '+JSON.stringify({elapsed_ms:elapsed,...result}));
+  return elapsed;
+}
+
+describe('Estresse 5x2: 40 colaboradores, dois turnos, operação sete dias',()=>{
+  it('geração semanal com folgas fixas e cobertura completa',()=>{
+    const ctx=context(true,13);
+    const start=performance.now();
+    const result=generatePlan(monday,ctx);
+    log('fixed-week', start, {rows:result.assignments.length,coverage:result.coverage_percent,issues:result.issues.length});
+    assertWorkdays(result,ctx,monday);
+    expect(result.issues).toEqual([]);
+    expect(result.coverage_percent).toBe(100);
+    expect(analyzePlan(result.assignments,monday,ctx).issues).toEqual([]);
+  },30_000);
+  it('geração semanal com folgas variáveis e demanda atendível',()=>{
+    const ctx=context(false,13);
+    const start=performance.now();
+    const result=generatePlan(monday,ctx);
+    log('variable-week',start,{rows:result.assignments.length,coverage:result.coverage_percent,issues:result.issues.length});
+    assertWorkdays(result,ctx,monday);
+    expect(result.issues).toEqual([]);
+    expect(result.coverage_percent).toBe(100);
+  },30_000);
+  it('geração semanal com folgas variáveis e déficit real de cobertura',()=>{
+    const ctx=context(false,16);
+    const start=performance.now();
+    const result=generatePlanWithCoverageFallback(monday,ctx);
+    log('variable-understaffed',start,{rows:result.assignments.length,coverage:result.coverage_percent,issues:result.issues.length});
+    assertWorkdays(result,ctx,monday);
+    expect(result.coverage_percent).toBeLessThan(100);
+    expect(result.issues).toEqual(result.coverage_issues);
+    expect(result.issues.length).toBeGreaterThan(0);
+  },30_000);
+  it('geração mensal com histórico acumulado e os 40 colaboradores',()=>{
+    const ctx=context(true,13);
+    const progress:number[]=[];
+    const start=performance.now();
+    const result=generateMonthlyPlan('2027-01',ctx,0,(week)=>progress.push(week));
+    log('fixed-month',start,{weeks:result.mondays.length,rows:result.allAssignments.length,coverage:result.overallCoveragePercent,issues:result.issues.length});
+    expect(result.issues).toEqual([]);
+    expect(result.overallCoveragePercent).toBe(100);
+    expect(progress).toHaveLength(result.mondays.length);
+    expect(result.allAssignments).toHaveLength(200*result.mondays.length);
+    const history=[...ctx.existing];
+    for(const week of result.mondays) {
+      const summary=result.weeklySummaries[week]!;
+      const chained={...ctx,existing:[...history]};
+      assertWorkdays(summary,chained,week);
+      expect(analyzePlan(summary.assignments,week,chained).issues).toEqual([]);
+      history.push(...summary.assignments.map(a=>({...a,status:'confirmed'})));
+    }
+  },60_000);
+});
