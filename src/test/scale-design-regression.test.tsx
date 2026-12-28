@@ -2,6 +2,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import ScaleCoverageEditor from '../legacy/ScaleCoverageEditor';
 import ScalePrintReport from '../legacy/ScalePrintReport';
+import ScalePlanPreview from '../legacy/ScalePlanPreview';
+import {buildResultsCoverage} from '../legacy/ScaleResultsOverview';
 import { setupAnswersSchema } from '../lib/scale-setup';
 import { analyzePlan, makeAssignment, type PlanningContext } from '../lib/scale-planning';
 
@@ -47,5 +49,35 @@ describe('Regressões de interface da escala',()=>{
     expect(sections[2]).toHaveTextContent('31/12/2026');
     expect(sections[2]).toHaveTextContent('08:00–17:00');
     expect(report).toHaveTextContent('PRÉVIA NÃO PUBLICADA');
+  });
+  it('não compensa falta de um posto com excesso em outro e distingue dias sem dados',()=>{
+    const other='33333333-3333-4333-8333-333333333333';
+    const c:PlanningContext={...ctx,answers:{...ctx.answers,operating_days:[0,1,2,3,4],shifts:[...ctx.answers.shifts,{...ctx.answers.shifts[0]!,id:other,name:'Outro posto'}]}};
+    const summary={...analyzePlan([], '2026-12-21',ctx),coverage:[
+      {date:'2026-12-21',shift_id:shift,minimum:1,ideal:2,actual:2},
+      {date:'2026-12-21',shift_id:other,minimum:1,ideal:1,actual:0},
+    ]};
+    const day=buildResultsCoverage(summary,c,['2026-12-21']);
+    expect(day.percent).toBe(50);
+    expect(day.days[0]).toMatchObject({minimum:2,fulfilled:1,missing:1,state:'gap'});
+    const period=buildResultsCoverage(summary,c,['2026-12-21','2026-12-22','2026-12-26']);
+    expect(period.percent).toBeNull();
+    expect(period.days.map(d=>d.state)).toEqual(['gap','unknown','closed']);
+  });
+  it('abre o dia correto no Kanban e oferece solução sem editar automaticamente',()=>{
+    const dates=['2026-12-21','2026-12-22'];
+    const summary={...analyzePlan([], '2026-12-21',ctx),coverage:dates.map(date=>({date,shift_id:shift,minimum:1,ideal:1,actual:0}))};
+    const onChange=vi.fn();
+    render(<ScalePlanPreview summary={summary} context={ctx} monday="2026-12-21" datesOverride={dates} isMonthly monthLabel="Dezembro" locked={false} published={false} onChange={onChange}/>);
+    const map=screen.getByLabelText('Mapa de cobertura diária');
+    expect(within(map).getByRole('button',{name:/21\/12\/2026 · Faltam 1/})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Domingos'}));
+    fireEvent.click(within(map).getByRole('button',{name:/22\/12\/2026 · Faltam 1/}));
+    expect(screen.getByRole('button',{name:'Kanban'})).toHaveAttribute('aria-pressed','true');
+    expect(screen.getByRole('button',{name:'Todos os dias'})).toHaveAttribute('aria-pressed','true');
+    expect(screen.getByLabelText('Kanban de cobertura')).toHaveTextContent('22/12/2026');
+    fireEvent.click(within(screen.getByLabelText('Postos prioritários')).getAllByRole('button',{name:'Buscar solução'})[0]!);
+    expect(screen.getByRole('dialog',{name:'Tina · Sugestões de cobertura'})).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

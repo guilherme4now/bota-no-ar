@@ -878,6 +878,101 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             monthLabel={currentMonthLabel}
             strategicChanges={activeStrategicScenario?.changes}
             defaultViewMode="grid"
+            exportActions={<>
+            <Button
+              variant="outline" size="sm"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => {
+                const map = new Map((activeCtx.employees || []).map((e) => [e.id, e.display_name]));
+                const shiftMap = new Map((activeCtx.answers.shifts || []).map((s) => [s.id, s.name]));
+                const rowsToExport = planningMode === 'month' && monthlyPreview
+                  ? preview.assignments.filter((a) => monthlyPreview.dates.includes(a.date))
+                  : preview.assignments;
+                exportScaleAssignmentsCsv(rowsToExport, map, publishedView ? 'atentai-escala-5x2-publicada' : 'atentai-escala-5x2-previa-nao-publicada', {
+                  shiftNames: shiftMap,
+                  timezone: activeCtx.timezone,
+                });
+              }}
+            >
+              <Download className="size-4 mr-2" /> Exportar Excel (CSV)
+            </Button>
+            <Button
+              variant="outline" size="sm"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => {
+                const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START));
+                const dateSet = new Set(periodDates);
+                const periodAssignments = preview.assignments.filter((a) => dateSet.has(a.date));
+                const activeEmps = (activeCtx.employees || []).filter(
+                  (e) => e.active && activeCtx.answers.employee_ids.includes(e.id),
+                );
+                const regimes: Record<string, EmployeeContractRegime> = {};
+                for (const e of activeEmps) {
+                  const cfg = activeCtx.answers.employees_config?.[e.id];
+                  if (cfg) {
+                    regimes[e.id] = {
+                      sector: cfg.sector,
+                      regime: cfg.regime,
+                      dailyHours: cfg.daily_hours,
+                      weeklyHours: cfg.weekly_hours,
+                    };
+                  }
+                }
+                const ot = calculateOvertime(periodAssignments, activeEmps, regimes, activeCtx.rules, activeCtx.timezone, {
+                  specialDates: activeCtx.answers.special_dates,
+                  includeNightExtension: activeCtx.answers.union_cct?.apply_night_extension_sumula_60 === true,
+                  alternating: activeCtx.answers.rest_mode === 'alternating_6x1_4x3',
+                });
+                const summaryRows = activeEmps.map((e) => {
+                  const cfg = activeCtx.answers.employees_config?.[e.id];
+                  const empRows = periodAssignments.filter((a) => a.employee_id === e.id);
+                  const workedDays = new Set(empRows.map((a) => a.date)).size;
+                  const nonWorkedDates = periodDates.filter(d => !empRows.some(row => row.date === d));
+                  const vacDays = nonWorkedDates.filter((d) => vacationOnDate(activeCtx.vacations || [], e.id, d)).length;
+                  const absenceDays = nonWorkedDates.filter(d => !vacationOnDate(activeCtx.vacations || [], e.id, d) && approvedFullDayOff(activeCtx, e.id, d)).length;
+                  const offDays = Math.max(0, nonWorkedDates.length - vacDays - absenceDays);
+                  const d = ot[e.id];
+                  return {
+                    employeeName: e.display_name,
+                    sector: cfg?.sector || activeCtx.answers.sectors[0] || 'Geral',
+                    regime: cfg?.regime || (activeCtx.answers.rest_mode === 'alternating_6x1_4x3' ? 'alternating_6x1_4x3 (modelo da unidade)' : `${activeCtx.answers.model} (modelo da unidade - sem regime individual)`),
+                    workedDays,
+                    offDays,
+                    vacationDays: vacDays,
+                    absenceDays,
+                    sundaysWorked: d?.sundayCount ?? 0,
+                    holidaysWorked: d?.holidayCount ?? 0,
+                    regularMinutes: d?.regularMinutes ?? 0,
+                    rawNightMinutes: d?.rawNightMinutes ?? 0,
+                    reducedNightMinutes: d?.reducedNightMinutes ?? 0,
+                    nightExtensionRawMinutes: d?.nightExtensionRawMinutes ?? 0,
+                    overtime50Minutes: d?.overtimeWeekdayMinutes ?? 0,
+                    overtime100Minutes: d?.overtimeSundayMinutes ?? 0,
+                    totalWorkedMinutes: d?.totalWorkedMinutes ?? 0,
+                  };
+                });
+                const label = planningMode === 'month' ? currentMonthLabel : `Semana ${monday.split('-').reverse().join('/')}`;
+                exportAccountingSummaryCsv(summaryRows, `${label} — ${publishedView ? 'Publicada' : 'Prévia não publicada'}`, publishedView ? 'atentai-resumo-contabil-5x2-publicada' : 'atentai-resumo-contabil-5x2-previa');
+              }}
+            >
+              <Download className="size-4 mr-2" /> Resumo Contábil (CSV)
+            </Button>
+            <Button
+              variant="outline" size="sm"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => void copyWhatsAppSummary(activeCtx)}
+            >
+              {copiedWhatsApp ? <Check className="size-4 mr-2 text-emerald-600" /> : <Copy className="size-4 mr-2" />}
+              {copiedWhatsApp ? 'Copiado para WhatsApp' : 'Copiar para WhatsApp'}
+            </Button>
+            <Button
+              variant="outline" size="sm"
+              disabled={busy || preview.assignments.length === 0}
+              onClick={() => window.print()}
+            >
+              <Printer className="size-4 mr-2" /> Imprimir / PDF
+            </Button>
+            </>}
             published={publishedView}
             locked={publishedView || busy || reusedPublishedWeeks > 0}
             onChange={(assignments) => {
@@ -1029,99 +1124,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 </div>
               </div>
             )}
-            <Button
-              variant="outline"
-              disabled={busy || preview.assignments.length === 0}
-              onClick={() => {
-                const map = new Map((activeCtx.employees || []).map((e) => [e.id, e.display_name]));
-                const shiftMap = new Map((activeCtx.answers.shifts || []).map((s) => [s.id, s.name]));
-                const rowsToExport = planningMode === 'month' && monthlyPreview
-                  ? preview.assignments.filter((a) => monthlyPreview.dates.includes(a.date))
-                  : preview.assignments;
-                exportScaleAssignmentsCsv(rowsToExport, map, publishedView ? 'atentai-escala-5x2-publicada' : 'atentai-escala-5x2-previa-nao-publicada', {
-                  shiftNames: shiftMap,
-                  timezone: activeCtx.timezone,
-                });
-              }}
-            >
-              <Download className="size-4 mr-2" /> Exportar Excel (CSV)
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || preview.assignments.length === 0}
-              onClick={() => {
-                const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START));
-                const dateSet = new Set(periodDates);
-                const periodAssignments = preview.assignments.filter((a) => dateSet.has(a.date));
-                const activeEmps = (activeCtx.employees || []).filter(
-                  (e) => e.active && activeCtx.answers.employee_ids.includes(e.id),
-                );
-                const regimes: Record<string, EmployeeContractRegime> = {};
-                for (const e of activeEmps) {
-                  const cfg = activeCtx.answers.employees_config?.[e.id];
-                  if (cfg) {
-                    regimes[e.id] = {
-                      sector: cfg.sector,
-                      regime: cfg.regime,
-                      dailyHours: cfg.daily_hours,
-                      weeklyHours: cfg.weekly_hours,
-                    };
-                  }
-                }
-                const ot = calculateOvertime(periodAssignments, activeEmps, regimes, activeCtx.rules, activeCtx.timezone, {
-                  specialDates: activeCtx.answers.special_dates,
-                  includeNightExtension: activeCtx.answers.union_cct?.apply_night_extension_sumula_60 === true,
-                  alternating: activeCtx.answers.rest_mode === 'alternating_6x1_4x3',
-                });
-                const summaryRows = activeEmps.map((e) => {
-                  const cfg = activeCtx.answers.employees_config?.[e.id];
-                  const empRows = periodAssignments.filter((a) => a.employee_id === e.id);
-                  const workedDays = new Set(empRows.map((a) => a.date)).size;
-                  const nonWorkedDates = periodDates.filter(d => !empRows.some(row => row.date === d));
-                  const vacDays = nonWorkedDates.filter((d) => vacationOnDate(activeCtx.vacations || [], e.id, d)).length;
-                  const absenceDays = nonWorkedDates.filter(d => !vacationOnDate(activeCtx.vacations || [], e.id, d) && approvedFullDayOff(activeCtx, e.id, d)).length;
-                  const offDays = Math.max(0, nonWorkedDates.length - vacDays - absenceDays);
-                  const d = ot[e.id];
-                  return {
-                    employeeName: e.display_name,
-                    sector: cfg?.sector || activeCtx.answers.sectors[0] || 'Geral',
-                    regime: cfg?.regime || (activeCtx.answers.rest_mode === 'alternating_6x1_4x3' ? 'alternating_6x1_4x3 (modelo da unidade)' : `${activeCtx.answers.model} (modelo da unidade - sem regime individual)`),
-                    workedDays,
-                    offDays,
-                    vacationDays: vacDays,
-                    absenceDays,
-                    sundaysWorked: d?.sundayCount ?? 0,
-                    holidaysWorked: d?.holidayCount ?? 0,
-                    regularMinutes: d?.regularMinutes ?? 0,
-                    rawNightMinutes: d?.rawNightMinutes ?? 0,
-                    reducedNightMinutes: d?.reducedNightMinutes ?? 0,
-                    nightExtensionRawMinutes: d?.nightExtensionRawMinutes ?? 0,
-                    overtime50Minutes: d?.overtimeWeekdayMinutes ?? 0,
-                    overtime100Minutes: d?.overtimeSundayMinutes ?? 0,
-                    totalWorkedMinutes: d?.totalWorkedMinutes ?? 0,
-                  };
-                });
-                const label = planningMode === 'month' ? currentMonthLabel : `Semana ${monday.split('-').reverse().join('/')}`;
-                exportAccountingSummaryCsv(summaryRows, `${label} — ${publishedView ? 'Publicada' : 'Prévia não publicada'}`, publishedView ? 'atentai-resumo-contabil-5x2-publicada' : 'atentai-resumo-contabil-5x2-previa');
-              }}
-            >
-              <Download className="size-4 mr-2" /> Resumo Contábil (CSV)
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || preview.assignments.length === 0}
-              onClick={() => void copyWhatsAppSummary(activeCtx)}
-            >
-              {copiedWhatsApp ? <Check className="size-4 mr-2 text-emerald-600" /> : <Copy className="size-4 mr-2" />}
-              {copiedWhatsApp ? 'Copiado para WhatsApp' : 'Copiar para WhatsApp'}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy || preview.assignments.length === 0}
-              onClick={() => window.print()}
-            >
-              <Printer className="size-4 mr-2" /> Imprimir / PDF
-            </Button>
+
           </div>
 
         </>

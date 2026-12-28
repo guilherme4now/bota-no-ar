@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { format, parseISO, startOfWeek } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
-import { ShieldCheck, AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck, Sparkles, Users, Table2, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck, Sparkles, Users, Table2, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -9,6 +9,7 @@ import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-
 import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
 import { closedDate } from '@/lib/scale-special-dates';
 import ScalePrintReport from './ScalePrintReport';
+import ScaleResultsOverview from './ScaleResultsOverview';
 import { getNationalHolidaysBR } from '@/lib/scale-holidays';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { analyzePlan, assignmentAllowed, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
@@ -55,6 +56,7 @@ export interface ScalePlanPreviewProps {
   strategicChanges?: StrategicChangeSummary | undefined;
   defaultViewMode?: 'grid' | 'employee';
   onChange: (a: PlanAssignment[]) => void;
+  exportActions?: ReactNode;
 }
 
 export default function ScalePlanPreview({
@@ -69,6 +71,7 @@ export default function ScalePlanPreview({
   strategicChanges,
   defaultViewMode = 'grid',
   onChange,
+  exportActions,
 }: ScalePlanPreviewProps) {
   const rawDates = datesOverride && datesOverride.length > 0 ? datesOverride : weekDates(monday);
   const [selectedSector, setSelectedSector] = useState('all');
@@ -115,6 +118,11 @@ export default function ScalePlanPreview({
   const gridDates = isMonthly ? dates.filter(date => weekOf(date) === activeWeek) : dates;
   const gridDateSet = new Set(gridDates);
   const gridAnchor = useRef<HTMLDivElement>(null);
+  const viewAnchor = useRef<HTMLDivElement>(null);
+  const inspectDay = (date:string) => {
+    setSelectedSector('all'); setSelectedShiftId('all'); setDayView('all'); setMobileDate(date); setScheduleView('kanban');
+    viewAnchor.current?.scrollIntoView?.({block:'start',behavior:'smooth'});
+  };
   const jumpToGrid = useRef(false);
   useEffect(() => {
     if (scheduleView === 'grid' && jumpToGrid.current) {
@@ -300,6 +308,8 @@ export default function ScalePlanPreview({
     }
   }
   const displayIssues = Array.from(new Set([...summary.issues, ...periodDemandIssues]));
+  const coveredGapMessages=new Set(summary.coverage.filter(r=>rawDateSet.has(r.date)&&r.actual<r.minimum).map(r=>`${r.date} · ${c.answers.shifts.find(sh=>sh.id===r.shift_id)?.name}: faltam ${r.minimum-r.actual} pessoa(s) para a cobertura mínima.`));
+  const otherIssues=displayIssues.filter(issue=>!coveredGapMessages.has(issue));
   const distributionExplanation = explainPlanDistribution(summary, c, rawDates, strategicChanges, unionAudit);
   const filteredEmployeeIds = new Set(employees.map((e) => e.id));
   const employeeSheets = buildEmployeeScheduleSheets(summary.assignments, dates, c).filter((s) =>
@@ -351,89 +361,10 @@ export default function ScalePlanPreview({
     <div className="space-y-4 scale-print-area">
       <ScalePrintReport summary={summary} context={c} dates={rawDates} title={`Escala 5x2 — ${isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}`} published={published}/>
 
-      <div className="bg-background py-2 print:hidden flex flex-wrap items-center justify-between gap-2 border-b border-border">
-        <span className="font-semibold text-sm">Visualização da escala</span>
-          <div className="flex flex-wrap max-w-full rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
-            <button
-              type="button"
-              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
-                scheduleView === 'grid'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Table2 className="size-3.5" />
-              Grade por Dia
-            </button>
-            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
-            <button
-              type="button"
-              aria-pressed={scheduleView === 'employee'} onClick={() => setScheduleView('employee')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
-                scheduleView === 'employee'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Users className="size-3.5" />
-              Por Colaborador
-            </button>
-          </div>
-      </div>
-      {/* Cards de Métricas Principais */}
-      <div className="rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-subtle)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border/60 overflow-hidden no-print">
-        <div className="p-4 sm:p-5">
-          <span className="text-xs text-muted-foreground font-medium">Cobertura Mínima</span>
-          <strong className="mt-1.5 block text-2xl sm:text-3xl tracking-tight text-foreground font-semibold tabular-nums">{summary.coverage.some(row => rawDates.includes(row.date)) ? `${summary.coverage_percent}%` : '—'}</strong>
-          <small className="mt-0.5 block text-[11px] text-muted-foreground">Alocações mínimas atendidas</small>
-        </div>
-
-        <div className="p-4 sm:p-5">
-          <span className="text-xs text-muted-foreground font-medium">Horas Previstas</span>
-          <strong className="mt-1.5 block text-2xl sm:text-3xl tracking-tight text-foreground font-semibold tabular-nums">
-            {Math.round((summary.total_minutes / 60) * 10) / 10}h
-          </strong>
-          <small className="mt-0.5 block text-[11px] text-muted-foreground">
-            {isMonthly ? 'Total do mês planejado' : 'Total da semana'} · {distributionExplanation.metrics.utilizationPercent}% aproveitamento
-          </small>
-        </div>
-
-        <div className="p-4 sm:p-5">
-          <span className="text-xs text-muted-foreground font-medium">Horas Extras (CCT)</span>
-          <strong className={cn('mt-1.5 block text-2xl sm:text-3xl tracking-tight font-semibold tabular-nums', unionAudit.totalOvertimeHours > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-foreground')}>
-            {unionAudit.totalOvertimeHours}h
-          </strong>
-          <small className="mt-0.5 block text-[11px] text-muted-foreground">
-            {unionAudit.totalOvertime50Hours}h (50%) · {unionAudit.totalOvertime100Hours}h (100%)
-          </small>
-        </div>
-
-        <div className="p-4 sm:p-5">
-          <span className="text-xs text-muted-foreground font-medium">Verificação de regras</span>
-          <div className="flex items-center gap-1.5 mt-2">
-            {unionAudit.isCompliant && displayIssues.length === 0 ? (
-              <span className="inline-flex items-center gap-1.5 text-primary font-semibold text-sm">
-                <ShieldCheck className="size-4 shrink-0" /> Sem alertas detectados
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 text-destructive font-semibold text-sm">
-                <AlertTriangle className="size-4 shrink-0" /> Revisão necessária
-              </span>
-            )}
-          </div>
-          <small className="block text-[11px] text-muted-foreground mt-1">Não certifica conformidade trabalhista. Revise com o RH.</small>
-          <button
-            type="button"
-            className="text-xs text-primary hover:underline block mt-1.5 text-left font-medium"
-            onClick={() => setShowUnionAudit(!showUnionAudit)}
-          >
-            {showUnionAudit ? 'Ocultar auditoria' : 'Ver auditoria e memória'}
-          </button>
-        </div>
-      </div>
+      <ScaleResultsOverview summary={summary} context={c} dates={rawDates} label={isMonthly?(monthLabel||'Período mensal'):'Período semanal'} published={published} locked={locked} activeDay={activeDay} teamCount={allEmployees.length}
+        overtimeHours={unionAudit.totalOvertimeHours} overtime50={unionAudit.totalOvertime50Hours} overtime100={unionAudit.totalOvertime100Hours}
+        reviewRequired={!unionAudit.isCompliant||displayIssues.length>0||(summary.warnings??[]).some(w=>w.severity==='block'||w.severity==='legal')}
+        auditOpen={showUnionAudit} onToggleAudit={()=>setShowUnionAudit(v=>!v)} onDay={inspectDay} onGap={row=>setGapTarget({date:row.date,shiftId:row.shift_id})} exportActions={exportActions}/>
 
       {/* Diagnóstico Operacional e Por que esta Distribuição é a Mais Adequada */}
       <details
@@ -680,10 +611,44 @@ export default function ScalePlanPreview({
         </div>
       )}
 
+      <div ref={viewAnchor} className="scroll-mt-20"/>
+      <div className="bg-card print:hidden flex flex-wrap items-center justify-between gap-2 border border-border rounded-xl p-3">
+        <span className="font-semibold text-sm">Visualização da escala</span>
+          <div className="flex flex-wrap max-w-full rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
+            <button
+              type="button"
+              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                scheduleView === 'grid'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Table2 className="size-3.5" />
+              Grade por Dia
+            </button>
+            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
+            <button
+              type="button"
+              aria-pressed={scheduleView === 'employee'} onClick={() => setScheduleView('employee')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                scheduleView === 'employee'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Users className="size-3.5" />
+              Por Colaborador
+            </button>
+          </div>
+      </div>
       {/* Barra de Filtros: Setor, Turno, Domingos e Feriados */}
-      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
-        <div className="flex flex-wrap items-center gap-2">
-          <Filter className="size-4 text-muted-foreground" />
+      <div className="rounded-xl border border-border bg-card p-3 sm:p-4 space-y-3 no-print">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground sm:col-span-2">
+          <Filter className="size-4 text-muted-foreground" /> Filtrar visualização</span>
           <select
             aria-label="Filtrar por setor"
             className="admin-select text-xs"
@@ -708,7 +673,7 @@ export default function ScalePlanPreview({
               <option key={sh.id} value={sh.id}>{sh.name} ({sh.start}–{sh.end})</option>
             ))}
           </select>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1 sm:col-span-2">
             {([
               ['all', 'Todos os dias'],
               ['sundays', 'Domingos'],
@@ -717,6 +682,7 @@ export default function ScalePlanPreview({
               <button
                 key={key}
                 type="button"
+                aria-pressed={dayView===key}
                 className={`bolso-pill text-xs ${dayView === key ? 'selected' : ''}`}
                 onClick={() => setDayView(key)}
               >
@@ -1098,7 +1064,7 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem e impressão paisagem) */}
-      <div className={cn('scale-crm-table isolate overflow-auto max-h-[70vh] border border-border rounded-lg print:hidden', scheduleView === 'grid' ? 'hidden sm:block' : 'hidden')}>
+      <div className={cn('scale-crm-table scale-results-grid isolate overflow-auto max-h-[70vh] border border-border rounded-lg print:hidden', scheduleView === 'grid' ? 'hidden sm:block' : 'hidden')}>
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
@@ -1241,7 +1207,7 @@ export default function ScalePlanPreview({
                         {covRows.map((row) => {
                           const actual = row.actual;
                           const sh = c.answers.shifts.find((s) => s.id === row.shift_id);
-                          const shortName = (sh?.name || 'Turno').slice(0, 10);
+                          const shortName = sh?.name || 'Turno';
                           const met = actual >= row.minimum;
                           return (
                             <div
@@ -1254,7 +1220,7 @@ export default function ScalePlanPreview({
                                   : 'bg-destructive/15 text-destructive font-bold',
                               )}
                             >
-                              {!met && !locked && !published ? <button type="button" className="w-full cursor-pointer underline underline-offset-2" aria-label={`Sugerir cobertura para ${sh?.name || 'Turno'} em ${date}`} onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>{shortName} {actual}/{row.minimum}</button> : <span className="block truncate">{shortName} {actual}/{row.minimum}</span>}
+                              {!met && !locked && !published ? <button type="button" className="w-full cursor-pointer underline underline-offset-2" aria-label={`Sugerir cobertura para ${sh?.name || 'Turno'} em ${date}`} onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>{shortName} {actual}/{row.minimum}</button> : <span className="block break-words">{shortName} {actual}/{row.minimum}</span>}
                               {sh && (
                                 <span className="block text-[9px] opacity-80 tabular-nums">
                                   {sh.start}–{sh.end}
@@ -1277,10 +1243,10 @@ export default function ScalePlanPreview({
       </div>
 
       <section className="space-y-3" aria-label="Central de pendências da escala">
-        <div><h3 className="text-lg font-semibold">Central de pendências</h3><p className="text-sm text-muted-foreground">Revise os problemas por prioridade. Os cartões refletem a análise de toda a escala, mesmo com filtros ativos.</p></div>
+        <div><h3 className="text-lg font-semibold">Central de pendências</h3><p className="text-sm text-muted-foreground">Demais verificações e avisos. Os postos descobertos no período estão no resumo acima; os filtros não alteram a auditoria.</p></div>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
           {[
-            { title: 'Ajustar antes de publicar', rows: [...displayIssues, ...(summary.warnings ?? []).filter(w => w.severity === 'block').map(w => w.message)], tone: 'border-destructive/40', empty: 'Nenhum bloqueio identificado nesta análise.' },
+            { title: 'Ajustar antes de publicar', rows: [...otherIssues, ...(summary.warnings ?? []).filter(w => w.severity === 'block').map(w => w.message)], tone: 'border-destructive/40', empty: 'Nenhum bloqueio identificado nesta análise.' },
             { title: 'Revisar regras legais', rows: (summary.warnings ?? []).filter(w => w.severity === 'legal').map(w => w.message), tone: 'border-amber-500/40', empty: 'Nenhum alerta legal identificado nesta análise.' },
             { title: 'Atenção operacional', rows: (summary.warnings ?? []).filter(w => w.severity === 'operational').map(w => w.message), tone: 'border-border', empty: 'Nenhum aviso operacional identificado nesta análise.' },
           ].map(lane => {
@@ -1289,12 +1255,14 @@ export default function ScalePlanPreview({
               <h4 className="flex items-center justify-between gap-2 text-sm font-semibold">{lane.title}<span className="rounded-full bg-background px-2 py-1 tabular-nums">{rows.length}</span></h4>
               {!rows.length && <p className="text-sm text-muted-foreground">{lane.empty}</p>}
               {rows.slice(0, 4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}
-              {rows.length > 4 && <details><summary className="cursor-pointer py-2 text-sm font-medium">Ver mais {rows.length - 4}</summary><div className="max-h-64 overflow-y-auto space-y-2">{rows.slice(4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}</div></details>}
+              {rows.length > 4 && <details><summary className="cursor-pointer py-2 text-sm font-medium">Ver mais {rows.length - 4}</summary><div className="space-y-2">{rows.slice(4).map(message => <div key={message} className="rounded-lg border border-border bg-card p-3 text-sm break-words">{message}</div>)}</div></details>}
             </section>;
           })}
         </div>
       </section>
 
+      {/* Distribuição descritiva, sem presumir igualdade de regimes. */}
+      {allEmployees.length>0&&(()=>{const stats=allEmployees.map(e=>getEmployeeStats(e.id));const range=(values:number[])=>Math.min(...values)===Math.max(...values)?String(values[0]):Math.min(...values)+'–'+Math.max(...values);return <section className="rounded-xl border border-border bg-card p-4 space-y-2" aria-label="Distribuição de folgas e domingos"><h3 className="text-base font-semibold">Folgas e domingos</h3><div className="grid grid-cols-2 gap-2"><div className="rounded-lg bg-muted/40 p-3"><span className="text-xs text-muted-foreground">Folgas por pessoa</span><strong className="block text-2xl font-semibold tabular-nums">{range(stats.map(st=>st.offDays))}</strong></div><div className="rounded-lg bg-muted/40 p-3"><span className="text-xs text-muted-foreground">Domingos trabalhados por pessoa</span><strong className="block text-2xl font-semibold tabular-nums">{range(stats.map(st=>st.sundaysWorked))}</strong></div></div><p className="text-xs text-muted-foreground">Menor e maior quantidade no período. Compare considerando o regime, as férias e as ausências de cada colaborador.</p></section>;})()}
       {/* Preferências de folga atendidas */}
       <details className="border border-border rounded-lg p-4 bg-muted/10 space-y-2">
         <summary className="font-medium cursor-pointer text-sm">Preferências individuais de folga</summary>
