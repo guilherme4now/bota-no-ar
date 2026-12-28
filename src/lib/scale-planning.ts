@@ -178,5 +178,12 @@ let consecutive=0;let last='';let intersectsWeek=false;for(const s of history){c
   const periodDeficits=evaluatePeriodDemands(c.answers,employees,{assignments,dates,timezone:c.timezone,daysToCheck:openDaysToCheck});
   for(const d of periodDeficits)coverageIssues.push(d.message);
  }
- const minimum=coverage.reduce((n,r)=>n+r.minimum,0);return {assignments,warnings,issues:[...new Set([...issues,...coverageIssues])],...(coverageIssues.length?{coverage_issues:[...new Set(coverageIssues)]}:{}),coverage,preferences,total_minutes:assignments.reduce((n,a)=>n+netMinutes(a),0),coverage_percent:minimum?Math.round(100*coverage.reduce((n,r)=>n+Math.min(r.actual,r.minimum),0)/minimum):100};
+ return {assignments,warnings,issues:[...new Set([...issues,...coverageIssues])],...(coverageIssues.length?{coverage_issues:[...new Set(coverageIssues)]}:{}),coverage,preferences,total_minutes:assignments.reduce((n,a)=>n+netMinutes(a),0),coverage_percent:minimumCoveragePercent(coverage)};
+}
+
+/** Never round an incomplete minimum coverage up to a publishable-looking 100%. */
+export function minimumCoveragePercent(coverage: PlanResult['coverage']): number {
+ const minimum=coverage.reduce((n,r)=>n+r.minimum,0);
+ const filled=coverage.reduce((n,r)=>n+Math.min(r.actual,r.minimum),0);
+ return !minimum||filled>=minimum?100:Math.min(99,Math.round(100*filled/minimum));
 }

@@ -185,10 +185,10 @@ describe('Strategic Zero-Hire Scale Optimization Engine', () => {
     expect(report.bestZeroHireScenario.planResult.issues).toEqual([]);
   });
 
-  it('Tier 3: reorganizes fragmented shift hours significantly (CLT Art. 71 up to 2h break) to cover 08:00-18:00 Mon-Sat with 2 employees and ZERO hires', () => {
+  it('Tier 3: never claims full coverage by deleting required overlapping posts', () => {
     // Store operates Mon-Sat 08:00-18:00 (10h gross).
     // Currently configured with 2 shifts/day (12 slots/week), impossible for 2 employees on 5x2 (max 10 slots/week).
-    // Rebuilding into 1 compact CLT Art. 71 shift (08:00-18:00, pause 120min = 8h net <= 8h24 daily limit) reduces demand to 6 slots/week -> 100% feasible with 0 hires!
+    // Replacing two required overlapping shifts with one would hide unmet demand.
     const ctx: PlanningContext = {
       answers: setupAnswersSchema.parse({
         model: '5x2',
@@ -229,12 +229,11 @@ describe('Strategic Zero-Hire Scale Optimization Engine', () => {
     };
 
     const report = optimizeScaleStrategically(MONDAY, ctx);
-    expect(report.status).toBe('meets_with_reorganization');
-    expect(report.bestZeroHireScenario.tier).toBe(3);
-    expect(report.bestZeroHireScenario.meetsOperation).toBe(true);
-    expect(report.bestZeroHireScenario.changes.shiftsRebuilt).toBe(true);
-    expect(report.bestZeroHireScenario.hiresNeeded).toBe(0);
-    expect(report.bestZeroHireScenario.planResult.issues).toEqual([]);
+    expect(report.status).toBe('structural_deficit');
+    expect(report.bestZeroHireScenario.meetsOperation).toBe(false);
+    expect(report.bestZeroHireScenario.changes.shiftsRebuilt).toBe(false);
+    expect(report.bestZeroHireScenario.coveragePercent).toBeLessThan(100);
+    expect(report.bestZeroHireScenario.planResult.coverage.reduce((n,r)=>n+r.minimum,0)).toBe(12);
     // Verify CLT Art. 71 break compliance (60..120min) and daily/weekly limits
     for (const a of report.bestZeroHireScenario.planResult.assignments) {
       expect(a.break_minutes).toBeGreaterThanOrEqual(60);

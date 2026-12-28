@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generatePlan, generatePlanWithCoverageFallback } from '../lib/scale-generator';
 import { generateMonthlyPlan } from '../lib/scale-monthly';
-import { analyzePlan, netMinutes, weekDates, type PlanResult, type PlanningContext } from '../lib/scale-planning';
+import { analyzePlan, minimumCoveragePercent, netMinutes, weekDates, type PlanResult, type PlanningContext } from '../lib/scale-planning';
 import { setupAnswersSchema } from '../lib/scale-setup';
 
 const monday = '2027-01-04';
@@ -122,5 +122,33 @@ describe('Estresse 5x2: 40 colaboradores, dois turnos, operação sete dias',()=
     expect(result.allAssignments).toEqual([]);
     expect(result.overallCoveragePercent).toBe(0);
     expect(result.issues.length).toBe(result.mondays.length);
+  },30_000);
+});
+
+describe('Cobertura honesta com equipe limitada',()=>{
+  it('não arredonda cobertura incompleta para 100%',()=>{
+    expect(minimumCoveragePercent([{date:monday,shift_id:uuid(101),minimum:300,ideal:300,actual:299}])).toBe(99);
+  });
+  it('distribui o déficit de dez pessoas em sete turnos sem criar vínculos ou dias extras',()=>{
+    const ctx=context(false);
+    const minima=[2,3,1,1,1,1,1];
+    const shifts=minima.map((_,i)=>({id:uuid(101+i),name:'Posto '+i,sector:'Operação',start:'08:00',end:'17:00',pause:60}));
+    const employees=ctx.employees.slice(0,10);
+    const links=minima.flatMap((count,i)=>Array.from({length:count},()=>shifts[i]!.id));
+    ctx.employees=employees;
+    ctx.answers=setupAnswersSchema.parse({...ctx.answers,shifts,employee_ids:employees.map(e=>e.id),
+      employee_shifts:Object.fromEntries(employees.map((e,i)=>[e.id,[links[i]]])),
+      coverage:days.flatMap(day=>shifts.map((s,i)=>({day,shift_id:s.id,minimum:minima[i],ideal:minima[i]}))),
+    });
+    const result=generatePlanWithCoverageFallback(monday,ctx);
+    expect(result.assignments).toHaveLength(50);
+    expect(result.coverage_percent).toBe(71);
+    expect(result.coverage.reduce((n,r)=>n+Math.max(0,r.minimum-r.actual),0)).toBe(20);
+    for(const date of weekDates(monday))expect(result.coverage.filter(r=>r.date===date).reduce((n,r)=>n+Math.max(0,r.minimum-r.actual),0)).toBeLessThanOrEqual(4);
+    for(const e of employees){
+      const rows=result.assignments.filter(a=>a.employee_id===e.id);
+      expect(rows).toHaveLength(5);
+      expect(rows.every(a=>ctx.answers.employee_shifts[e.id]?.includes(a.shift_id))).toBe(true);
+    }
   },30_000);
 });

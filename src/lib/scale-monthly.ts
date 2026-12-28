@@ -6,7 +6,7 @@ import { sundayRuleFindings } from './scale-unit-rules';
 
 import { addDays, format, parseISO, startOfMonth, endOfMonth, startOfWeek, isSameMonth } from 'date-fns';
 import { generatePlanWithCoverageFallback } from './scale-generator';
-import { analyzePlan, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from './scale-planning';
+import { analyzePlan, minimumCoveragePercent, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from './scale-planning';
 import { auditUnionCompliance, type EmployeeContractRegime, type UnionAuditReport } from './scale-union-compliance';
 
 export interface MonthOption {
@@ -313,7 +313,7 @@ export function generateMonthlyPlan(
   const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage).filter((c) => monthDaySet.has(c.date));
   const minTotal = allCoverage.reduce((n, r) => n + r.minimum, 0);
   const overallCoveragePercent = Object.keys(weeklySummaries).length !== mondays.length ? 0 : minTotal
-    ? Math.round((100 * allCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
+    ? minimumCoveragePercent(allCoverage)
     : allAssignments.length > 0
       ? 100
       : 0;

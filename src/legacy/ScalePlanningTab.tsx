@@ -4,7 +4,7 @@ import { addDays, format, startOfWeek, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import { AlertTriangle, CalendarDays, Check, CheckCircle2, Copy, Download, Printer, Settings2, Sparkles, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { approvedFullDayOff, analyzePlan, completeCoverage, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
+import { approvedFullDayOff, analyzePlan, minimumCoveragePercent, completeCoverage, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
 import { analyzeMonthlyPlan, getAvailableMonthOptions, getMonthMondays, type MonthlyPlanResult } from '@/lib/scale-monthly';
 import { calculateMonthlyInWorker, calculateStrategicInWorker } from '@/lib/scale-monthly-client';
 import { createScaleDemoContext } from '@/lib/scale-demo';
@@ -254,7 +254,12 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       const snapshot = planningMode === 'month' ? await loadMonthlySnapshot(selectedMonth, signal) : null;
       if (signal.aborted) return;
       if (snapshot && snapshot.context.setup_version !== baseContext.setup_version) throw new Error('A configuração mudou. Gere novamente.');
-      const targetMonday = snapshot ? getMonthMondays(selectedMonth, SCALE_PLANNING_START).find(day=>!snapshot.plans.some(plan=>plan.period_start===day&&plan.status==='published')) : monday;
+      const pendingMondays = snapshot ? getMonthMondays(selectedMonth, SCALE_PLANNING_START).filter(day=>!snapshot.plans.some(plan=>plan.period_start===day&&plan.status==='published')) : [];
+      const missing = (day:string) => monthlyPreview?.monthKey===selectedMonth
+        ? (monthlyPreview.weeklySummaries[day]?.coverage ?? []).filter(row=>row.date.startsWith(selectedMonth)).reduce((n,row)=>n+Math.max(0,row.minimum-row.actual),0)
+        : 0;
+      const activeDays = (day:string) => weekDates(day).filter(date=>date.startsWith(selectedMonth)&&isPlanningDate(date,SCALE_PLANNING_START)).length;
+      const targetMonday = snapshot ? pendingMondays.sort((a,b)=>missing(b)-missing(a)||activeDays(b)-activeDays(a))[0] : monday;
       if (!targetMonday) throw new Error('Todas as semanas do mês já estão publicadas.');
       const report = await calculateStrategicInWorker(targetMonday, snapshot ? {...baseContext,existing:snapshot.context.existing} : baseContext, variation, signal);
       await loadScenarioIntoPreview(report.bestZeroHireScenario, signal);
@@ -872,10 +877,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 const weeklyResults = analyzeMonthlyPlan(monthlyPreview.mondays, assignments, activeCtx);
                 const monthDaySet = new Set(monthlyPreview.dates);
                 const combinedCoverage = weeklyResults.flatMap((r) => r.coverage).filter((row) => monthDaySet.has(row.date));
-                const minTotal = combinedCoverage.reduce((n, r) => n + r.minimum, 0);
-                const coveragePercent = minTotal
-                  ? Math.round((100 * combinedCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
-                  : 100;
+                const coveragePercent = minimumCoveragePercent(combinedCoverage);
                 const monthOnlyMinutes = assignments
                   .filter((a) => monthDaySet.has(a.date))
                   .reduce((acc, a) => {
