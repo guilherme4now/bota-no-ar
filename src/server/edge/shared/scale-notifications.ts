@@ -275,12 +275,13 @@ export async function handleNotifyPublishedScale(
         skipped_ambiguous_phone: ambiguousPhone,
         skipped_confirmed: alreadyConfirmed,
         message:
-          sentCount > 0
-            ? `${pendingOnly ? 'Lembrete' : 'Escala'} enviado no WhatsApp para ${sentCount} colaborador(es).` +
-              (skippedNoPhone.length ? ` Sem WhatsApp no CRM: ${skippedNoPhone.join(', ')}.` : '') +
-              (failed.length ? ` Falha no envio: ${failed.join(', ')}.` : '') +
-              (ambiguousPhone.length ? ` Telefones duplicados ou não validados: ${ambiguousPhone.join(', ')}.` : '')
-            : (pendingOnly ? 'Nenhum lembrete enviado. ' + alreadyConfirmed + ' colaborador(es) já confirmaram todos os turnos.' : 'Nenhuma mensagem enviada.') + (ambiguousPhone.length ? ` Corrija telefones duplicados ou não validados: ${ambiguousPhone.join(', ')}.` : ''),
+          (sentCount > 0
+            ? `${pendingOnly ? 'Lembrete' : 'Escala'} enviado no WhatsApp para ${sentCount} colaborador(es).`
+            : 'Nenhuma mensagem enviada.') +
+          (pendingOnly && alreadyConfirmed ? ` ${alreadyConfirmed} colaborador(es) já confirmaram todos os turnos.` : '') +
+          (skippedNoPhone.length ? ` Sem WhatsApp válido no CRM: ${skippedNoPhone.join(', ')}.` : '') +
+          (failed.length ? ` Envio não confirmado (confira antes de reenviar): ${failed.join(', ')}.` : '') +
+          (ambiguousPhone.length ? ` Telefones duplicados ou não validados: ${ambiguousPhone.join(', ')}.` : ''),
       },
     });
   } catch (err) {
