@@ -1074,7 +1074,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   return {
                     employeeName: e.display_name,
                     sector: cfg?.sector || activeCtx.answers.sectors[0] || 'Geral',
-                    regime: cfg?.regime || '5x2_8h24',
+                    regime: cfg?.regime || (activeCtx.answers.rest_mode === 'alternating_6x1_4x3' ? 'alternating_6x1_4x3 (modelo da unidade)' : `${activeCtx.answers.model} (modelo da unidade - sem regime individual)`),
                     workedDays,
                     offDays,
                     vacationDays: vacDays,
