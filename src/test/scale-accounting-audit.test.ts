@@ -70,7 +70,7 @@ describe('Accounting / DP Labor Law Audit (CLT + Súmulas TST)', () => {
 
   it('classifies uncompensated Sunday work (>5 days in 5x2 week) as 100% instead of 50% (Súmula 146 TST)', () => {
     // Seg a Sex + Domingo = 6 dias trabalhados na semana 5x2 (sem folga compensatória pelo domingo)
-    const weekDays = ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-22'];
+    const weekDays = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-13'];
     const assignments = weekDays.map((d) => makeAssignment(emp1, shiftDay, d, 'America/Sao_Paulo'));
 
     const ot = calculateOvertime(
