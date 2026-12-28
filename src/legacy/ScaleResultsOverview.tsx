@@ -63,7 +63,7 @@ export default function ScaleResultsOverview({summary,context:c,dates,label,publ
     </div>
     <Button size="sm" variant="outline" className="w-full justify-between text-xs mt-auto" onClick={()=>locked||published?onDay(r.date):onGap(r)}>{locked||published?'Ver dia':'Buscar solução'}<ArrowRight className="size-3.5"/></Button>
   </article>;
-  return <section className="space-y-4 no-print" aria-label="Resumo de resultados da escala">
+  return <section className="scale-results-overview space-y-4 no-print" aria-label="Resumo de resultados da escala">
     <header className="flex flex-wrap justify-between items-start gap-3">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2"><h2 className="text-xl sm:text-2xl font-semibold tracking-tight">Resultado da escala</h2><span className={cn('rounded-full px-2.5 py-0.5 text-xs font-medium',published?'bg-primary/10 text-primary':'bg-muted text-muted-foreground')}>{published?'Publicada':'Prévia não publicada'}</span></div>
@@ -71,8 +71,8 @@ export default function ScaleResultsOverview({summary,context:c,dates,label,publ
       </div>
       {exportActions&&<div className="flex flex-wrap gap-2 w-full">{exportActions}</div>}
     </header>
-    <div className="grid grid-cols-2 xl:grid-cols-5 gap-2.5">
-      <article className="col-span-2 xl:col-span-2 rounded-2xl border border-border bg-card p-4 sm:p-5 min-w-0">
+    <div className="grid grid-cols-2 min-[480px]:grid-cols-3 xl:grid-cols-5 gap-2.5">
+      <article className="col-span-2 min-[480px]:col-span-3 xl:col-span-2 rounded-2xl border border-border bg-card p-4 sm:p-5 min-w-0">
         <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-muted-foreground">Cobertura mínima de postos</span><span className="text-xs text-muted-foreground">Meta 100%</span></div>
         <div className="flex flex-wrap items-baseline gap-2 mt-2"><strong className={cn('text-4xl sm:text-5xl font-semibold tracking-tight tabular-nums',data.percent===100?'text-primary':data.percent===null?'text-muted-foreground':'text-amber-700 dark:text-amber-300')}>{data.percent===null?'—':data.percent+'%'}</strong><span className="text-xs text-muted-foreground">{data.minimum>0?number(data.minimum-data.missing)+' / '+number(data.minimum)+' alocações':'Sem demanda mínima registrada'}</span></div>
         {data.percent!==null&&<div className="h-2 rounded-full bg-muted mt-3 overflow-hidden" role="progressbar" aria-label="Cobertura mínima de postos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={data.percent}><div className={cn('h-full rounded-full',data.percent===100?'bg-primary':'bg-amber-500')} style={{width:data.percent+'%'}}/></div>}
@@ -88,7 +88,7 @@ export default function ScaleResultsOverview({summary,context:c,dates,label,publ
         <strong className="block text-3xl font-semibold tabular-nums mt-2">{number(data.clockMinutes/60)}h</strong>
         <p className="text-xs text-muted-foreground mt-1">Horas de relógio</p>
       </article>
-      <article className="rounded-2xl border border-border bg-card p-3.5 sm:p-4 min-w-0">
+      <article className="col-span-2 min-[480px]:col-span-1 rounded-2xl border border-border bg-card p-3.5 sm:p-4 min-w-0">
         <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground"><Users className="size-3.5 shrink-0"/> Equipe</span>
         <strong className="block text-3xl font-semibold tabular-nums mt-2">{teamCount}</strong>
         <p className="text-xs text-muted-foreground mt-1">Colaboradores ativos</p>
