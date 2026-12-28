@@ -721,3 +721,11 @@
   .scale-print-report th { background: #f4f4f5; }
   .scale-print-report td span, .scale-print-report td strong { display: block; }
 }
+
+/* Compact, isolated schedule matrix; sticky names do not bleed through dialogs. */
+.scale-results-grid th,.scale-results-grid td { padding: 8px 10px; }
+.scale-results-grid thead th:first-child { z-index: 25; background: var(--card); }
+.scale-results-grid tbody td:first-child,.scale-results-grid tfoot th:first-child { background: var(--card); }
+.scale-results-grid tbody select { font-size: 12px; padding: 6px; }
+.scale-results-grid td { vertical-align: top; }
+.scale-results-grid thead th { white-space: nowrap; }
