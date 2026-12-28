@@ -77,7 +77,7 @@ export function employeeEffectiveLimits(employeeId:string,dates:string[],c:Plann
  }
  else if(cfg?.regime==='scale_6x1'||(!cfg&&a.model==='6x1')){requiredWorkdays=Math.min(6,available);maxStreak=6;}
  else if(cfg?.regime==='scale_4x3_36h'||(!cfg&&a.model==='4x3')){requiredWorkdays=Math.min(base,4);}
- else if(cfg?.regime==='custom'||a.model==='flexible'){flexibleWorkdays=true;requiredWorkdays=Math.min(available,6);maxStreak=6;}
+ else if(cfg?.regime==='custom'||(!cfg&&a.model==='flexible')){flexibleWorkdays=true;requiredWorkdays=Math.min(available,6);maxStreak=6;}
  else if(cfg){const days=REGIME_WORKDAYS[cfg.regime];if(days!==undefined)requiredWorkdays=Math.min(base,days);}
  // Apply the date-dependent general cap only to ordinary 5x2 regimes, never rewrite historic configuration.
  // Weeks spanning a change use the stricter reference as a conservative planning constraint.
