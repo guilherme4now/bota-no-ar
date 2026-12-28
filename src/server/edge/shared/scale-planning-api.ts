@@ -84,7 +84,7 @@ export function scaleCommitFailure(error: {code?:string;message?:string}, publis
  if(code==='23505'||code==='23P01')return `O banco detectou um registro duplicado ou turno conflitante. Confira Minhas escalas antes de tentar novamente.${ref}`;
  if(code==='40001'||code==='40P01'||/version|stale|setup.*changed/i.test(message))return `A escala ou configuração pode ter mudado. Atualize o histórico e tente novamente.${ref}`;
  if(isPartialLaunchWeek(weekDates(monday),SCALE_PLANNING_START))return `O banco recusou ${operation} na semana inicial de 16 a 20/12/2026. Precisamos conferir se a proteção transacional aceita a semana parcial sem criar turnos anteriores a 16/12.${ref}`;
- return `O banco recusou ${operation}. Confira a versão da proposta e os turnos existentes; se persistir, informe o código ao suporte.${ref}`;
+ return `Não foi possível confirmar a proposta: o banco recusou a operação de ${operation}. Confira a versão e os turnos existentes; se persistir, informe o código ao suporte.${ref}`;
 }
 export async function handleScalePlanning(req:Request,client:SupabaseClient,userId:string,commitClient?:Pick<SupabaseClient,'rpc'>):Promise<Response>{
  try{
