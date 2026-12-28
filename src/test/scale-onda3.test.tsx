@@ -150,8 +150,8 @@ describe('Onda 3 — Shift x Weekday coverage matrix & manager-grade schedule gr
     // Coverage footer shows both met (1/1) and shortfall (0/1)
     const tfoot = screen.getByLabelText('Cobertura por dia e turno');
     expect(within(tfoot).getAllByText(/Manhã 1\/1/).length).toBe(4);
-    expect(within(tfoot).getAllByText(/Portaria N 0\/1/).length).toBe(4);
-    expect(within(tfoot).getByText(/Portaria N 1\/1/)).toBeInTheDocument();
+    expect(within(tfoot).getAllByText(/Portaria Noite 0\/1/).length).toBe(4);
+    expect(within(tfoot).getByText(/Portaria Noite 1\/1/)).toBeInTheDocument();
 
     // Night shift cell uses indigo night styling
     const fridaySelect = screen.getByLabelText('Carlos Porteiro em 2026-11-27');
