@@ -14,6 +14,8 @@ import {
   handleScaleConfirmationsSummary,
 } from '../shared/scale-notifications';
 import { manualShiftIssue } from '../../../lib/scale/manual-validation';
+import { formatInTimeZone } from 'date-fns-tz';
+import { SCALE_PLANNING_START } from '../../../lib/scale-planning-period';
 import { ruleInputSchema } from '../../../lib/scale/rule-input';
 import { corsHeadersFor } from '../_cors';
 
@@ -798,6 +800,9 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     if(access.error||access.data!==true)return response({error:"Apenas gestores desta unidade."},403);
     const employee=await context.client.from("scale_employees").select("id").eq("id",employeeId).eq("company_id",companyId).eq("unit_id",unitId).eq("active",true).maybeSingle();
     if(employee.error||!employee.data)return badRequest("Selecione um funcionário ativo desta unidade.");
+    const unit=await context.client.from("company_units").select("timezone").eq("company_id",companyId).eq("id",unitId).maybeSingle();
+    if(unit.error||!unit.data?.timezone)return response({error:"Não foi possível verificar o fuso horário da unidade."},503);
+    if(formatInTimeZone(startsAt,unit.data.timezone,"yyyy-MM-dd")<SCALE_PLANNING_START)return badRequest("Não são permitidos novos turnos anteriores a 16/12/2026.");
     const overlaps=await context.client.from("scale_shifts").select("id").eq("employee_id",employeeId).eq("company_id",companyId).eq("unit_id",unitId).neq("status","cancelled").lt("starts_at",endsAt).gt("ends_at",startsAt).limit(1);
     if(overlaps.error)return response({error:"Não foi possível validar os conflitos de turno."},503);
     if(overlaps.data?.length)return response({error:"Já existe um turno deste funcionário no período."},409);

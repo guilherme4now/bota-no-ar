@@ -1,5 +1,5 @@
 import type { MonthlyPlanResult } from './scale-monthly';
-import type { PlanningContext } from './scale-planning';
+import type { PlanningContext, StoredPlan } from './scale-planning';
 import type { StrategicOptimizationReport } from './scale-strategy';
 
 export type MonthlyWorkerReply =
@@ -9,7 +9,7 @@ export type MonthlyWorkerReply =
   | { type: 'error'; message: string };
 
 type WorkerRequest =
-  | { month: string; context: PlanningContext; variation: number }
+  | { month: string; context: PlanningContext; variation: number; storedPlans?: StoredPlan[] }
   | { type: 'optimize'; monday: string; context: PlanningContext; variation: number };
 
 type CalculationResults = { result: MonthlyPlanResult; strategy: StrategicOptimizationReport };
@@ -69,9 +69,9 @@ function runCalculation<T extends keyof CalculationResults>(
 
 export function calculateMonthlyInWorker(
   month: string, context: PlanningContext, variation: number, signal: AbortSignal,
-  onProgress: (done: number, total: number) => void,
+  onProgress: (done: number, total: number) => void, storedPlans: StoredPlan[] = [],
 ): Promise<MonthlyPlanResult> {
-  return runCalculation({ month, context, variation }, 'result', signal, onProgress);
+  return runCalculation({ month, context, variation, storedPlans }, 'result', signal, onProgress);
 }
 export function calculateStrategicInWorker(
   monday: string, context: PlanningContext, variation: number, signal: AbortSignal,

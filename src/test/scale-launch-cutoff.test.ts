@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createScaleDemoContext } from '../lib/scale-demo';
 import { generateMonthlyPlan, analyzeMonthlyPlan, getMonthDays } from '../lib/scale-monthly';
 import { generatePlanWithCoverageFallback } from '../lib/scale-generator';
-import { employeeEffectiveLimits, makeAssignment, weekDates } from '../lib/scale-planning';
-import { publicationCompatibilityIssues } from '../lib/scale-publication';
+import { employeeEffectiveLimits, makeAssignment, weekDates, type StoredPlan } from '../lib/scale-planning';
+import { monthlyCommitSteps, publicationCompatibilityIssues } from '../lib/scale-publication';
 import { SCALE_PLANNING_START, SCALE_CUTOFF_PUBLICATION_MESSAGE, assignmentsBeforePlanningStart } from '../lib/scale-planning-period';
 
 const context = () => ({...createScaleDemoContext(), planningStart: SCALE_PLANNING_START, launchCutoffPublicationReady: true});
@@ -29,6 +29,23 @@ describe('Início operacional da escala em 16/12/2026', () => {
     }
     expect(analyzeMonthlyPlan(result.mondays, result.allAssignments, ctx).flatMap(s => s.issues)).toEqual([]);
     expect(getMonthDays('2027-01', SCALE_PLANNING_START)).toHaveLength(31);
+  });
+  it('reutiliza a semana publicada de 28/12 a 03/01 sem duplicar turnos ou impedir janeiro', () => {
+    const ctx = context();
+    const december = generateMonthlyPlan('2026-12', ctx);
+    const summary = december.weeklySummaries['2026-12-28']!;
+    const published: StoredPlan = {id:'published-boundary',period_start:'2026-12-28',status:'published',version:2,setup_version:ctx.setup_version,created_at:'',assignments:summary.assignments,summary};
+    const januaryContext = {...ctx,existing:december.allAssignments.map(row=>({...row,status:'published'}))};
+    const january = generateMonthlyPlan('2027-01', januaryContext, 0, undefined, [published]);
+    expect(january.dates).toHaveLength(31);
+    expect(january.issues).toEqual([]);
+    expect(january.publishedMondays).toEqual(['2026-12-28']);
+    expect(january.weeklySummaries['2026-12-28']?.assignments).toEqual(published.assignments);
+    expect(january.allAssignments.filter(row=>weekDates('2026-12-28').includes(row.date))).toEqual(published.assignments);
+    const steps=monthlyCommitSteps(january.mondays,january.allAssignments,[published]);
+    expect(steps[0]).toMatchObject({skip:true,planId:published.id});
+    expect(steps.slice(1).every(step=>!step.skip&&step.assignments.length>0)).toBe(true);
+    expect(()=>generateMonthlyPlan('2027-01',januaryContext,0,undefined,[published,{...published,id:'duplicate'}])).toThrow('duplicidade');
   });
   it('não gera semanas inteiramente anteriores ao início e rejeita datas adulteradas', () => {
     const ctx = context();

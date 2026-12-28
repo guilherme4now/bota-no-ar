@@ -12,7 +12,22 @@ import { SCALE_PLANNING_START, SCALE_CUTOFF_DB_VERSION, assertPlanningWeek, assi
 import { extractCrmMeta, isArchivedCrmRecord, SCALE_REGIME_HOURS } from '../../../legacy/lib/scaleCrm';
 const scope=z.object({company_id:z.string().uuid(),unit_id:z.string().uuid()});
 const inputSchema=scope.extend({action:z.enum(['configure','special_dates','generate','save','publish']),confirmed:z.boolean().default(false),period_start:z.string().optional(),shifts:setupAnswersSchema.shape.shifts.optional(),coverage:coverageSchema.optional(),employee_shifts:z.record(z.string().uuid(),z.array(z.string().uuid()).max(16)).optional(),rest_mode:setupAnswersSchema.shape.rest_mode.optional(),fixed_rest_days:setupAnswersSchema.shape.fixed_rest_days.optional(),special_dates:setupAnswersSchema.shape.special_dates.optional(),setup_version:z.number().int().optional(),plan_id:z.string().uuid().nullable().optional(),version:z.number().int().optional(),assignments:z.array(assignmentSchema).max(1500).optional(),variation:z.number().int().min(0).max(20).default(0),week_index:z.number().int().min(0).max(10).default(0)});
-async function loadContext(client:SupabaseClient,companyId:string,unitId:string,monday?:string,includeRecentShifts=false):Promise<PlanningContext>{
+/** Use deterministic pages so large teams never silently lose history at the API row cap. */
+async function readShiftWindow(client:SupabaseClient,companyId:string,unitId:string,from:string,to:string):Promise<PlanningContext['existing']>{
+ const rows:PlanningContext['existing']=[];
+ const pageSize=500;
+ for(let offset=0;;offset+=pageSize){
+  const result=await client.from('scale_shifts').select('employee_id,starts_at,ends_at,break_minutes,status',{count:'exact'}).eq('unit_id',unitId).eq('company_id',companyId).neq('status','cancelled').gte('ends_at',from).lte('starts_at',to).order('id',{ascending:true}).range(offset,offset+pageSize-1);
+  if(result.error||!Array.isArray(result.data))throw new Error('Não foi possível verificar todos os turnos existentes.');
+  rows.push(...result.data);
+  if(result.count!=null&&rows.length>=result.count)return rows;
+  if(result.data.length<pageSize){
+   if(result.count!=null&&rows.length<result.count)throw new Error('O histórico de turnos está incompleto. Tente novamente.');
+   return rows;
+  }
+ }
+}
+async function loadContext(client:SupabaseClient,companyId:string,unitId:string,monday?:string,includeRecentShifts=false,monthWindow?:{firstMonday:string;lastMonday:string}):Promise<PlanningContext>{
  const [setup,unit,employees,availability,requests,rules]=await Promise.all([
  client.from('scale_setup_configs').select('*').eq('unit_id',unitId).eq('company_id',companyId).maybeSingle(),client.from('company_units').select('timezone').eq('id',unitId).eq('company_id',companyId).single(),client.from('scale_employees').select('id,display_name,active,scale_crm_records(stage,notes,deleted_at)').eq('unit_id',unitId).eq('company_id',companyId),client.from('scale_employee_availability').select('employee_id,day_of_week,start_time,end_time,is_available').eq('unit_id',unitId).eq('company_id',companyId),client.from('scale_shift_requests').select('requester_employee_id,requested_starts_at,requested_ends_at,request_type').eq('unit_id',unitId).eq('company_id',companyId).eq('status','approved').in('request_type',['time_off','unavailability']),client.from('scale_rules').select('*').eq('unit_id',unitId).eq('company_id',companyId).eq('is_current',true).maybeSingle()]);
  for(const result of [setup,unit,employees,availability,requests,rules])if(result.error)throw new Error('Não foi possível consultar todos os dados da escala.');
@@ -32,8 +47,16 @@ async function loadContext(client:SupabaseClient,companyId:string,unitId:string,
   return {id:e.id,display_name:e.display_name,active:Boolean(e.active)&&!archived};
  });
  let existing:PlanningContext['existing']=[];
- if(monday){const dates=weekDates(monday);const from=format(addDays(parseISO(monday),-7),'yyyy-MM-dd');const to=format(addDays(parseISO(dates[6]||monday),8),'yyyy-MM-dd');const result=await client.from('scale_shifts').select('employee_id,starts_at,ends_at,break_minutes,status').eq('unit_id',unitId).eq('company_id',companyId).neq('status','cancelled').gte('ends_at',from).lte('starts_at',to);if(result.error)throw new Error('Não foi possível verificar turnos existentes.');existing=result.data||[];}
- else if(includeRecentShifts){const today=format(new Date(),'yyyy-MM-dd');const from=format(addDays(parseISO(today),-14),'yyyy-MM-dd');const to=format(addDays(parseISO(today),60),'yyyy-MM-dd');const result=await client.from('scale_shifts').select('employee_id,starts_at,ends_at,break_minutes,status').eq('unit_id',unitId).eq('company_id',companyId).neq('status','cancelled').gte('ends_at',from).lte('starts_at',to);if(result.error)throw new Error('Não foi possível verificar turnos existentes.');existing=result.data||[];}
+ if(monday||monthWindow){
+  const first=monthWindow?.firstMonday??monday!;
+  const last=monthWindow?.lastMonday??monday!;
+  const from=format(addDays(parseISO(first),-43),'yyyy-MM-dd');
+  const to=format(addDays(parseISO(last),15),'yyyy-MM-dd');
+  existing=await readShiftWindow(client,companyId,unitId,from,to);
+ }else if(includeRecentShifts){
+  const today=format(new Date(),'yyyy-MM-dd');
+  existing=await readShiftWindow(client,companyId,unitId,format(addDays(parseISO(today),-43),'yyyy-MM-dd'),format(addDays(parseISO(today),60),'yyyy-MM-dd'));
+ }
  const vacationResult=await client.from('scale_vacations').select('*').eq('company_id',companyId).eq('unit_id',unitId).eq('status','approved');
  if(vacationResult.error)throw new Error('Não foi possível consultar férias aprovadas.');
  const r=rules.data;if(r&&monday&&(r.effective_from>planningDateForWeek(monday)||(r.effective_to&&r.effective_to<(weekDates(monday)[6]||monday))))throw new Error('A regra atual de jornada não cobre toda a semana. Revise a vigência.');
@@ -54,13 +77,19 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   const url=new URL(req.url);const raw=req.method==='GET'?Object.fromEntries(url.searchParams):await req.json();const s=scope.parse(raw);
   const {data:allowed,error}=await client.rpc('has_company_access',{p_company_id:s.company_id,p_unit_id:s.unit_id,p_manager_only:true});if(error||!allowed)return Response.json({error:'Apenas gestores autorizados desta unidade.'},{status:403});
   // Historical results remain available even if the current setup was changed.
-  if(req.method==='GET' && url.searchParams.has('result_month')){
-   const month=z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(url.searchParams.get('result_month'));
+  if(req.method==='GET' && (url.searchParams.has('result_month')||url.searchParams.has('planning_month'))){
+   const planningMonth=url.searchParams.has('planning_month');
+   const month=z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(url.searchParams.get(planningMonth?'planning_month':'result_month'));
    const first=parseISO(`${month}-01`);
    const firstMonday=format(startOfWeek(first,{weekStartsOn:1}),'yyyy-MM-dd');
    const lastMonday=format(startOfWeek(endOfMonth(first),{weekStartsOn:1}),'yyyy-MM-dd');
    const plans=await client.from('scale_weekly_plans').select('*').eq('company_id',s.company_id).eq('unit_id',s.unit_id).is('deleted_at',null).gte('period_start',firstMonday).lte('period_start',lastMonday).order('created_at',{ascending:false});
    if(plans.error)throw new Error('Não foi possível consultar as escalas deste mês.');
+   if(planningMonth){
+    assertPlanningWeek(lastMonday);
+    const context=await loadContext(client,s.company_id,s.unit_id,undefined,false,{firstMonday,lastMonday});
+    return Response.json({data:{context,plans:plans.data||[]}});
+   }
    return Response.json({data:{plans:plans.data||[]}});
   }
   if(req.method==='GET'){const context=await loadContext(client,s.company_id,s.unit_id,undefined,true);const plans=await client.from('scale_weekly_plans').select('*').eq('company_id',s.company_id).eq('unit_id',s.unit_id).is('deleted_at',null).order('created_at',{ascending:false}).limit(20);if(plans.error)throw new Error('Não foi possível ler propostas.');return Response.json({data:{context,plans:plans.data||[]}});}

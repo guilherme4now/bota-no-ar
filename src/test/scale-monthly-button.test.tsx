@@ -3,7 +3,7 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { formatInTimeZone } from 'date-fns-tz';
 import { createScaleDemoContext } from '../lib/scale-demo';
-import { analyzePlan } from '../lib/scale-planning';
+import { analyzePlan, type StoredPlan } from '../lib/scale-planning';
 import { generateMonthlyPlan } from '../lib/scale-monthly';
 import { optimizeScaleStrategically } from '../lib/scale-strategy';
 import { calculateStrategicInWorker } from '../lib/scale-monthly-client';
@@ -13,12 +13,17 @@ import { apiFetch } from '../legacy/lib/api';
 vi.mock('../legacy/lib/api', () => ({ apiFetch: vi.fn(() => { throw new Error('A prévia não deve chamar a API'); }) }));
 vi.mock('../legacy/ScaleCctImporter', () => ({ ScaleCctImporter: () => null }));
 vi.mock('../lib/scale-monthly-client', () => ({
-  calculateMonthlyInWorker: vi.fn(async (month: string, context: ReturnType<typeof createScaleDemoContext>, variation: number, _signal: AbortSignal, progress: (week: number, total: number) => void) =>
-    generateMonthlyPlan(month, context, variation, progress)),
+  calculateMonthlyInWorker: vi.fn(async (month: string, context: ReturnType<typeof createScaleDemoContext>, variation: number, _signal: AbortSignal, progress: (week: number, total: number) => void, storedPlans: StoredPlan[] = []) =>
+    generateMonthlyPlan(month, context, variation, progress, storedPlans)),
   calculateStrategicInWorker: vi.fn(async (monday: string, context: ReturnType<typeof createScaleDemoContext>, variation: number) => optimizeScaleStrategically(monday, context, {variation})),
 }));
 
-afterEach(() => { cleanup(); vi.mocked(apiFetch).mockReset(); vi.mocked(apiFetch).mockImplementation(() => { throw new Error('A prévia não deve chamar a API'); }); });
+const readOnlyMock = async (url: string, init?: RequestInit) => {
+  if (!init?.method && url.includes('planning_month=')) return new Response(JSON.stringify({data:{context:{...createScaleDemoContext(),launchCutoffPublicationReady:true},plans:[]}}));
+  throw new Error('A prévia não deve gravar na API');
+};
+vi.mocked(apiFetch).mockImplementation(readOnlyMock);
+afterEach(() => { cleanup(); vi.mocked(apiFetch).mockReset(); vi.mocked(apiFetch).mockImplementation(readOnlyMock); });
 describe('Geração mensal e teste sem publicação', () => {
   it('gera dezembro com os dois horários, intervalos, 5 dias de trabalho e 2 folgas por semana', () => {
     const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
