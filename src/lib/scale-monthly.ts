@@ -6,7 +6,7 @@ import { sundayRuleFindings } from './scale-unit-rules';
 
 import { addDays, format, parseISO, startOfMonth, endOfMonth, startOfWeek, isSameMonth } from 'date-fns';
 import { generatePlanWithCoverageFallback } from './scale-generator';
-import { analyzePlan, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
+import { analyzePlan, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from './scale-planning';
 import { auditUnionCompliance, type EmployeeContractRegime, type UnionAuditReport } from './scale-union-compliance';
 
 export interface MonthOption {
@@ -32,6 +32,8 @@ export interface MonthlyPlanResult {
   unionAudit: UnionAuditReport;
   /** True quando ao menos uma semana tem déficit de cobertura após a tentativa com as mesmas restrições de jornada. */
   usedBestEffortFallback?: boolean;
+  /** Published weekly snapshots reused unchanged, including the month boundary. */
+  publishedMondays?: string[];
 }
 
 /** Calculate the selected period using real assignments, including fallback scenarios. */
@@ -160,12 +162,13 @@ export function analyzeMonthlyPlan(
   mondays: string[],
   assignments: PlanAssignment[],
   baseContext: PlanningContext,
+  skipPublishedMondays: string[] = [],
 ): PlanResult[] {
   const accumulatedExisting = [...baseContext.existing];
   const results: PlanResult[] = [];
   for (let idx = 0; idx < mondays.length; idx++) {
     const weekMonday = mondays[idx];
-    if (!weekMonday) continue;
+    if (!weekMonday || skipPublishedMondays.includes(weekMonday)) continue;
     const weekDateSet = new Set(
       Array.from({ length: 7 }, (_, d) => format(addDays(parseISO(weekMonday), d), 'yyyy-MM-dd')),
     );
@@ -200,6 +203,7 @@ export function generateMonthlyPlan(
   baseContext: PlanningContext,
   variation = 0,
   onProgress?: (week: number, total: number) => void,
+  storedPlans: StoredPlan[] = [],
 ): MonthlyPlanResult {
   const mondays = getMonthMondays(monthKey, baseContext.planningStart);
   const monthDays = getMonthDays(monthKey, baseContext.planningStart);
@@ -208,6 +212,29 @@ export function generateMonthlyPlan(
   const weeklySummaries: Record<string, PlanResult> = {};
   const allAssignments: PlanAssignment[] = [];
   const accumulatedExisting = [...baseContext.existing];
+  const publishedByMonday = new Map<string, StoredPlan>();
+  for (const monday of mondays) {
+    const matches = storedPlans.filter(plan => plan.period_start === monday);
+    if (matches.length > 1) throw new Error(`A semana de ${monday} possui mais de uma escala ativa. Resolva a duplicidade antes de gerar o mês.`);
+    const plan = matches[0];
+    if (plan?.status === 'published') publishedByMonday.set(monday, plan);
+  }
+  // Stored snapshots are immutable. Seed their shifts as real history once,
+  // even if the live shifts query already returned the same assignments.
+  const existingKey = (row: Pick<PlanAssignment, 'employee_id' | 'starts_at' | 'ends_at' | 'break_minutes'>) =>
+    JSON.stringify([row.employee_id, Date.parse(row.starts_at), Date.parse(row.ends_at), row.break_minutes]);
+  const existingKeys = new Set(accumulatedExisting.filter(row => row.status !== 'cancelled').map(existingKey));
+  const remember = (row: PlanAssignment) => {
+    const key = existingKey(row);
+    if (existingKeys.has(key)) return;
+    existingKeys.add(key);
+    accumulatedExisting.push({employee_id:row.employee_id, starts_at:row.starts_at, ends_at:row.ends_at, break_minutes:row.break_minutes, status:'confirmed'});
+  };
+  for (const [monday, plan] of publishedByMonday) {
+    const dates = new Set(weekDates(monday));
+    if (plan.assignments.some(row => !dates.has(row.date))) throw new Error(`A escala publicada de ${monday} possui datas inconsistentes. Revise o histórico.`);
+    plan.assignments.forEach(remember);
+  }
 
   let totalMinutes = 0;
   let usedBestEffortFallback = false;
@@ -226,12 +253,13 @@ export function generateMonthlyPlan(
       existing: accumulatedExisting,
     };
 
-    let summary: PlanResult | null = null;
+    const published = publishedByMonday.get(monday);
+    let summary: PlanResult | null = published ? {...published.summary, assignments:published.assignments, issues:[], coverage_issues:[], warnings:(published.summary.warnings ?? []).filter(w => w.severity !== 'block')} : null;
     let lastError: unknown = null;
     // Exactly the weekly server engine: one strict attempt, then at most one
     // coverage-only fallback. Changing the objective's tie-breaker three times
     // does not resolve impossible minimum coverage; no workday rule is relaxed.
-    try {
+    if (!published) try {
       summary = generatePlanWithCoverageFallback(monday, chainedContext, (variation + i) % 20, i);
       if ((summary.coverage_issues?.length ?? 0) > 0) usedBestEffortFallback = true;
     } catch (error) {
@@ -244,13 +272,7 @@ export function generateMonthlyPlan(
       for (const a of summary.assignments) {
         allAssignments.push(a);
         // Alimenta para a próxima semana respeitar descansos e sequências de 5 dias
-        accumulatedExisting.push({
-          employee_id: a.employee_id,
-          starts_at: a.starts_at,
-          ends_at: a.ends_at,
-          break_minutes: a.break_minutes,
-          status: 'confirmed',
-        });
+        remember(a);
       }
 
       totalMinutes += summary.total_minutes;
@@ -314,5 +336,6 @@ export function generateMonthlyPlan(
     warnings: [...new Map(warnings.map((w) => [w.message, w])).values()],
     unionAudit,
     usedBestEffortFallback,
+    publishedMondays: [...publishedByMonday.keys()],
   };
 }

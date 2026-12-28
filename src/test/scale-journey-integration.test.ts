@@ -27,17 +27,26 @@ function fixture(){
  const client={
   rpc:vi.fn(async()=>({data:true,error:null})),
   from:(table:string)=>{
-   const result=()=>({data:state[table],error:null});
-   const chain={select:()=>chain,eq:()=>chain,neq:()=>chain,in:()=>chain,gte:()=>chain,lte:()=>chain,is:()=>chain,order:()=>chain,limit:()=>chain,maybeSingle:async()=>table==='scale_weekly_plans'?{data:(state[table] as unknown[])[0]??null,error:null}:result(),single:async()=>result(),then:(resolve:(value:ReturnType<typeof result>)=>void)=>Promise.resolve(result()).then(resolve)};
+   let range:[number,number]|null=null;
+   const result=()=>({data:range&&Array.isArray(state[table])?(state[table] as unknown[]).slice(range[0],range[1]+1):state[table],error:null,count:Array.isArray(state[table])?(state[table] as unknown[]).length:null});
+   const chain={select:()=>chain,eq:()=>chain,neq:()=>chain,in:()=>chain,gte:()=>chain,lte:()=>chain,is:()=>chain,order:()=>chain,range:(from:number,to:number)=>{range=[from,to];return chain;},limit:()=>chain,maybeSingle:async()=>table==='scale_weekly_plans'?{data:(state[table] as unknown[])[0]??null,error:null}:result(),single:async()=>result(),then:(resolve:(value:ReturnType<typeof result>)=>void)=>Promise.resolve(result()).then(resolve)};
    return chain;
   },
  } as unknown as SupabaseClient;
  const request=(action:string,extra:Record<string,unknown>={},actor=EMP)=>handleScalePlanning(new Request('https://test.invalid/scale/planning',{method:'POST',body:JSON.stringify({company_id:COMPANY,unit_id:UNIT,period_start:monday,action,confirmed:true,...extra})}),client,actor,{rpc:adminRpc} as unknown as Pick<SupabaseClient,'rpc'>);
- return {state,request};
+ return {state,request,client};
 }
 
 describe('Jornada 5x2: API real com persistência simulada',()=>{
  beforeEach(()=>adminRpc.mockReset());
+ it('consulta todo o histórico paginado do mês planejado, sem gravar dados',async()=>{
+  const {state,client}=fixture();
+  state.scale_shifts=Array.from({length:1201},(_,i)=>({employee_id:EMP,starts_at:new Date(Date.UTC(2026,11,1,0,i)).toISOString(),ends_at:new Date(Date.UTC(2026,11,1,1,i)).toISOString(),break_minutes:0,status:'published'}));
+  const response=await handleScalePlanning(new Request(`https://test.invalid/scale/planning?company_id=${COMPANY}&unit_id=${UNIT}&planning_month=2027-01`),client,EMP);
+  expect(response.status).toBe(200);
+  expect((await response.json()).data.context.existing).toHaveLength(1201);
+  expect(adminRpc).not.toHaveBeenCalled();
+ });
  it('gera, salva, impede adulteração e publicação obsoleta, publica e rejeita retry já publicado',async()=>{
   const {request,state}=fixture();
   const generation=await request('generate');

@@ -56,6 +56,15 @@ describe("Proteções da API de escala", () => {
     expect((await post("/scale/shifts", { ...payload, break_minutes: 540 })).status).toBe(400);
     expect(mock.from).not.toHaveBeenCalled();
   });
+  it("recusa novo turno que começa dia 15 no fuso da unidade mesmo após meia-noite UTC", async () => {
+    const employee={select:vi.fn().mockReturnThis(),eq:vi.fn().mockReturnThis(),maybeSingle:vi.fn().mockResolvedValue({data:{id:"employee"},error:null})};
+    const unit={select:vi.fn().mockReturnThis(),eq:vi.fn().mockReturnThis(),maybeSingle:vi.fn().mockResolvedValue({data:{timezone:"America/Sao_Paulo"},error:null})};
+    mock.from.mockImplementation(table=>table==="company_units"?unit:employee);
+    const res=await post("/scale/shifts",{...payload,starts_at:"2026-12-16T02:00:00Z",ends_at:"2026-12-16T11:00:00Z"});
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("16/12/2026");
+    expect(mock.from).not.toHaveBeenCalledWith("scale_shifts");
+  });
   it("recusa funcionário inativo ou de outra unidade", async () => {
     const chain = {
       select: vi.fn().mockReturnThis(),
