@@ -1097,7 +1097,7 @@ export default function ScalePlanPreview({
           <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
               <th className="sticky left-0 bg-muted/90 backdrop-blur z-10 min-w-36 sm:min-w-52 px-3 py-2 text-left font-semibold">
-                <span className="block text-foreground">Colaborador</span><small className="block text-[10px] font-normal">Resumo do período</small>
+                <span className="block text-foreground">Colaborador / Resumo</span><small className="block text-[10px] font-normal">Período completo</small>
               </th>
               {gridDates.map((d) => {
                 const dayIndex = (new Date(d + 'T12:00:00').getDay() + 6) % 7;
