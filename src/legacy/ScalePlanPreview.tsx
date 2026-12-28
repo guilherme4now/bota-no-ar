@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { format, parseISO, startOfWeek } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
-import { AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck, Sparkles, Users, Table2, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck, Sparkles, Users, Table2, CheckCircle2, ChevronDown, Coffee, CalendarDays } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -116,7 +116,6 @@ export default function ScalePlanPreview({
   const visibleWeeks = [...new Set(dates.map(weekOf))];
   const activeWeek = activeDay ? weekOf(activeDay) : '';
   const gridDates = isMonthly ? dates.filter(date => weekOf(date) === activeWeek) : dates;
-  const gridDateSet = new Set(gridDates);
   const gridAnchor = useRef<HTMLDivElement>(null);
   const viewAnchor = useRef<HTMLDivElement>(null);
   const inspectDay = (date:string) => {
@@ -230,6 +229,60 @@ export default function ScalePlanPreview({
   const shiftVisualMap = new Map(
     c.answers.shifts.map((sh, idx) => [sh.id, { shift: sh, ...getShiftVisual(sh, idx) }]),
   );
+
+  // Keep the native select for keyboard and touch editing, but show a readable
+  // calendar card instead of a clipped, single-line form field.
+  function renderScheduleCell(employee: {id:string; display_name:string}, date:string) {
+    const a = assignmentIndex.get(employee.id)?.get(date);
+    const vacation = vacationOnDate(c.vacations || [], employee.id, date);
+    const absence = approvedFullDayOff(c, employee.id, date);
+    const vis = a ? shiftVisualMap.get(a.shift_id) : undefined;
+    const shift = vis?.shift;
+    const unavailable = Boolean(vacation) || absence;
+    const conflict = Boolean(a) && unavailable;
+    const disabled = locked || published || (!a && unavailable);
+    const offLabel = vacation ? 'Férias' : absence ? 'Ausência aprovada' : isClosedDay(date) ? 'Unidade fechada' : 'Folga';
+    const hours = a ? `${formatInTimeZone(a.starts_at, c.timezone, 'HH:mm')}–${formatInTimeZone(a.ends_at, c.timezone, 'HH:mm')}` : '';
+    const label = a ? shift?.name || 'Turno não cadastrado' : offLabel;
+    return (
+      <div className="scale-calendar-cell-wrap">
+        <div className={cn('scale-calendar-cell', a ? (vis?.cell || 'bg-primary/10 border-primary/30 text-primary') : unavailable ? 'scale-calendar-unavailable' : 'scale-calendar-off', conflict && 'scale-calendar-conflict', !disabled && 'scale-calendar-editable')} data-cell-state={conflict ? 'conflict' : a ? 'shift' : vacation ? 'vacation' : absence ? 'absence' : 'off'}>
+          <div className="scale-calendar-card-content" aria-hidden="true">
+            <span className="scale-calendar-card-heading">
+              {a ? <span className={cn('scale-calendar-dot', vis?.dot || 'bg-primary')} /> : unavailable ? <CalendarDays className="size-3.5 shrink-0"/> : <Coffee className="size-3.5 shrink-0"/>}
+              <strong>{a ? hours : label}</strong>
+              {vis?.isNight && <Moon className="size-3 shrink-0" />}
+            </span>
+            {a && <span className="scale-calendar-card-name">{label}</span>}
+            {a && (shift || vis?.isNight) && <span className="scale-calendar-card-meta">{shift && shift.pause > 0 ? `Intervalo ${shift.pause} min` : ''}{vis?.isNight ? (shift && shift.pause > 0 ? ' · Noturno' : 'Noturno') : ''}</span>}
+          </div>
+          {!disabled && <ChevronDown className="scale-calendar-chevron" aria-hidden="true"/>}
+          <select
+            disabled={disabled}
+            aria-label={`${employee.display_name} em ${date}`}
+            aria-description={conflict ? 'Conflito com férias/ausência' : a ? `${hours} · ${label}` : label}
+            className={cn('scale-calendar-native-select', vis?.cell)}
+            value={a?.shift_id || ''}
+            onChange={(event) => {
+              const selectedId = event.target.value;
+              if (disabled || selectedId === (a?.shift_id || '')) return;
+              const nextShift = c.answers.shifts.find(s => s.id === selectedId);
+              if (selectedId && (!nextShift || unavailable || (c.answers.employee_shifts[employee.id]?.length && !c.answers.employee_shifts[employee.id]?.includes(selectedId)))) return;
+              const rows = summary.assignments.filter(x => !(x.employee_id === employee.id && x.date === date));
+              onChange(nextShift ? [...rows, makeAssignment(employee.id, nextShift, date, c.timezone)] : rows);
+            }}
+          >
+            <option value="">{offLabel}</option>
+            {a && !shift && <option value={a.shift_id}>{hours} · Turno não cadastrado</option>}
+            {c.answers.shifts.filter(s => s.id === a?.shift_id || (!unavailable && (!c.answers.employee_shifts[employee.id]?.length || c.answers.employee_shifts[employee.id]?.includes(s.id)))).map(s => (
+              <option key={s.id} value={s.id}>{a && s.id === a.shift_id ? hours : `${s.start}–${s.end}`} · {s.name}{shiftVisualMap.get(s.id)?.isNight ? ' · Noturno' : ''}</option>
+            ))}
+          </select>
+        </div>
+        {conflict && <span role="status" className="scale-calendar-conflict-text">Conflito com férias/ausência</span>}
+      </div>
+    );
+  }
 
   // Resumo por colaborador no período exibido (T = trabalho, F = folga, Dom = domingos, h = horas CLT)
   const rawDateSet = new Set(rawDates);
@@ -1000,11 +1053,7 @@ export default function ScalePlanPreview({
                 </div>
               )}
               {employees.map((e) => {
-                const a = assignmentIndex.get(e.id)?.get(activeDay);
-                const vacation = vacationOnDate(c.vacations || [], e.id, activeDay);
-                const absence = approvedFullDayOff(c, e.id, activeDay);
                 const stats = getEmployeeStats(e.id);
-                const shiftVis = a ? shiftVisualMap.get(a.shift_id) : undefined;
                 return (
                   <div key={e.id} className="rounded-lg border border-border bg-card p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -1025,36 +1074,10 @@ export default function ScalePlanPreview({
                         >
                           {copiedEmpId === e.id ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                         </button>
-                        <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold', vacation ? 'bg-amber-500/15 text-amber-600' : shiftVis ? shiftVis.cell : 'bg-muted text-muted-foreground')}>
-                          {a && (vacation || absence) ? 'Turno em conflito' : vacation ? 'Férias' : absence ? 'Ausência aprovada' : a ? (shiftVis?.isNight ? 'Noturno' : 'Escalado') : 'Folga'}
-                        </span>
+
                       </div>
                     </div>
-                    <select
-                      disabled={locked || ((!a) && (Boolean(vacation) || absence))}
-                      aria-label={`${e.display_name} em ${activeDay}`}
-                      className="admin-select w-full text-xs"
-                      value={a?.shift_id || ''}
-                      onChange={(v) => {
-                        const shift = c.answers.shifts.find((s) => s.id === v.target.value);
-                        const rows = summary.assignments.filter((x) => !(x.employee_id === e.id && x.date === activeDay));
-                        onChange(shift ? [...rows, makeAssignment(e.id, shift, activeDay, c.timezone)] : rows);
-                      }}
-                    >
-                      <option value="">{vacation ? 'Férias' : absence ? 'Ausência aprovada' : 'Folga'}</option>
-                      {c.answers.shifts
-                        .filter(
-                          (s) =>
-                            s.id === a?.shift_id || (!(vacation || absence) && (
-                            !c.answers.employee_shifts[e.id]?.length ||
-                            c.answers.employee_shifts[e.id]?.includes(s.id))),
-                        )
-                        .map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.start}–{s.end} · {s.name}
-                          </option>
-                        ))}
-                    </select>
+                    {renderScheduleCell(e, activeDay)}
                   </div>
                 );
               })}
@@ -1064,29 +1087,38 @@ export default function ScalePlanPreview({
       </div>
 
       {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem e impressão paisagem) */}
-      <div className={cn('scale-crm-table scale-results-grid isolate overflow-auto max-h-[70vh] border border-border rounded-lg print:hidden', scheduleView === 'grid' ? 'hidden sm:block' : 'hidden')}>
+      <section className={cn('scale-calendar-panel border border-border rounded-xl bg-card print:hidden', scheduleView === 'grid' ? 'hidden sm:block' : 'hidden')} aria-label="Calendário de colaboradores">
+        <header className="scale-calendar-toolbar">
+          <div><h3 className="text-sm font-semibold">Calendário de trabalho</h3><p className="text-xs text-muted-foreground">{employees.length} colaborador(es) · {gridDates.length} dia(s) · Resumo por pessoa no período completo</p></div>
+          <span className="text-xs text-muted-foreground">{locked || published ? 'Somente leitura' : 'Selecione um cartão para editar o turno'}</span>
+        </header>
+        {gridDates.length === 0 || employees.length === 0 ? <p className="p-6 text-sm text-muted-foreground">Nenhum colaborador ou dia para os filtros selecionados.</p> : <div className={cn('scale-crm-table scale-results-grid isolate overflow-auto', employees.length > 12 && 'scale-calendar-long-team')} role="region" tabIndex={0} aria-label="Grade semanal com rolagem">
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
               <th className="sticky left-0 bg-muted/90 backdrop-blur z-10 min-w-36 sm:min-w-52 px-3 py-2 text-left font-semibold">
-                Colaborador / Resumo
+                <span className="block text-foreground">Colaborador</span><small className="block text-[10px] font-normal">Resumo do período</small>
               </th>
-              {dates.map((d) => {
+              {gridDates.map((d) => {
                 const dayIndex = (new Date(d + 'T12:00:00').getDay() + 6) % 7;
                 const isSunday = dayIndex === 6;
                 const isSaturday = dayIndex === 5;
+                const rows = dayCoverage(d);
+                const coverage = coverageLabel(d, rows);
+                const hasMinimum = rows.some(row => row.minimum > 0);
                 return (
                   <th
                     key={d}
+                    data-weekend={isSunday ? 'sunday' : isSaturday ? 'saturday' : undefined}
                     className={cn(
                       'min-w-36 text-center px-2 py-2 font-medium',
-                      !gridDateSet.has(d) && 'hidden',
                       isSunday && 'bg-red-500/10 text-red-600 dark:text-red-400',
                       isSaturday && 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
                     )}
                   >
                     <span className="block text-xs font-semibold uppercase">{WEEK_DAYS[dayIndex]?.slice(0, 3)}</span>
-                    <small className="block text-[11px] opacity-80">{d.slice(8)}/{d.slice(5, 7)}</small>
+                    <strong className="block text-base tabular-nums text-foreground">{d.slice(8)}/{d.slice(5, 7)}</strong>
+                    <span className={cn('scale-calendar-coverage-label', coverage.missing > 0 ? 'text-destructive' : hasMinimum ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>{rows.length > 0 && !hasMinimum ? 'Sem mínimo' : coverage.label}</span>
                   </th>
                 );
               })}
@@ -1101,11 +1133,13 @@ export default function ScalePlanPreview({
                   <td className="sticky left-0 bg-background/95 backdrop-blur z-10 px-3 py-2">
                     <div className="flex items-start justify-between gap-1.5">
                       <div className="min-w-0">
-                        <strong className="block font-medium truncate">{e.display_name}</strong>
+                        <strong className="block font-semibold break-words">{e.display_name}</strong>
                         <span className="block text-[11px] text-muted-foreground">{sector}</span>
-                        <span className="block text-[10px] font-mono text-muted-foreground mt-0.5">
-                          {stats.workedDays}T · {stats.offDays}F{stats.absenceDays > 0 ? ` · ${stats.absenceDays} ausência(s)` : ''}
-                          {stats.sundaysWorked > 0 ? ` · ${stats.sundaysWorked} Dom` : ''} · {stats.workedHours}h
+                        <span className="scale-calendar-employee-stats">
+                          <span>{stats.workedDays} dias</span><span>{stats.offDays} folgas</span><span>{stats.workedHours} h</span>
+                          {stats.vacationDays > 0 && <span>{stats.vacationDays} férias</span>}
+                          {stats.absenceDays > 0 && <span>{stats.absenceDays} ausência(s)</span>}
+                          <span>{stats.sundaysWorked} dom.</span>
                         </span>
                       </div>
                       <button
@@ -1123,67 +1157,7 @@ export default function ScalePlanPreview({
                       </button>
                     </div>
                   </td>
-                  {dates.map((date) => {
-                    const a = assignmentIndex.get(e.id)?.get(date);
-                    const vacation = vacationOnDate(c.vacations || [], e.id, date);
-                    const absence = approvedFullDayOff(c, e.id, date);
-                    const isOff = !a && !vacation && !absence;
-                    const shiftVis = a ? shiftVisualMap.get(a.shift_id) : undefined;
-                    const assignedShift = shiftVis?.shift;
-
-                    return (
-                      <td key={date} className={cn("p-1 text-center align-top", !gridDateSet.has(date) && "hidden")}>
-                        <select
-                          disabled={locked || ((!a) && (Boolean(vacation) || absence))}
-                          aria-label={`${e.display_name} em ${date}`}
-                          className={cn(
-                            'text-xs w-full rounded border px-1.5 py-1 transition-colors tabular-nums',
-                            isOff && 'bg-muted/50 text-muted-foreground border-transparent',
-                            a && (shiftVis?.cell || 'bg-primary/10 border-primary/30 text-primary font-medium'),
-                            (vacation || absence) && 'bg-amber-500/10 border-amber-500/30 text-amber-600'
-                          )}
-                          value={a?.shift_id || ''}
-                          onChange={(v) => {
-                            const selectedId = v.target.value;
-                            if (selectedId === (a?.shift_id || '')) return;
-                            const shift = c.answers.shifts.find((s) => s.id === selectedId);
-                            if (selectedId && !shift) return;
-                            const rows = summary.assignments.filter(
-                              (x) => !(x.employee_id === e.id && x.date === date)
-                            );
-                            onChange(shift ? [...rows, makeAssignment(e.id, shift, date, c.timezone)] : rows);
-                          }}
-                        >
-                          <option value="">{vacation ? 'Férias' : absence ? 'Ausência aprovada' : 'Folga'}</option>
-                          {a && !assignedShift && <option value={a.shift_id}>{formatInTimeZone(a.starts_at, c.timezone, 'HH:mm')}–{formatInTimeZone(a.ends_at, c.timezone, 'HH:mm')} · Turno não cadastrado</option>}
-                          {c.answers.shifts
-                            .filter(
-                              (s) =>
-                                s.id === a?.shift_id || (!(vacation || absence) && (
-                                !c.answers.employee_shifts[e.id]?.length ||
-                                c.answers.employee_shifts[e.id]?.includes(s.id))),
-                            )
-                            .map((s) => {
-                              const vis = shiftVisualMap.get(s.id);
-                              return (
-                                <option key={s.id} value={s.id}>
-                                  {a && s.id === a.shift_id ? `${formatInTimeZone(a.starts_at, c.timezone, 'HH:mm')}–${formatInTimeZone(a.ends_at, c.timezone, 'HH:mm')}` : `${s.start}–${s.end}`} · {s.name}{vis?.isNight ? ' · Noturno' : ''}
-                                </option>
-                              );
-                            })}
-                        </select>
-                        {a && (vacation || absence) && (
-                          <span role="status" className="no-print block text-[10px] font-semibold text-destructive mt-0.5">Conflito com férias/ausência</span>
-                        )}
-                        {assignedShift && (
-                          <span className="no-print block text-[10px] text-muted-foreground truncate mt-0.5 px-0.5">
-                            {assignedShift.name}
-                            {assignedShift.pause > 0 ? ` · ${assignedShift.pause}m` : ''}
-                          </span>
-                        )}
-                      </td>
-                    );
-                  })}
+                  {gridDates.map(date => <td key={date} className="scale-calendar-day-cell">{renderScheduleCell(e, date)}</td>)}
                 </tr>
               );
             })}
@@ -1193,13 +1167,13 @@ export default function ScalePlanPreview({
               <th className="sticky left-0 bg-muted/95 backdrop-blur z-10 px-3 py-2 text-left text-xs font-semibold">
                 Cobertura (real / mín.)
               </th>
-              {dates.map((date) => {
+              {gridDates.map((date) => {
                 const covRows = dayCoverage(date);
                 const dayTotalPeople = new Set(
                   summary.assignments.filter((a) => a.date === date).map((a) => a.employee_id),
                 ).size;
                 return (
-                  <td key={date} className={cn("px-1.5 py-1.5 align-top", !gridDateSet.has(date) && "hidden")}>
+                  <td key={date} className="px-1.5 py-1.5 align-top">
                     {covRows.length === 0 ? (
                       <span className="block text-center text-[10px] text-muted-foreground">{coverageLabel(date, covRows).label}</span>
                     ) : (
@@ -1240,7 +1214,8 @@ export default function ScalePlanPreview({
             </tr>
           </tfoot>
         </table>
-      </div>
+      </div>}
+      </section>
 
       <section className="space-y-3" aria-label="Central de pendências da escala">
         <div><h3 className="text-lg font-semibold">Central de pendências</h3><p className="text-sm text-muted-foreground">Demais verificações e avisos. Os postos descobertos no período estão no resumo acima; os filtros não alteram a auditoria.</p></div>
