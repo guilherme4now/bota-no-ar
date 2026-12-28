@@ -6,6 +6,21 @@ const employee='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-
 function context():PlanningContext {return {answers:setupAnswersSchema.parse({sectors:['Operação'],shifts:[{id:shift,name:'Comercial',sector:'Operação',start:'08:00',end:'17:00',pause:60}],employee_ids:[employee],employee_shifts:{[employee]:[shift]},coverage:[0,1,2,3,4].map(day=>({day,shift_id:shift,minimum:1,ideal:1}))}),employees:[{id:employee,display_name:'Aline',active:true}],existing:[],availability:[],absences:[],timezone:'America/Sao_Paulo',setup_version:1,rules:{daily:480,weekly:2400,rest:660,pause:60,weeklyRest:1440,restDay:'flexible'}};}
 describe('5x2 planning',()=>{
  it('generates exactly five workdays and two rest days',()=>{const result=generatePlan('2026-11-23',context());expect(result.assignments).toHaveLength(5);expect(result.preferences[0]?.off).toEqual([5,6]);expect(result.issues).toEqual([]);});
+ it('keeps an explicit 5x2 regime even when the unit has a flexible model',()=>{
+  const c=context();c.answers.model='flexible';c.answers.operating_days=[0,1,2,3,4,5,6];c.answers.rest_mode='mixed';c.answers.fixed_rest_days[employee]=[6];
+  c.answers.shifts[0]={...c.answers.shifts[0]!,start:'08:00',end:'15:00',pause:60};
+  c.answers.coverage=c.answers.operating_days.map(day=>({day,shift_id:shift,minimum:1,ideal:1}));
+  c.answers.employees_config[employee]={sector:'Operação',regime:'5x2_8h24',daily_hours:8.4,weekly_hours:42};
+  const monday='2027-01-04', dates=weekDates(monday);
+  expect(employeeEffectiveLimits(employee,dates,c)).toMatchObject({requiredWorkdays:5,maxStreak:5,flexibleWorkdays:false});
+  const result=generatePlanWithCoverageFallback(monday,c);
+  expect(result.assignments).toHaveLength(5);
+  expect(result.preferences[0]?.off).toContain(6);
+  const edited=dates.slice(0,6).map(date=>makeAssignment(employee,c.answers.shifts[0]!,date,c.timezone));
+  expect(analyzePlan(edited,monday,c).issues.some(issue=>issue.includes('exige 5 dia'))).toBe(true);
+  delete c.answers.employees_config[employee];
+  expect(employeeEffectiveLimits(employee,dates,c)).toMatchObject({requiredWorkdays:6,maxStreak:6,flexibleWorkdays:true});
+ });
  it('does not create a sixth workday to satisfy seven-day minimum coverage',()=>{const c=context();c.answers.operating_days=[0,1,2,3,4,5,6];c.answers.coverage=weekDates('2026-11-23').map((_,day)=>({day,shift_id:shift,minimum:1,ideal:1}));expect(()=>generatePlan('2026-11-23',c)).toThrow('Não há uma solução');});
  it('returns an unpublishable coverage proposal without sacrificing the 5x2 or fixed days off',()=>{
   const c=context();c.answers.operating_days=[0,1,2,3,4,5,6];c.answers.coverage=weekDates('2026-11-23').map((_,day)=>({day,shift_id:shift,minimum:1,ideal:1}));c.answers.rest_mode='fixed';c.answers.fixed_rest_days[employee]=[5,6];
