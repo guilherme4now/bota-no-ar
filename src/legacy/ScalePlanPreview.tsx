@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-setup';
 import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
 import { closedDate } from '@/lib/scale-special-dates';
+import { getNationalHolidaysBR } from '@/lib/scale-holidays';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { analyzePlan, assignmentAllowed, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
@@ -96,7 +97,10 @@ export default function ScalePlanPreview({
     return index;
   }, [summary.assignments]);
 
-  const specialDateSet = new Set((c.answers.special_dates || []).map((d) => d.date));
+  const specialDateSet = new Set([
+    ...(c.answers.special_dates || []).map(d => d.date),
+    ...[...new Set(rawDates.map(date => Number(date.slice(0, 4))))].flatMap(year => getNationalHolidaysBR(year).map(h => h.date)),
+  ]);
   const dates = rawDates.filter((d) => {
     if (dayView === 'sundays') return new Date(`${d}T12:00:00`).getDay() === 0;
     if (dayView === 'holidays') return specialDateSet.has(d);
