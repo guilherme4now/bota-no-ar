@@ -438,7 +438,18 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   }
 
   const commitInFlight = useRef(false);
-  async function commit() {
+  async function notifyPublishedPeriod(pendingOnly: boolean): Promise<string> {
+    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date => isPlanningDate(date, SCALE_PLANNING_START));
+    const res = await apiFetch('/scale/notify-published', {
+      method: 'POST',
+      body: JSON.stringify({ company_id: companyId, unit_id: unitId, period_start: periodDates[0] || monday, period_end: periodDates.at(-1) || monday, confirmed: true, pending_only: pendingOnly }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.data || typeof body.data.message !== 'string') throw new Error(body?.error || 'Não foi possível confirmar o envio ao WhatsApp. Confira antes de reenviar.');
+    return body.data.message;
+  }
+
+  async function commit(notifyAfterPublication = false) {
     if (commitInFlight.current || !preview || !preview.assignments.length || !confirmation) return;
     if (assignmentsBeforePlanningStart(monthlyPreview ? pendingMonthAssignments(monthlyPreview,preview.assignments) : preview.assignments,(previewContext || query.data?.context)?.timezone || 'America/Sao_Paulo')) { setError('A proposta contém turnos anteriores a 16/12/2026. Gere uma nova escala antes de confirmar.'); return; }
     if (setupVersion !== query.data?.context.setup_version) { setError('A equipe ou a configuração mudou. Gere a escala novamente antes de confirmar.'); return; }
@@ -446,6 +457,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     setBusy(true);
     setError('');
     let completedWeeks = 0;
+    let currentCommitWeek = '';
     const commitStartedAt = performance.now();
     try {
       if (planningMode === 'month' && monthlyPreview) {
@@ -461,6 +473,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         }
         for (const step of steps) {
           if (step.skip) { completedWeeks++; continue; }
+          currentCommitWeek = step.monday;
           await action({
             action: confirmation,
             confirmed: true,
@@ -474,6 +487,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           completedWeeks++;
         }
       } else {
+        currentCommitWeek = monday;
         await action({
           action: confirmation,
           confirmed: true,
@@ -489,15 +503,27 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       setCompletion({ kind: confirmation, label: planningMode === 'month' ? currentMonthLabel : `Semana de ${monday.split('-').reverse().join('/')}` });
       setConfirmation(null);
       if (confirmation === 'publish') {
-        // Keep the confirmed snapshot visible as a read-only result, and open persisted results.
+        // Publication is already committed. Notification failure cannot undo it,
+        // and a notification is never attempted after a partial/failed batch.
+        if (notifyAfterPublication) {
+          setNotifyingTeam(true);
+          setNotifyNotice('');
+          try {
+            setNotifyNotice(await notifyPublishedPeriod(false));
+          } catch (e) {
+            setNotifyNotice('Escala publicada. Envio ao WhatsApp não confirmado: ' + (e instanceof Error ? e.message : 'Confira a conexão antes de reenviar.'));
+          } finally { setNotifyingTeam(false); }
+        }
         onPublished();
-        onOpenResults?.(planningMode === 'month' ? selectedMonth : monday.slice(0, 7));
+        // Keep the outcome visible when the manager explicitly requested delivery.
+        if (!notifyAfterPublication) onOpenResults?.(planningMode === 'month' ? selectedMonth : monday.slice(0, 7));
       } else if (planningMode === 'week') {
         const latest = qc.getQueryData<{ context: PlanningContext; plans: StoredPlan[] }>(queryKey);
         setStored(latest?.plans.find(plan => plan.period_start === monday && plan.status !== 'published') || null);
       }
     } catch (e) {
-      const reason = e instanceof Error ? e.message : 'Não foi possível salvar.';
+      const detail = e instanceof Error ? e.message : 'Não foi possível confirmar a operação.';
+      const reason = currentCommitWeek ? `Semana de ${currentCommitWeek.split('-').reverse().join('/')}: ${detail}` : detail;
       setError(completedWeeks ? `${completedWeeks} semana(s) já confirmada(s). As demais não foram confirmadas; tente novamente para retomar sem repetir as publicadas. ${reason}` : reason);
       await qc.invalidateQueries({ queryKey });
       await qc.invalidateQueries({ queryKey: ['scale-results', companyId, unitId] });
@@ -800,7 +826,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       </section>
       {error && (
         <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 space-y-2.5 text-sm">
-          <h4 className="font-semibold text-foreground">Não foi possível concluir o cálculo</h4>
+          <h4 className="font-semibold text-foreground">Não foi possível concluir a operação</h4>
           <p className="text-destructive font-medium">{error}</p>
           <Button type="button" variant="outline" size="sm" disabled={busy || applyingStrategy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>
           {c.answers.employee_ids.length > 0 && (
@@ -864,7 +890,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             </div>
             {confirmation && <div ref={confirmationAnchor} className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
               <p className="text-sm">{confirmation === 'publish' ? `Publicar a escala para ${activeEmployees.length} colaborador(es)? ${monthlyPreview ? 'As semanas serão confirmadas separadamente.' : ''} A versão ficará bloqueada para edições.` : 'Salvar a prévia como proposta sem publicar?'}</p>
-              <div className="flex gap-2"><Button disabled={busy || stalePreview || (confirmation === 'publish' && !canPublish)} onClick={() => void commit()}>{busy ? 'Confirmando…' : confirmation === 'publish' ? 'Confirmar Publicação' : 'Confirmar Salvamento'}</Button><Button variant="ghost" disabled={busy} onClick={() => setConfirmation(null)}>Voltar à revisão</Button></div>
+              {confirmation === 'publish' && <p className="text-sm text-muted-foreground">Você pode publicar sem enviar mensagens ou publicar e enviar os horários individuais aos colaboradores com WhatsApp válido e único no CRM. O envio só começa após todas as semanas serem publicadas.</p>}
+              <div className="flex flex-wrap gap-2"><Button disabled={busy || stalePreview || (confirmation === 'publish' && !canPublish)} onClick={() => void commit()}>{busy ? 'Confirmando…' : confirmation === 'publish' ? 'Confirmar Publicação' : 'Confirmar Salvamento'}</Button>{confirmation === 'publish' && <Button variant="outline" disabled={!canPublish || busy || notifyingTeam} onClick={() => void commit(true)}><Send className="size-4"/> Publicar e notificar equipe</Button>}<Button variant="ghost" disabled={busy} onClick={() => setConfirmation(null)}>Voltar à revisão</Button></div>
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </div>}
           </section>}
@@ -1038,23 +1065,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   setError('');
                   setNotifyNotice('');
                   try {
-                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START));
-                    const periodStart = periodDates[0] || monday;
-                    const periodEnd = periodDates[periodDates.length - 1] || monday;
-                    const res = await apiFetch('/scale/notify-published', {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        company_id: companyId,
-                        unit_id: unitId,
-                        period_start: periodStart,
-                        period_end: periodEnd,
-                        confirmed: true,
-                        pending_only: pendingOnly,
-                      }),
-                    });
-                    const body = await res.json().catch(() => ({}));
-                    if (!res.ok) throw new Error(body.error || 'Não foi possível notificar a equipe no WhatsApp.');
-                    setNotifyNotice(body.data?.message || 'Equipe notificada no WhatsApp.');
+                    setNotifyNotice(await notifyPublishedPeriod(pendingOnly));
                   } catch (err) {
                     setError(err instanceof Error ? err.message : 'Não foi possível notificar a equipe no WhatsApp.');
                   } finally { setNotifyingTeam(false); }
@@ -1091,7 +1102,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 {loadingConfirmations ? 'Atualizando…' : 'Ver confirmações (WhatsApp)'}
               </Button>
             )}
-            {notifyNotice && (
+            {notifyNotice && completion?.kind !== 'publish' && (
               <p role="status" className="w-full rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-foreground">
                 {notifyNotice}
               </p>
@@ -1166,12 +1177,14 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       <div ref={reviewAnchor} className="scroll-mt-24" />
       {completion && <section role="status" className="rounded-xl border border-primary/30 bg-card p-4 space-y-2">
         <h4 className="flex items-center gap-2 font-semibold"><CheckCircle2 className="size-5 text-primary" />{completion.kind === 'publish' ? 'Escala publicada com sucesso' : 'Proposta salva com sucesso'}</h4>
-        <p className="text-sm text-muted-foreground">{completion.label} · {completion.kind === 'publish' ? 'Sua escala foi salva. Confira os horários em Minhas escalas ou abaixo. O envio ao WhatsApp é separado.' : 'A proposta foi salva. Você pode revisar e publicar quando estiver pronta.'}</p>
+        <p className="text-sm text-muted-foreground">{completion.label} · {completion.kind === 'publish' ? 'Sua escala foi salva. Confira os horários em Minhas escalas ou abaixo. O envio ao WhatsApp depende da confirmação do gestor.' : 'A proposta foi salva. Você pode revisar e publicar quando estiver pronta.'}</p>
+        {notifyingTeam && <p role="status" className="text-sm text-muted-foreground">Enviando os horários publicados pelo WhatsApp…</p>}
+        {completion.kind === 'publish' && notifyNotice && <p role="status" className="rounded-lg border border-border p-3 text-sm">{notifyNotice}</p>}
         <div className="flex flex-wrap gap-2">
-          {onOpenResults && <Button onClick={() => onOpenResults(planningMode === 'month' ? selectedMonth : monday.slice(0, 7))}>{completion.kind === 'publish' ? 'Ver escala publicada' : 'Ver proposta salva'}</Button>}
+          {onOpenResults && <Button disabled={notifyingTeam} onClick={() => onOpenResults(planningMode === 'month' ? selectedMonth : monday.slice(0, 7))}>{completion.kind === 'publish' ? 'Ver escala publicada' : 'Ver proposta salva'}</Button>}
           {completion.kind === 'publish' && <>
             {onOpenAgenda && <Button variant="outline" onClick={onOpenAgenda}>Ver agenda</Button>}
-            <Button variant="ghost" onClick={() => { setCompletion(null); setPreview(null); setMonthlyPreview(null); setStored(null); setStrategicReport(null); setSelectedScenarioId(null); }}>Planejar outra escala</Button>
+            <Button variant="ghost" disabled={notifyingTeam} onClick={() => { setCompletion(null); setPreview(null); setMonthlyPreview(null); setStored(null); setStrategicReport(null); setSelectedScenarioId(null); }}>Planejar outra escala</Button>
           </>}
         </div>
       </section>}
