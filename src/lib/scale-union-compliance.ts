@@ -6,6 +6,7 @@ import { parseISO, format, startOfWeek } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import { netMinutes, type PlanAssignment, type PlanningRules } from './scale-planning';
 import type { SetupAnswers } from './scale-setup';
+import { getNationalHolidaysBR } from './scale-holidays';
 
 export interface EmployeeContractRegime {
   sector?: string;
@@ -219,16 +220,17 @@ function holidayStatusForAssignment(
   employeeId: string,
   specialDates?: SetupAnswers['special_dates'],
 ): { isHoliday: boolean; compensated: boolean; name?: string } {
-  if (!specialDates?.length) return { isHoliday: false, compensated: false };
-  const match = specialDates.find((sd) => sd.date === date);
-  if (!match) return { isHoliday: false, compensated: false };
-  // Datas marcadas como evento interno da empresa ('empresa') não configuram feriado legal (Lei 605/49).
-  if (match.scope === 'empresa') return { isHoliday: false, compensated: false };
-  const override = match.employee_overrides?.find((ov) => ov.employee_id === employeeId);
+  const match = specialDates?.find((sd) => sd.date === date);
+  // Fixed national holidays exist independently of optional operational overrides.
+  const national = getNationalHolidaysBR(Number(date.slice(0, 4))).find(h => h.date === date);
+  if (!national && (!match || match.scope === 'empresa' || match.scope === 'comemorativa')) {
+    return { isHoliday: false, compensated: false };
+  }
+  const override = match?.employee_overrides?.find((ov) => ov.employee_id === employeeId);
   return {
     isHoliday: true,
     compensated: override?.compensatory_off === true,
-    name: match.name,
+    name: national?.name ?? match!.name,
   };
 }
 
@@ -574,7 +576,7 @@ export function auditUnionCompliance(
   }
 
   // 3.6. Feriados Trabalhados (Lei 605/49 Art. 9º / Súmula 146 TST)
-  if (options.specialDates?.length) {
+  {
     const uncompensatedHolidayWorkers: string[] = [];
     const compensatedHolidayWorkers: string[] = [];
     for (const a of assignments) {
