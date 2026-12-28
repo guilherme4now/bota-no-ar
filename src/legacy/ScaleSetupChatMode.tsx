@@ -220,7 +220,7 @@ export default function ScaleSetupChatMode({
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    endRef.current?.scrollIntoView?.({ behavior: 'smooth' });
   }, [messages.length, stage]);
 
   function pushMessages(userText: string, agentText: string) {
@@ -525,6 +525,7 @@ export default function ScaleSetupChatMode({
     next = { ...next, coverage: syncCoverageWithDays(next, next.operating_days, next.operating_schedule) };
 
     let failedNames: string[] = [];
+    const suggestedSectors: string[] = [];
     if (ext.employees && ext.employees.length > 0) {
       const metadata = ext.employees.filter((x) => x.name.trim().length >= 2);
       const names = metadata.map((x) => x.name.trim());
@@ -537,11 +538,18 @@ export default function ScaleSetupChatMode({
         const regime = defaultRegimeFor(next);
         const dailyHours = Math.round((next.daily_minutes / 60) * 100) / 100;
         const weeklyHours = Math.round((next.weekly_minutes / 60) * 100) / 100;
+        // Only suggest a single sector for NEW employees whose sector was not specified.
+        // Use actual shift sectors, not the first configured sector (which can leave other
+        // required shifts without anyone). Preserve any existing assignment.
+        const shiftSectors = Array.from(new Set(next.shifts.map(s => s.sector).filter(Boolean)));
+        let suggestedIndex = 0;
         createdIds.forEach((empId, idx) => {
-          if (!empId) return;
+          if (!empId || nextConfigs[empId]) return;
           const meta = metadata[idx];
           const isFemale = meta?.sex === 'F';
-          const sec = meta?.sector && next.sectors.includes(meta.sector) ? meta.sector : next.sectors[0] || 'Geral';
+          const explicitSector = meta?.sector && next.sectors.includes(meta.sector) ? meta.sector : null;
+          const sec = explicitSector || shiftSectors[suggestedIndex++ % Math.max(1,shiftSectors.length)] || next.sectors[0] || 'Geral';
+          if (!explicitSector) suggestedSectors.push(`${meta?.name || names[idx]} → ${sec}`);
           nextConfigs[empId] = {
             sector: sec,
             regime,
@@ -589,8 +597,9 @@ export default function ScaleSetupChatMode({
             : nextStage === 'workload'
               ? '\n3️⃣ Qual jornada 5x2 vamos adotar? (Pela nova regra de 16/12/2026: 42h/sem · 8h24/dia)'
               : '\n2️⃣ Quer manter os horários sugeridos ou ajustar dias e horários?';
+    const sectorNote = suggestedSectors.length ? `\nSugestão inicial de setores (revise a função de cada pessoa antes de gerar): ${suggestedSectors.join('; ')}.\n` : '';
     const faqPrefix = ext.faqAnswer ? `${ext.faqAnswer}\n\n` : '';
-    pushMessages(raw, `${faqPrefix}Configuração salva:${bullets}${failedNames.length ? `\nNão consegui cadastrar: ${failedNames.join(', ')}. Envie apenas esses nomes novamente.\n` : nextHint}`);
+    pushMessages(raw, `${faqPrefix}Configuração salva:${bullets}${sectorNote}${failedNames.length ? `\nNão consegui cadastrar: ${failedNames.join(', ')}. Envie apenas esses nomes novamente.\n` : nextHint}`);
     setStage(nextStage);
     return true;
   }

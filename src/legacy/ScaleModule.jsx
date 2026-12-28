@@ -94,7 +94,7 @@ const TABS_EMPLOYEE = [
   { key: 'my-requests', label: 'Minhas solicitações' },
 ];
 
-export default function ScaleModule({ activeOrg, initialSection }) {
+export default function ScaleModule({ activeOrg, initialSection, userId }) {
   const [tab, setTab] = useState(() => validSection(ALL_MANAGER_SECTIONS, initialSection, 'overview'));
   const [units, setUnits] = useState(null);
   const [unitLoadError, setUnitLoadError] = useState('');
@@ -128,6 +128,9 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   const [deleteUnitError, setDeleteUnitError] = useState('');
 
   const companyId = activeOrg?.company_id;
+  // A preference only, scoped by authenticated user and company. Authorization
+  // still comes from the fresh server list, never from browser storage.
+  const unitPreferenceKey = userId && companyId ? `atentai:scale:last-unit:${userId}:${companyId}` : null;
   const isManager = activeOrg?.role === 'owner' || activeOrg?.role === 'admin' || activeOrg?.role === 'manager';
   const tabs = isManager ? TABS_MANAGER : TABS_EMPLOYEE;
   const selectedUnitObj = (units || []).find((u) => u.id === selectedUnit) || null;
@@ -143,11 +146,14 @@ export default function ScaleModule({ activeOrg, initialSection }) {
       const body = await res.json();
       if (!Array.isArray(body.data)) throw new Error('Lista de unidades indisponível.');
       setUnits(body.data);
-      setSelectedUnit(current => body.data.some(unit => unit.id === current) ? current : (body.data[0]?.id || ''));
+      let remembered = '';
+      try { if (unitPreferenceKey) remembered = localStorage.getItem(unitPreferenceKey) || ''; } catch { /* unavailable storage */ }
+      setSelectedUnit(current => body.data.some(unit => unit.id === current) ? current :
+        body.data.some(unit => unit.id === remembered) ? remembered : (body.data[0]?.id || ''));
     } catch {
       setUnitLoadError('Não foi possível consultar as unidades. Tente novamente.');
     }
-  }, [companyId]);
+  }, [companyId, unitPreferenceKey]);
 
   async function handleCreateUnit(e) {
     e.preventDefault();
@@ -201,6 +207,13 @@ export default function ScaleModule({ activeOrg, initialSection }) {
   }
 
   useEffect(() => { loadUnits(); }, [loadUnits]);
+  useEffect(() => {
+    if (!unitPreferenceKey || !units || !isManager) return;
+    try {
+      if (units.some(unit => unit.id === selectedUnit)) localStorage.setItem(unitPreferenceKey, selectedUnit);
+      else if (units.length === 0) localStorage.removeItem(unitPreferenceKey);
+    } catch { /* preference must never block planning */ }
+  }, [unitPreferenceKey, units, selectedUnit, isManager]);
 
   if (!isManager) return <EmployeeView activeOrg={activeOrg} initialSection={initialSection} />;
 

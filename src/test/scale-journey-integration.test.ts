@@ -7,7 +7,7 @@ import { handleScalePlanning } from '../server/edge/shared/scale-planning-api';
 import type { PlanAssignment } from '../lib/scale-planning';
 
 const adminRpc = vi.hoisted(() => vi.fn());
-vi.mock('../integrations/supabase/client.server', () => ({ supabaseAdmin: { rpc: adminRpc } }));
+
 const COMPANY='11111111-1111-4111-8111-111111111111', UNIT='22222222-2222-4222-8222-222222222222', EMP='33333333-3333-4333-8333-333333333333', OTHER='44444444-4444-4444-8444-444444444444', SHIFT='55555555-5555-4555-8555-555555555555', PLAN='66666666-6666-4666-8666-666666666666';
 const monday='2026-12-21';
 const answers=setupAnswersSchema.parse({
@@ -32,7 +32,7 @@ function fixture(){
    return chain;
   },
  } as unknown as SupabaseClient;
- const request=(action:string,extra:Record<string,unknown>={},actor=EMP)=>handleScalePlanning(new Request('https://test.invalid/scale/planning',{method:'POST',body:JSON.stringify({company_id:COMPANY,unit_id:UNIT,period_start:monday,action,confirmed:true,...extra})}),client,actor);
+ const request=(action:string,extra:Record<string,unknown>={},actor=EMP)=>handleScalePlanning(new Request('https://test.invalid/scale/planning',{method:'POST',body:JSON.stringify({company_id:COMPANY,unit_id:UNIT,period_start:monday,action,confirmed:true,...extra})}),client,actor,{rpc:adminRpc} as unknown as Pick<SupabaseClient,'rpc'>);
  return {state,request};
 }
 

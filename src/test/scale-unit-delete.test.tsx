@@ -30,6 +30,7 @@ function jsonRes(body: unknown, ok = true, status = 200) {
 describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
   afterEach(() => {
     cleanup();
+    localStorage.clear();
     mockApiFetch.mockReset();
   });
 
@@ -79,6 +80,25 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
     });
   });
 
+  it('restores only the last authorized unit for this user and company after remount',async()=>{
+    let currentUnits=[unitA,unitB];
+    mockApiFetch.mockImplementation((path:string)=>jsonRes({data:path.startsWith('/org/units')?currentUnits:[]}));
+    const org={company_id:companyId,role:'owner'};
+    const first=render(<ScaleModule activeOrg={org} userId="manager-1"/>);
+    const selector=await screen.findByLabelText('Selecionar empresa ou unidade');
+    fireEvent.change(selector,{target:{value:unitB.id}});
+    await waitFor(()=>expect((selector as HTMLSelectElement).value).toBe(unitB.id));
+    first.unmount();
+    const restored=render(<ScaleModule activeOrg={org} userId="manager-1"/>);
+    await waitFor(()=>expect((screen.getByLabelText('Selecionar empresa ou unidade') as HTMLSelectElement).value).toBe(unitB.id));
+    restored.unmount();
+    const another=render(<ScaleModule activeOrg={org} userId="manager-2"/>);
+    await waitFor(()=>expect((screen.getByLabelText('Selecionar empresa ou unidade') as HTMLSelectElement).value).toBe(unitA.id));
+    another.unmount();
+    currentUnits=[unitA];
+    render(<ScaleModule activeOrg={org} userId="manager-1"/>);
+    await waitFor(()=>expect((screen.getByLabelText('Selecionar empresa ou unidade') as HTMLSelectElement).value).toBe(unitA.id));
+  });
   it('renders a clear daily overview and indicates the absence of returned pending items', async () => {
     mockApiFetch.mockImplementation((path: string) => {
       if (path.startsWith('/org/units')) return jsonRes({ data: [unitA] });

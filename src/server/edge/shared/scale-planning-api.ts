@@ -38,7 +38,7 @@ async function loadContext(client:SupabaseClient,companyId:string,unitId:string,
  const r=rules.data;if(r&&monday&&(r.effective_from>monday||(r.effective_to&&r.effective_to<(weekDates(monday)[6]||monday))))throw new Error('A regra atual de jornada não cobre toda a semana. Revise a vigência.');
  return {answers,employees:normalizedEmployees,availability:availability.data||[],absences:requests.data||[],vacations:vacationResult.data||[],existing,timezone:unit.data.timezone,setup_version:setup.data.version,rules:{daily:Math.min(answers.daily_minutes,r?.daily_max_minutes??answers.daily_minutes),weekly:Math.min(answers.weekly_minutes,r?.weekly_max_minutes??answers.weekly_minutes),rest:r?.min_rest_minutes??660,pause:r?.min_intrajourney_break_minutes??60,weeklyRest:r?.weekly_rest_minutes??1440,restDay:r?.rest_day??'flexible'}};
 }
-export async function handleScalePlanning(req:Request,client:SupabaseClient,userId:string):Promise<Response>{
+export async function handleScalePlanning(req:Request,client:SupabaseClient,userId:string,commitClient?:Pick<SupabaseClient,'rpc'>):Promise<Response>{
  try{
   const url=new URL(req.url);const raw=req.method==='GET'?Object.fromEntries(url.searchParams):await req.json();const s=scope.parse(raw);
   const {data:allowed,error}=await client.rpc('has_company_access',{p_company_id:s.company_id,p_unit_id:s.unit_id,p_manager_only:true});if(error||!allowed)return Response.json({error:'Apenas gestores autorizados desta unidade.'},{status:403});
@@ -101,8 +101,8 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
    if(compatibility.length)return Response.json({error:'Esta prévia não é compatível com as proteções atuais de publicação.',issues:compatibility},{status:400});
   }
   const summary={...analyzePlan(assignments,body.period_start,c,body.week_index),context:c};if(body.action==='publish'&&summary.issues.length)return Response.json({error:'Resolva os conflitos antes de publicar.',issues:summary.issues},{status:400});
-  const {supabaseAdmin}=await import('../../../integrations/supabase/client.server');
-  const privileged:SupabaseClient=supabaseAdmin;
+  // Optional server-side dependency for integration tests; never derived from a request.
+  const privileged=commitClient??(await import('../../../integrations/supabase/client.server')).supabaseAdmin;
   const result=await privileged.rpc('commit_scale_week',{p_company:s.company_id,p_unit:s.unit_id,p_actor:userId,p_start:body.period_start,p_assignments:JSON.parse(JSON.stringify(assignments)) as Json,p_summary:JSON.parse(JSON.stringify(summary)) as Json,p_setup_version:c.setup_version,p_plan:body.plan_id||null,p_version:body.version||0,p_publish:body.action==='publish'});
   if(result.error)throw new Error(result.error.message.includes('already published')?'Esta semana já foi publicada.': 'Não foi possível confirmar a proposta: revise se ela mudou ou se há turnos existentes.');
   return Response.json({data:{id:result.data,summary}});

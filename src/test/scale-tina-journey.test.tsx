@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createScaleDemoContext } from '../lib/scale-demo';
+import { generatePlanWithCoverageFallback } from '../lib/scale-generator';
 import { setupAnswersSchema, type SetupAnswers } from '../lib/scale-setup';
 import ScaleSetupChatMode from '../legacy/ScaleSetupChatMode';
 
-const ANA='11111111-1111-4111-8111-111111111111',BRUNO='22222222-2222-4222-8222-222222222222';
+const ANA='11111111-1111-4111-8111-111111111111',BRUNO='22222222-2222-4222-8222-222222222222',CARLOS='33333333-3333-4333-8333-333333333333',DIANA='44444444-4444-4444-8444-444444444444';
 function mount(initial:SetupAnswers, saveOk=true){
   const save=vi.fn(async (_next:SetupAnswers,_step:number,_confirmed?:boolean)=>saveOk);
-  const create=vi.fn(async (_names:string[])=>[ANA,BRUNO]);
+  const create=vi.fn(async (names:string[])=>[ANA,BRUNO,CARLOS,DIANA].slice(0,names.length));
   const complete=vi.fn();
   function Harness(){
     const [answers,setAnswers]=useState(initial);
@@ -27,16 +28,25 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe('Tina: texto e ditado no fluxo de configuração',()=>{
   it('interpreta uma configuração em português, salva e confirma antes de solicitar geração',async()=>{
     const {save,create,complete}=mount(setupAnswersSchema.parse({}));
-    send('Sou uma padaria, abro de segunda a sexta das 6h às 18h, jornada 40h, semana a semana, equipe: Ana, Bruno');
+    send('Sou um escritório, abro de segunda a sexta das 8h às 17h, jornada 40h, planejamento semanal, equipe: Ana, Bruno, Carlos, Diana');
     await waitFor(()=>expect(save).toHaveBeenCalled(),{timeout:5000});
-    expect(create).toHaveBeenCalledWith(['Ana','Bruno']);
+    expect(create).toHaveBeenCalledWith(['Ana','Bruno','Carlos','Diana']);
     const [saved,step,confirmed]=save.mock.calls[0]!;
-    expect(saved.segment).toBe('padaria');
+    expect(saved.segment_custom).toBe('Escritório');
     expect(saved.operating_days).toEqual([0,1,2,3,4]);
     expect(saved.weekly_minutes).toBe(2400);
     expect(saved.planning_mode).toBe('week');
-    expect(saved.employee_ids).toEqual([ANA,BRUNO]);
+    expect(saved.employee_ids).toEqual([ANA,BRUNO,CARLOS,DIANA]);
     expect(saved.employee_shifts[ANA]?.length).toBeGreaterThan(0);
+    expect(saved.employee_shifts[BRUNO]).not.toEqual(saved.employee_shifts[ANA]);
+    expect(saved.shifts.every(s=>saved.employee_ids.some(id=>saved.employee_shifts[id]?.includes(s.id)))).toBe(true);
+    expect(await screen.findByText(/Sugestão inicial de setores/)).toBeTruthy();
+    const ctx=createScaleDemoContext();
+    const employees=saved.employee_ids.map((id,i)=>({id,display_name:['Ana','Bruno','Carlos','Diana'][i]!,active:true}));
+    const result=generatePlanWithCoverageFallback('2026-12-28',{...ctx,answers:saved,employees,rules:{...ctx.rules,daily:480,weekly:2400}});
+    expect(result.assignments).toHaveLength(20);
+    expect(result.coverage_percent).toBe(100);
+    expect(result.issues).toEqual([]);
     expect(step).toBe(3);expect(confirmed).toBeUndefined();
     expect(complete).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button',{name:'Confirmar e gerar escala 5x2'}));

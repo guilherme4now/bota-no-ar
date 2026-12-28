@@ -7,6 +7,7 @@ export interface ScaleModuleProps {
     companies?: { id?: string; name?: string } | null;
   } | null;
   initialSection?: string;
+  userId?: string;
 }
 
 declare const ScaleModule: ComponentType<ScaleModuleProps>;
