@@ -1,4 +1,5 @@
 import { addDays, format, parseISO } from 'date-fns';
+import { isPlanningDate, assertPlanningWeek } from './scale-planning-period';
 import { formatInTimeZone } from 'date-fns-tz';
 import solver, { type Model } from 'javascript-lp-solver';
 import { detectRuleConflicts, diagnoseScaleFeasibility } from './scale-feasibility';
@@ -29,6 +30,7 @@ export function generatePlanWithCoverageFallback(monday:string,c:PlanningContext
 }
 
 function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:number,allowCoverageShortfall:boolean):PlanResult {
+ if(c.planningStart)assertPlanningWeek(monday,c.planningStart);
  const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  if(!employees.length)throw new Error('Selecione colaboradores ativos na configuração.');
  if(employees.length>40||c.answers.shifts.length>16)throw new Error('Gere por unidade com até 40 colaboradores e 16 turnos.');
@@ -60,9 +62,9 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  const prevSunDate=format(addDays(parseISO(monday),-1),'yyyy-MM-dd');
  const priorSundays=Array.from({length:6},(_,i)=>format(addDays(parseISO(monday),-1-i*7),'yyyy-MM-dd'));
  const limitsByEmp=new Map(employees.map(e=>[e.id,employeeEffectiveLimits(e.id,dates,c,weekIndex)]));
- for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};if(allowCoverageShortfall&&r.minimum>0)model.variables[`short_${key}`]={[key]:1,score:-1000000};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
+ for(const [day,date]of dates.entries())if(isPlanningDate(date,c.planningStart)&&c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};if(allowCoverageShortfall&&r.minimum>0)model.variables[`short_${key}`]={[key]:1,score:-1000000};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
  for(const e of employees){
-  const limits=limitsByEmp.get(e.id)!;const targetWorkdays=limits.requiredWorkdays;const maxWeeklyMinutes=limits.maxWeeklyMinutes;
+  const limits=limitsByEmp.get(e.id)!;const targetWorkdays=limits.requiredWorkdays;const maxWeeklyMinutes=Math.max(0,limits.maxWeeklyMinutes-(limits.historicalWeeklyMinutes??0));
   model.constraints[`week_${e.id}`]=limits.flexibleWorkdays?{max:targetWorkdays}:{equal:targetWorkdays};model.constraints[`hours_${e.id}`]={max:maxWeeklyMinutes};
   for(const date of dates){model.constraints[`day_${e.id}_${date}`]={max:1};}
   const allowed=c.answers.employee_shifts[e.id];if(!allowed?.length)throw new Error(`Vincule ${e.display_name} a pelo menos um turno.`);
@@ -80,7 +82,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
   const employeeContext={...c,existing:priorNonCancelled};
   const prevSatShifts=existingByEmpDate.get(`${e.id}_${prevSatDate}`)||[];
   const prevSunShifts=existingByEmpDate.get(`${e.id}_${prevSunDate}`)||[];
-  for(let d=0;d<7;d++){const date=dates[d];if(!date)continue;if(!c.answers.operating_days.includes(d))continue;
+  for(let d=0;d<7;d++){const date=dates[d];if(!date||!isPlanningDate(date,c.planningStart))continue;if(!c.answers.operating_days.includes(d))continue;
    if(d===6&&isArt386&&consecutiveSundays>=maxConsecutiveWomenSundays)continue;
    if(fixedRestDays(c.answers,e.id).includes(d))continue;
    if((c.rules.restDay==='sabado_domingo'&&(d===5||d===6))||(c.rules.restDay==='domingo'&&d===6)||(c.rules.restDay==='segunda'&&d===0))continue;
@@ -102,7 +104,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  if((c.answers.period_demands?.length??0)>0){
   const shiftMap=new Map(c.answers.shifts.map(s=>[s.id,s]));
   for(let day=0;day<7;day++){
-   const date=dates[day];if(!date||!c.answers.operating_days.includes(day)||closedDate(c.answers,date))continue;
+   const date=dates[day];if(!date||!isPlanningDate(date,c.planningStart)||!c.answers.operating_days.includes(day)||closedDate(c.answers,date))continue;
    const slices=buildPeriodDemandSlicesForDay(c.answers,day);
    for(const [idx,slice]of slices.entries()){
     if(slice.minimum<=0&&slice.ideal<=0)continue;
@@ -152,7 +154,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  {const ruleKeys=(id:string,date:string,only?:(a:PlanAssignment)=>boolean)=>(candidatesByEmpDate.get(`${id}_${date}`)||[]).filter(k=>{const a=candidates.get(k);return !!a&&(!only||only(a));});
   const inForce=(m:{valid_from?:string|undefined;valid_until?:string|undefined},d:string)=>(!m.valid_from||m.valid_from<=d)&&(!m.valid_until||m.valid_until>=d);
   let ur=0;const link=(keys:string[],coef:number,k:string)=>{for(const key of keys){const v=model.variables[key];if(v)v[k]=(v[k]||0)+coef;}};
-  dates.forEach((date,d)=>{if(!c.answers.operating_days.includes(d)||!unitRules)return;
+  dates.forEach((date,d)=>{if(!isPlanningDate(date,c.planningStart)||!c.answers.operating_days.includes(d)||!unitRules)return;
    for(const g of unitRules.never_off_together.filter(x=>x.severity==='block'&&inForce(x,date))){const k=`ur_${ur++}`;model.constraints[k]={min:1};for(const id of g.employee_ids)link(ruleKeys(id,date),1,k);}
    for(const g of unitRules.min_present.filter(x=>x.severity==='block'&&inForce(x,date))){const k=`ur_${ur++}`;model.constraints[k]={min:g.minimum};for(const id of g.employee_ids)link(ruleKeys(id,date),1,k);}
    for(const g of unitRules.cover_for.filter(x=>x.severity==='block'&&inForce(x,date))){const [a,b]=g.employee_ids;const covers=(x:PlanAssignment)=>assignmentCovers(x,g.cover_start,g.cover_end,c.timezone);

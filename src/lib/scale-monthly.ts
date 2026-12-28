@@ -107,7 +107,7 @@ export function getAvailableMonthOptions(count = 6): MonthOption[] {
 /**
  * Obtém todas as segundas-feiras que cobrem um determinado mês.
  */
-export function getMonthMondays(monthKey: string): string[] {
+export function getMonthMondays(monthKey: string, fromDate?: string): string[] {
   const [yearStr, monthStr] = monthKey.split('-');
   const year = Number(yearStr);
   const month = Number(monthStr);
@@ -129,13 +129,13 @@ export function getMonthMondays(monthKey: string): string[] {
     }
   }
 
-  return mondays;
+  return fromDate ? mondays.filter(monday => format(addDays(parseISO(monday), 6), 'yyyy-MM-dd') >= fromDate) : mondays;
 }
 
 /**
  * Obtém todas as datas que pertencem a um determinado mês (ex: 2026-11-01 a 2026-11-30).
  */
-export function getMonthDays(monthKey: string): string[] {
+export function getMonthDays(monthKey: string, fromDate?: string): string[] {
   const [yearStr, monthStr] = monthKey.split('-');
   const year = Number(yearStr);
   const month = Number(monthStr);
@@ -149,7 +149,7 @@ export function getMonthDays(monthKey: string): string[] {
     days.push(format(curr, 'yyyy-MM-dd'));
     curr = addDays(curr, 1);
   }
-  return days;
+  return fromDate ? days.filter(date => date >= fromDate) : days;
 }
 
 /**
@@ -201,8 +201,9 @@ export function generateMonthlyPlan(
   variation = 0,
   onProgress?: (week: number, total: number) => void,
 ): MonthlyPlanResult {
-  const mondays = getMonthMondays(monthKey);
-  const monthDays = getMonthDays(monthKey);
+  const mondays = getMonthMondays(monthKey, baseContext.planningStart);
+  const monthDays = getMonthDays(monthKey, baseContext.planningStart);
+  if (!monthDays.length) throw new Error('A escala começa em 16/12/2026. Escolha um mês a partir dessa data.');
 
   const weeklySummaries: Record<string, PlanResult> = {};
   const allAssignments: PlanAssignment[] = [];

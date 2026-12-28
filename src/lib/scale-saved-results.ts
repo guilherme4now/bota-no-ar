@@ -1,9 +1,9 @@
 import { getMonthDays, getMonthMondays } from './scale-monthly';
 import { weekDates, type StoredPlan } from './scale-planning';
+import { SCALE_PLANNING_START } from './scale-planning-period';
 
-// The operational view begins at the first effective date of the 5x2 transition.
-// This is a display boundary only: never truncate a persisted weekly schedule.
-export const SCALE_RESULTS_START = '2026-12-16';
+// Historical records are preserved; the operational view has the same start as planning.
+export const SCALE_RESULTS_START = SCALE_PLANNING_START;
 export const SCALE_RESULTS_FIRST_MONTH = SCALE_RESULTS_START.slice(0, 7);
 
 export function savedMonthResults(month: string, plans: StoredPlan[], fromDate?: string) {

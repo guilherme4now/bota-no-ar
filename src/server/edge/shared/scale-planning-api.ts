@@ -8,6 +8,7 @@ import { generatePlanWithCoverageFallback } from '../../../lib/scale-generator';
 import { restConfigurationIssues } from '../../../lib/scale-rest';
 import { specialDateIssues } from '../../../lib/scale-special-dates';
 import { publicationCompatibilityIssues } from '../../../lib/scale-publication';
+import { SCALE_PLANNING_START, SCALE_CUTOFF_DB_VERSION, assertPlanningWeek, assignmentsBeforePlanningStart, planningDateForWeek, isPartialLaunchWeek } from '../../../lib/scale-planning-period';
 import { extractCrmMeta, isArchivedCrmRecord, SCALE_REGIME_HOURS } from '../../../legacy/lib/scaleCrm';
 const scope=z.object({company_id:z.string().uuid(),unit_id:z.string().uuid()});
 const inputSchema=scope.extend({action:z.enum(['configure','special_dates','generate','save','publish']),confirmed:z.boolean().default(false),period_start:z.string().optional(),shifts:setupAnswersSchema.shape.shifts.optional(),coverage:coverageSchema.optional(),employee_shifts:z.record(z.string().uuid(),z.array(z.string().uuid()).max(16)).optional(),rest_mode:setupAnswersSchema.shape.rest_mode.optional(),fixed_rest_days:setupAnswersSchema.shape.fixed_rest_days.optional(),special_dates:setupAnswersSchema.shape.special_dates.optional(),setup_version:z.number().int().optional(),plan_id:z.string().uuid().nullable().optional(),version:z.number().int().optional(),assignments:z.array(assignmentSchema).max(1500).optional(),variation:z.number().int().min(0).max(20).default(0),week_index:z.number().int().min(0).max(10).default(0)});
@@ -35,8 +36,18 @@ async function loadContext(client:SupabaseClient,companyId:string,unitId:string,
  else if(includeRecentShifts){const today=format(new Date(),'yyyy-MM-dd');const from=format(addDays(parseISO(today),-14),'yyyy-MM-dd');const to=format(addDays(parseISO(today),60),'yyyy-MM-dd');const result=await client.from('scale_shifts').select('employee_id,starts_at,ends_at,break_minutes,status').eq('unit_id',unitId).eq('company_id',companyId).neq('status','cancelled').gte('ends_at',from).lte('starts_at',to);if(result.error)throw new Error('Não foi possível verificar turnos existentes.');existing=result.data||[];}
  const vacationResult=await client.from('scale_vacations').select('*').eq('company_id',companyId).eq('unit_id',unitId).eq('status','approved');
  if(vacationResult.error)throw new Error('Não foi possível consultar férias aprovadas.');
- const r=rules.data;if(r&&monday&&(r.effective_from>monday||(r.effective_to&&r.effective_to<(weekDates(monday)[6]||monday))))throw new Error('A regra atual de jornada não cobre toda a semana. Revise a vigência.');
- return {answers,employees:normalizedEmployees,availability:availability.data||[],absences:requests.data||[],vacations:vacationResult.data||[],existing,timezone:unit.data.timezone,setup_version:setup.data.version,rules:{daily:Math.min(answers.daily_minutes,r?.daily_max_minutes??answers.daily_minutes),weekly:Math.min(answers.weekly_minutes,r?.weekly_max_minutes??answers.weekly_minutes),rest:r?.min_rest_minutes??660,pause:r?.min_intrajourney_break_minutes??60,weeklyRest:r?.weekly_rest_minutes??1440,restDay:r?.rest_day??'flexible'}};
+ const r=rules.data;if(r&&monday&&(r.effective_from>planningDateForWeek(monday)||(r.effective_to&&r.effective_to<(weekDates(monday)[6]||monday))))throw new Error('A regra atual de jornada não cobre toda a semana. Revise a vigência.');
+ // The database must explicitly advertise the partial-week guard migration.
+ // Absence of the capability is safe: full weeks work and partial drafts
+ // can be saved, but the first partial week's publication stays blocked.
+ let launchCutoffPublicationReady=false;
+ if(!monday||isPartialLaunchWeek(weekDates(monday),SCALE_PLANNING_START)){
+  try {
+   const capability=await client.rpc('scale_launch_cutoff_ready');
+   launchCutoffPublicationReady=!capability.error&&capability.data===SCALE_CUTOFF_DB_VERSION;
+  } catch { /* The current DB has no cutoff migration yet. */ }
+ }
+ return {planningStart:SCALE_PLANNING_START,launchCutoffPublicationReady,answers,employees:normalizedEmployees,availability:availability.data||[],absences:requests.data||[],vacations:vacationResult.data||[],existing,timezone:unit.data.timezone,setup_version:setup.data.version,rules:{daily:Math.min(answers.daily_minutes,r?.daily_max_minutes??answers.daily_minutes),weekly:Math.min(answers.weekly_minutes,r?.weekly_max_minutes??answers.weekly_minutes),rest:r?.min_rest_minutes??660,pause:r?.min_intrajourney_break_minutes??60,weeklyRest:r?.weekly_rest_minutes??1440,restDay:r?.rest_day??'flexible'}};
 }
 export async function handleScalePlanning(req:Request,client:SupabaseClient,userId:string,commitClient?:Pick<SupabaseClient,'rpc'>):Promise<Response>{
  try{
@@ -55,6 +66,11 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   if(req.method==='GET'){const context=await loadContext(client,s.company_id,s.unit_id,undefined,true);const plans=await client.from('scale_weekly_plans').select('*').eq('company_id',s.company_id).eq('unit_id',s.unit_id).is('deleted_at',null).order('created_at',{ascending:false}).limit(20);if(plans.error)throw new Error('Não foi possível ler propostas.');return Response.json({data:{context,plans:plans.data||[]}});}
   if(req.method!=='POST')return Response.json({error:'Método não permitido.'},{status:405});
   const body=inputSchema.parse(raw);if(body.action!=='generate'&&!body.confirmed)return Response.json({error:'Confirme a ação antes de salvar ou publicar.'},{status:400});
+  if(body.action==='generate'||body.action==='save'||body.action==='publish'){
+   if(!body.period_start)throw new Error('Selecione a semana.');
+   weekDates(body.period_start);assertPlanningWeek(body.period_start);
+   if(body.assignments?.some(row=>row.date<SCALE_PLANNING_START))throw new Error('Não são permitidos turnos anteriores a 16/12/2026.');
+  }
   const c=await loadContext(client,s.company_id,s.unit_id,body.period_start);
   if(body.action==='special_dates'){
    if(!body.special_dates||body.setup_version!==c.setup_version)throw new Error('A configuração mudou. Reabra as datas especiais.');
@@ -82,6 +98,7 @@ export async function handleScalePlanning(req:Request,client:SupabaseClient,user
   if(body.action==='generate')return Response.json({data:{summary:generatePlanWithCoverageFallback(body.period_start,c,body.variation,body.week_index),context:c,setup_version:c.setup_version}});
   if(body.setup_version!==c.setup_version)throw new Error('A configuração mudou. Gere uma nova prévia.');
   const assignments=body.assignments;if(!assignments)throw new Error('Prévia ausente.');
+  if(assignmentsBeforePlanningStart(assignments,c.timezone))throw new Error('Não são permitidos turnos anteriores a 16/12/2026.');
   // Check the exact week, not merely an optional client-provided identity.
   // This preflight cannot replace the unit lock/unique constraint in the RPC.
   const activePlans=await client.from('scale_weekly_plans').select('id,period_start,status,version,deleted_at').eq('company_id',s.company_id).eq('unit_id',s.unit_id).eq('period_start',body.period_start).is('deleted_at',null).limit(2);

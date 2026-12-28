@@ -24,6 +24,7 @@ import ScalePlanPreview from './ScalePlanPreview';
 import ScaleSpecialDatesEditor from './ScaleSpecialDatesEditor';
 import { ScaleCctImporter } from './ScaleCctImporter';
 import { monthlyCommitSteps, publicationCompatibilityIssues } from '@/lib/scale-publication';
+import { SCALE_PLANNING_START, SCALE_PLANNING_FIRST_MONTH, SCALE_PLANNING_FIRST_MONDAY, isPlanningDate, planningDateForWeek, assignmentsBeforePlanningStart } from '@/lib/scale-planning-period';
 
 export interface ScalePlanningTabProps {
   companyId: string;
@@ -43,7 +44,8 @@ export interface ScalePlanningTabProps {
 function mondayForDate(value: string): string | null {
   const date = parseISO(value);
   if (Number.isNaN(date.getTime()) || format(date, 'yyyy-MM-dd') !== value) return null;
-  return format(startOfWeek(date, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  const start = format(startOfWeek(date, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  return start < SCALE_PLANNING_FIRST_MONDAY ? SCALE_PLANNING_FIRST_MONDAY : start;
 }
 
 export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpenSetup, onOpenTeam, onOpenAgenda, onOpenResults, active = true, autoCalculate = false, onAutoCalculateConsumed }: ScalePlanningTabProps) {
@@ -56,11 +58,11 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [planningMode, setPlanningMode] = useState<'month' | 'week'>('month');
 
   // Mês selecionado (padrão: mês atual)
-  const monthOptions = getAvailableMonthOptions(6);
+  const monthOptions = getAvailableMonthOptions(6).filter(option=>option.value>=SCALE_PLANNING_FIRST_MONTH);
   const [selectedMonth, setSelectedMonth] = useState<string>(() => monthOptions[0]?.value || format(new Date(), 'yyyy-MM'));
 
   // Semana selecionada
-  const [monday, setMonday] = useState(() => format(startOfWeek(addDays(new Date(), 7), { weekStartsOn: 1 }), 'yyyy-MM-dd'));
+  const [monday, setMonday] = useState(() => mondayForDate(format(addDays(new Date(), 7), 'yyyy-MM-dd')) || SCALE_PLANNING_FIRST_MONDAY);
 
   const [coverage, setCoverage] = useState(false);
   const [preview, setPreview] = useState<PlanResult | null>(null);
@@ -108,7 +110,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     if (!preview || preview.assignments.length === 0) return;
     const empMap = new Map((activeCtx.employees || []).map((e) => [e.id, e.display_name]));
     const byDate = new Map<string, string[]>();
-    const allowedDates = planningMode === 'month' && monthlyPreview ? new Set(monthlyPreview.dates) : null;
+    const allowedDates = new Set(planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START)));
     for (const a of preview.assignments) {
       if (allowedDates && !allowedDates.has(a.date)) continue;
       const list = byDate.get(a.date) || [];
@@ -170,9 +172,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   }
 
   async function buildMonthlyFromContext(monthKey: string, ctx: PlanningContext, signal: AbortSignal): Promise<{ monthResult: MonthlyPlanResult; combined: PlanResult }> {
-    const monthResult = await calculateMonthlyInWorker(monthKey, ctx, variation, signal, (done, total) => {
+    const monthResult = await calculateMonthlyInWorker(monthKey, {...ctx,planningStart:SCALE_PLANNING_START}, variation, signal, (done, total) => {
       setMonthlyProgress(`Calculando semana ${done} de ${total}…`);
     });
+    if(assignmentsBeforePlanningStart(monthResult.allAssignments,ctx.timezone))throw new Error('O cálculo retornou turnos anteriores a 16/12/2026.');
     const dateSet = new Set(monthResult.dates);
     const combined: PlanResult = {
       assignments: monthResult.allAssignments,
@@ -226,13 +229,14 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   }
 
   async function runStrategicOptimization(baseCtxOverride?: PlanningContext) {
-    const baseContext = baseCtxOverride || query.data?.context;
-    if (!baseContext || busy || applyingStrategy) return;
+    const source = baseCtxOverride || query.data?.context;
+    if (!source || busy || applyingStrategy) return;
+    const baseContext = {...source,planningStart:SCALE_PLANNING_START};
     setCompletion(null);
     setDemo(null);
     setConfirmation(null);
     await runStrategicJob(async signal => {
-      const targetMonday = planningMode === 'month' ? (getMonthMondays(selectedMonth)[0] || monday) : monday;
+      const targetMonday = planningMode === 'month' ? (getMonthMondays(selectedMonth, SCALE_PLANNING_START)[0] || monday) : monday;
       const report = await calculateStrategicInWorker(targetMonday, baseContext, variation, signal);
       await loadScenarioIntoPreview(report.bestZeroHireScenario, signal);
       if (signal.aborted) return;
@@ -267,7 +271,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       setStrategicReport(null);
       setSelectedScenarioId(null);
       if (refreshed.data) {
-        const freshCtx = refreshed.data.context;
+        const freshCtx = {...refreshed.data.context,planningStart:SCALE_PLANNING_START};
         setPreview(null);
         setMonthlyPreview(null);
         setStored(null);
@@ -327,8 +331,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       if (!data.summary.assignments.length) {
         setError(data.summary.issues?.join(' ') || 'Nenhum turno gerado. Revise a cobertura e as folgas na prévia abaixo.');
       }
+      const generationContext = {...(data.context || query.data?.context),planningStart:SCALE_PLANNING_START};
+      if (assignmentsBeforePlanningStart(data.summary.assignments,generationContext.timezone || 'America/Sao_Paulo')) throw new Error('O cálculo retornou turnos anteriores a 16/12/2026. Atualize o sistema antes de salvar.');
       setPreview(data.summary);
-      setPreviewContext(data.context);
+      setPreviewContext(generationContext);
       setSetupVersion(data.setup_version);
       // Recalculation after explicitly reopening a draft preserves its identity/version.
       setStored(current => current?.status === 'draft' && current.period_start === monday ? current : null);
@@ -348,7 +354,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     if (!query.data || monthlyJob.current || busy) return;
     const startedAt = performance.now();
     setCompletion(null);
-    const baseContext = testMode ? createScaleDemoContext() : query.data.context;
+    const baseContext = {...(testMode ? createScaleDemoContext() : query.data.context),planningStart:SCALE_PLANNING_START};
     const controller = new AbortController();
     monthlyJob.current = controller;
     setBusy(true);
@@ -368,6 +374,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         setMonthlyProgress(`Calculando semana ${done} de ${total}…`);
       });
       if (controller.signal.aborted) return;
+      if(assignmentsBeforePlanningStart(monthResult.allAssignments,baseContext.timezone))throw new Error('O cálculo retornou turnos anteriores a 16/12/2026.');
       if (!monthResult.allAssignments.some(a => monthResult.dates.includes(a.date))) {
         setError(monthResult.issues[0] || 'Nenhum turno pôde ser gerado. Confira a cobertura e as folgas na prévia abaixo.');
       }
@@ -407,6 +414,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const commitInFlight = useRef(false);
   async function commit() {
     if (commitInFlight.current || !preview || !preview.assignments.length || !confirmation) return;
+    if (assignmentsBeforePlanningStart(preview.assignments,(previewContext || query.data?.context)?.timezone || 'America/Sao_Paulo')) { setError('A proposta contém turnos anteriores a 16/12/2026. Gere uma nova escala antes de confirmar.'); return; }
     if (setupVersion !== query.data?.context.setup_version) { setError('A equipe ou a configuração mudou. Gere a escala novamente antes de confirmar.'); return; }
     commitInFlight.current = true;
     setBusy(true);
@@ -423,7 +431,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         if (!historyRes.ok || !Array.isArray(history.data?.plans)) throw new Error('Não foi possível conferir as escalas do mês. Nenhuma semana foi confirmada nesta tentativa.');
         const steps = monthlyCommitSteps(monthlyPreview.mondays, preview.assignments, history.data.plans);
         if (confirmation === 'publish') {
-          const problems = steps.filter(step => !step.skip).flatMap(step => publicationCompatibilityIssues(step.assignments, step.monday, latest.data.context));
+          const problems = steps.filter(step => !step.skip).flatMap(step => publicationCompatibilityIssues(step.assignments, step.monday, {...latest.data.context,planningStart:SCALE_PLANNING_START}));
           if (problems.length) throw new Error(problems.join(' '));
         }
         for (const step of steps) {
@@ -546,6 +554,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
   const { context: c, plans } = query.data;
   function openStoredPlan(p: StoredPlan) {
+    if (p.period_start < SCALE_PLANNING_FIRST_MONDAY) { setError('O planejamento começa em 16/12/2026. Consulte as escalas anteriores apenas no histórico.'); return; }
     setDemo(null);
     setCompletion(null);
     setError('');
@@ -558,12 +567,13 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     setMonthlyPreview(null);
     setStored(p);
     setPreview(p.summary);
-    setPreviewContext(p.summary.context || c);
+    if (p.status==='draft' && assignmentsBeforePlanningStart(p.assignments,c.timezone)) setError('Esta proposta antiga contém turnos anteriores a 16/12/2026. Gere outra proposta para atualizar o rascunho.');
+    setPreviewContext({...(p.summary.context || c),planningStart:SCALE_PLANNING_START,launchCutoffPublicationReady:c.launchCutoffPublicationReady===true});
     setSetupVersion(p.setup_version);
     setConfirmation(null);
   }
   const selectedWeekPlans = plans.filter(p => p.period_start === monday);
-  const activeCtx = previewContext || c;
+  const activeCtx = {...(previewContext || c),planningStart:SCALE_PLANNING_START,launchCutoffPublicationReady:c.launchCutoffPublicationReady===true};
   const ruleConflicts = detectRuleConflicts(c.answers, c.rules);
   const publicationIssues = preview ? (monthlyPreview
     ? monthlyPreview.mondays.flatMap(weekMonday => publicationCompatibilityIssues(preview.assignments.filter(a => weekDates(weekMonday).includes(a.date)), weekMonday, activeCtx))
@@ -580,7 +590,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const strategyNeedsApply = Boolean(strategicReport && (strategicReport.scenarios.find(sc => sc.id === selectedScenarioId) || strategicReport.bestZeroHireScenario).requiresScheduleChange);
   const blockingMessages = preview ? [...new Set([...preview.issues, ...publicationIssues, ...(preview.warnings ?? []).filter(w => w.severity === 'block').map(w => w.message)])] : [];
   const blockerCount = blockingMessages.length;
-  const visibleMonthDates = monthlyPreview ? new Set(monthlyPreview.dates) : null;
+  const visibleMonthDates = new Set(monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START)));
   const isTransitionIssue = (issue: string) => {
     const date = issue.match(/^\s*(\d{4}-\d{2}-\d{2})\b/)?.[1];
     return Boolean(date && visibleMonthDates && !visibleMonthDates.has(date));
@@ -698,6 +708,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   </option>
                 ))}
               </select>
+              {selectedMonth===SCALE_PLANNING_FIRST_MONTH&&<span className="block text-xs text-muted-foreground mt-1">16/12/2026 a 31/12/2026</span>}
             </label>
             <Button type="button" disabled={busy || applyingStrategy || !teamReady || !coverageReady} onClick={() => void generateMonth()} className="bg-primary text-primary-foreground font-semibold min-h-11 h-auto py-3 whitespace-normal">
               <WandSparkles className="size-4 mr-2" />
@@ -715,7 +726,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 aria-label="Semana começando em"
                 type="date"
                 className="w-full"
-                value={monday}
+                value={planningDateForWeek(monday)}
+                min={SCALE_PLANNING_START}
                 disabled={busy || applyingStrategy}
                 aria-describedby="scale-week-help"
                 onChange={(e) => {
@@ -734,7 +746,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 }}
               />
               <span id="scale-week-help" className="mt-1 block text-xs text-muted-foreground">
-                Escolha qualquer dia. A semana vai de {format(parseISO(monday), 'dd/MM')} a {format(addDays(parseISO(monday), 6), 'dd/MM/yyyy')} (segunda a domingo).
+                O planejamento começa em 16/12/2026. Período: {format(parseISO(planningDateForWeek(monday)), 'dd/MM')} a {format(addDays(parseISO(monday), 6), 'dd/MM/yyyy')} (semana de referência).
               </span>
             </label>
             {selectedWeekPlans.length === 1 && <Button variant="outline" type="button" disabled={busy || applyingStrategy} onClick={() => openStoredPlan(selectedWeekPlans[0]!)}>{selectedWeekPlans[0]?.status === 'published' ? 'Abrir escala publicada' : 'Retomar rascunho salvo'}</Button>}
@@ -821,9 +833,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           </section>}
           <ScalePlanPreview
             summary={preview}
-            context={previewContext || c}
+            context={activeCtx}
             monday={monday}
-            datesOverride={monthlyPreview ? monthlyPreview.dates : undefined}
+            datesOverride={monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START))}
             isMonthly={planningMode === 'month'}
             monthLabel={currentMonthLabel}
             strategicChanges={activeStrategicScenario?.changes}
@@ -895,7 +907,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   setError('');
                   setNotifyNotice('');
                   try {
-                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
+                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START));
                     const periodStart = periodDates[0] || monday;
                     const periodEnd = periodDates[periodDates.length - 1] || monday;
                     const res = await apiFetch('/scale/notify-published', {
@@ -928,7 +940,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 onClick={async () => {
                   setLoadingConfirmations(true);
                   try {
-                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
+                    const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START));
                     const pStart = periodDates[0] || monday;
                     const pEnd = periodDates[periodDates.length - 1] || monday;
                     const res = await apiFetch(
@@ -1002,7 +1014,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
               variant="outline"
               disabled={busy || preview.assignments.length === 0}
               onClick={() => {
-                const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday);
+                const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START));
                 const dateSet = new Set(periodDates);
                 const periodAssignments = preview.assignments.filter((a) => dateSet.has(a.date));
                 const activeEmps = (activeCtx.employees || []).filter(
@@ -1111,7 +1123,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       </section>
 
       <ScaleJourneySteps labels={['Equipe', 'Turnos e folgas', 'Gerar escala', 'Revisar', 'Concluir']} current={currentStep} />
-      {((planningMode === 'month' && selectedMonth === '2026-12') || (planningMode === 'week' && monday === '2026-12-14')) && <p className="text-xs text-muted-foreground rounded-lg border border-border bg-muted/20 p-3">Minhas escalas exibe os resultados a partir de 16/12/2026. A revisão e a publicação continuam considerando semanas completas para conferir os descansos e preservar o histórico.</p>}
+      {((planningMode === 'month' && selectedMonth === SCALE_PLANNING_FIRST_MONTH) || (planningMode === 'week' && monday === SCALE_PLANNING_FIRST_MONDAY)) && <p className="text-xs text-muted-foreground rounded-lg border border-border bg-muted/20 p-3">Início da escala: 16/12/2026. Nenhum novo turno será calculado, salvo ou publicado antes dessa data. O histórico existente permanece intacto.</p>}
       <div ref={reviewAnchor} className="scroll-mt-24" />
       {completion && <section role="status" className="rounded-xl border border-primary/30 bg-card p-4 space-y-2">
         <h4 className="flex items-center gap-2 font-semibold"><CheckCircle2 className="size-5 text-primary" />{completion.kind === 'publish' ? 'Escala publicada com sucesso' : 'Proposta salva com sucesso'}</h4>

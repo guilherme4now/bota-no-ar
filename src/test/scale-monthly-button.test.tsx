@@ -21,7 +21,7 @@ vi.mock('../lib/scale-monthly-client', () => ({
 afterEach(() => { cleanup(); vi.mocked(apiFetch).mockReset(); vi.mocked(apiFetch).mockImplementation(() => { throw new Error('A prévia não deve chamar a API'); }); });
 describe('Geração mensal e teste sem publicação', () => {
   it('gera dezembro com os dois horários, intervalos, 5 dias de trabalho e 2 folgas por semana', () => {
-    const context = createScaleDemoContext();
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
     const progress = vi.fn();
     const result = generateMonthlyPlan('2026-12', context, 0, progress);
     expect(result.dates).toHaveLength(31);
@@ -40,7 +40,7 @@ describe('Geração mensal e teste sem publicação', () => {
     }
   }, 30_000);
   it('aciona o botão verde e exibe a proposta da equipe sem confirmar publicação', async () => {
-    const context = createScaleDemoContext();
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
     const published = vi.fn();
@@ -53,7 +53,7 @@ describe('Geração mensal e teste sem publicação', () => {
     client.clear();
   }, 30_000);
   it('orienta a conclusão e só salva/publica após confirmação explícita', async () => {
-    const context = createScaleDemoContext();
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
     const published = vi.fn();
@@ -84,7 +84,7 @@ describe('Geração mensal e teste sem publicação', () => {
     client.clear();
   }, 30_000);
   it('does not publish when the manager leaves before confirming publication', async () => {
-    const context = createScaleDemoContext();
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
     const published = vi.fn();
@@ -99,7 +99,7 @@ describe('Geração mensal e teste sem publicação', () => {
     client.clear();
   }, 30_000);
   it('allows the manager to resume a saved week instead of creating another draft', async () => {
-    const context = createScaleDemoContext();
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
     context.answers.planning_mode = 'week';
     context.answers.planning_week = '2026-12-21';
     const month = generateMonthlyPlan('2026-12', context, 0);
@@ -118,7 +118,7 @@ describe('Geração mensal e teste sem publicação', () => {
     client.clear();
   }, 30_000);
   it('shows the understaffed weekly proposal, allows saving and blocks publication', async () => {
-    const context = createScaleDemoContext();
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
     context.answers.planning_mode = 'week';
     context.answers.planning_week = '2026-12-21';
     const complete = generateMonthlyPlan('2026-12', context, 0).weeklySummaries['2026-12-21']!;
@@ -139,7 +139,7 @@ describe('Geração mensal e teste sem publicação', () => {
     client.clear();
   }, 30_000);
   it('normaliza qualquer dia para segunda, preserva a semana ao limpar e não envia data inválida', async () => {
-    const context = createScaleDemoContext();
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
     context.answers.planning_mode = 'week';
     context.answers.planning_week = '2026-12-23';
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -156,7 +156,7 @@ describe('Geração mensal e teste sem publicação', () => {
     client.clear();
   });
   it('permite testar pelo botão com dados fictícios sem mostrar controles de publicação', async () => {
-    const context = createScaleDemoContext();
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(['scale-planning', 'company-test', 'unit-test'], { context, plans: [] });
     const published = vi.fn();

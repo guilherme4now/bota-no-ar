@@ -1,5 +1,6 @@
 import { getTransitionRuleForDate } from './scale/scale-transition-rules';
 import {unitRuleFindings} from './scale-unit-rules';
+import { isPlanningDate, isPartialLaunchWeek } from './scale-planning-period';
 import { z } from 'zod';
 import { addDays, format, parseISO } from 'date-fns';
 import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
@@ -22,7 +23,7 @@ export interface ExistingShift {employee_id:string;starts_at:string;ends_at:stri
 export interface RecurringAvailability {employee_id:string;day_of_week:number;start_time:string;end_time:string;is_available:boolean}
 export interface ApprovedAbsence {requester_employee_id:string;requested_starts_at:string|null;requested_ends_at:string|null;request_type:string}
 export interface PlanningRules {daily:number;weekly:number;rest:number;pause:number;weeklyRest:number;restDay:string}
-export interface PlanningContext {answers:SetupAnswers;employees:PlanningEmployee[];existing:ExistingShift[];availability:RecurringAvailability[];absences:ApprovedAbsence[];vacations?:ScaleVacation[];rules:PlanningRules;timezone:string;setup_version:number}
+export interface PlanningContext {answers:SetupAnswers;employees:PlanningEmployee[];existing:ExistingShift[];availability:RecurringAvailability[];absences:ApprovedAbsence[];vacations?:ScaleVacation[];rules:PlanningRules;timezone:string;setup_version:number;planningStart?:string;launchCutoffPublicationReady?:boolean}
 export interface PlanResult {assignments:PlanAssignment[];warnings?:{severity:'legal'|'operational'|'block';source:string;message:string}[];issues:string[];coverage_issues?:string[];coverage:{date:string;shift_id:string;minimum:number;ideal:number;actual:number}[];preferences:{employee_id:string;requested:number[];off:number[];met:boolean}[];total_minutes:number;coverage_percent:number;context?:PlanningContext}
 export interface StoredPlan {id:string;period_start:string;status:'draft'|'published';assignments:PlanAssignment[];version:number;setup_version:number;summary:PlanResult;created_at:string}
 export function weekDates(monday:string):string[]{const date=parseISO(monday);if(Number.isNaN(date.getTime())||format(date,'yyyy-MM-dd')!==monday||date.getDay()!==1)throw new Error('Escolha uma segunda-feira válida.');return Array.from({length:7},(_,i)=>format(addDays(date,i),'yyyy-MM-dd'));}
@@ -31,7 +32,7 @@ export function makeAssignment(employee_id:string,shift:SetupAnswers['shifts'][n
  return {employee_id,shift_id:shift.id,date,starts_at:fromZonedTime(`${date}T${shift.start}:00`,timezone).toISOString(),ends_at:fromZonedTime(`${endsDate}T${shift.end}:00`,timezone).toISOString(),break_minutes:shift.pause};
 }
 /** Per-employee weekly limits shared by generation and review. Discounts closed dates and per-employee "off" overrides, and applies the individual regime from employees_config. */
-export interface EmployeeLimits {requiredWorkdays:number;maxWeeklyMinutes:number;maxDailyMinutes:number;maxStreak:number;minRestMinutes:number;alternating:boolean;flexibleWorkdays?:boolean|undefined}
+export interface EmployeeLimits {requiredWorkdays:number;maxWeeklyMinutes:number;maxDailyMinutes:number;maxStreak:number;minRestMinutes:number;alternating:boolean;flexibleWorkdays?:boolean|undefined;historicalWeeklyMinutes?:number}
 const REGIME_WORKDAYS:Partial<Record<string,number>>={scale_4x3_36h:4,scale_6x1:6,'5x2_8h48':5,'5x2_8h24':5,'5x2_8h':5,'5x2_36h':5};
 function formatPlanHM(totalMinutes:number):string{const rounded=Math.max(0,Math.round(totalMinutes));const h=Math.floor(rounded/60);const m=rounded%60;return m>0?`${h}h ${String(m).padStart(2,'0')}min`:`${h}h`;}
 /** Only a manager-approved full local day of time off is an excused workday.
@@ -86,13 +87,24 @@ export function employeeEffectiveLimits(employeeId:string,dates:string[],c:Plann
   const excusedDays=openDays.filter(day=>{const date=dates[day];return !!date&&!vacationOnDate(c.vacations||[],employeeId,date)&&!fixedRestDays(a,employeeId).includes(day)&&!((c.rules.restDay==='sabado_domingo'&&(day===5||day===6))||(c.rules.restDay==='domingo'&&day===6)||(c.rules.restDay==='segunda'&&day===0))&&approvedFullDayOff(c,employeeId,date);}).length;
   requiredWorkdays=Math.min(available-excusedDays,Math.max(0,requiredWorkdays-excusedDays));
  }
- return {requiredWorkdays:Math.max(0,requiredWorkdays),maxWeeklyMinutes,maxDailyMinutes,maxStreak,minRestMinutes,alternating,flexibleWorkdays};
+ // The first operational week starts midweek. Earlier dates are not days
+ // to allocate or demand coverage. Existing real shifts still consume the
+ // week's workdays/hours and are used for rest checks; never invent them.
+ let historicalWeeklyMinutes=0;
+ if(isPartialLaunchWeek(dates,c.planningStart)){
+  const prior=c.existing.filter(s=>s.employee_id===employeeId&&s.status!=='cancelled'&&dates.includes(formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd'))&&!isPlanningDate(formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd'),c.planningStart));
+  const priorDays=new Set(prior.map(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd'))).size;
+  historicalWeeklyMinutes=prior.reduce((n,s)=>n+netMinutes(s),0);
+  const remaining=openDays.filter(day=>{const date=dates[day];return !!date&&isPlanningDate(date,c.planningStart)&&!vacationOnDate(c.vacations||[],employeeId,date)&&!approvedFullDayOff(c,employeeId,date)&&!fixedRestDays(a,employeeId).includes(day)&&!((c.rules.restDay==='sabado_domingo'&&(day===5||day===6))||(c.rules.restDay==='domingo'&&day===6)||(c.rules.restDay==='segunda'&&day===0));}).length;
+  requiredWorkdays=Math.min(remaining,Math.max(0,requiredWorkdays-priorDays));
+ }
+ return {requiredWorkdays:Math.max(0,requiredWorkdays),maxWeeklyMinutes,maxDailyMinutes,maxStreak,minRestMinutes,alternating,flexibleWorkdays,...(historicalWeeklyMinutes ? {historicalWeeklyMinutes} : {})};
 }
 export function netMinutes(a:Pick<PlanAssignment,'starts_at'|'ends_at'|'break_minutes'>):number{return (Date.parse(a.ends_at)-Date.parse(a.starts_at))/60000-a.break_minutes;}
 const overlap=(a:{starts_at:string;ends_at:string},b:{starts_at:string;ends_at:string})=>Date.parse(a.starts_at)<Date.parse(b.ends_at)&&Date.parse(b.starts_at)<Date.parse(a.ends_at);
 export function assignmentAllowed(a:PlanAssignment,c:PlanningContext,preparedLimits?:EmployeeLimits):boolean {
  const day=(parseISO(a.date).getDay()+6)%7;
- if(closedDate(c.answers,a.date))return false;
+ if(!isPlanningDate(a.date,c.planningStart)||closedDate(c.answers,a.date))return false;
  const specialOverride=c.answers.special_dates?.find(r=>r.date===a.date)?.employee_overrides?.find(o=>o.employee_id===a.employee_id);
  if(specialOverride?.mode==='off')return false;
  if(vacationOverlaps(c.vacations||[],a.employee_id,a.starts_at,a.ends_at,c.timezone))return false;
@@ -121,7 +133,8 @@ export function assignmentAllowed(a:PlanAssignment,c:PlanningContext,preparedLim
  return true;
 }
 export function analyzePlan(assignments:PlanAssignment[],monday:string,c:PlanningContext,weekIndex=0):PlanResult {
- const dates=weekDates(monday);const issues:string[]=[];if(!completeCoverage(c.answers))issues.push('Complete a cobertura de todos os dias e turnos.');
+ const dates=weekDates(monday);const issues:string[]=[];
+ if(c.planningStart&&assignments.some(a=>!isPlanningDate(a.date,c.planningStart)))issues.push('Não são permitidos turnos anteriores a 16/12/2026.');if(!completeCoverage(c.answers))issues.push('Complete a cobertura de todos os dias e turnos.');
  const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  const limitsByEmp=new Map(employees.map(e=>[e.id,employeeEffectiveLimits(e.id,dates,c,weekIndex)]));
  issues.push(...restConfigurationIssues(c.answers,employees.map(e=>e.id),new Map(employees.map(e=>[e.id,e.display_name]))));
@@ -135,7 +148,7 @@ export function analyzePlan(assignments:PlanAssignment[],monday:string,c:Plannin
   // Count their hours for diagnostic purposes, but require reconciliation before publishing.
   const existing=c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled');
   const existingWeek=existing.filter(s=>dates.includes(formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')));
-  if(existingWeek.length)issues.push(`${e.display_name}: há turno existente nesta semana. Resolva os turnos avulsos antes de confirmar o planejamento.`);
+  if(existingWeek.some(s=>isPlanningDate(formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd'),c.planningStart)))issues.push(`${e.display_name}: há turno existente nesta semana. Resolva os turnos avulsos antes de confirmar o planejamento.`);
   const workedWeekly=[...rows,...existingWeek].reduce((n,a)=>n+netMinutes(a),0);
   if(workedWeekly>maxWeekly)issues.push(`${e.display_name}: está escalado(a) para ${formatPlanHM(workedWeekly)}, mas sua jornada é de ${formatPlanHM(maxWeekly)} (carga semanal excedida).`);
   for(let i=1;i<rows.length;i++){const prev=rows[i-1];if(prev&&(Date.parse(rows[i]?.starts_at || prev.ends_at)-Date.parse(prev.ends_at))/60000<limits.minRestMinutes)issues.push(`${e.display_name}: descanso entre jornadas insuficiente.`);}
@@ -149,19 +162,19 @@ export function analyzePlan(assignments:PlanAssignment[],monday:string,c:Plannin
    if(dayDiff>=2&&(Date.parse(current.starts_at)-Date.parse(previous.ends_at))/60000<2100)issues.push(`${e.display_name}: descanso de 35h após folga insuficiente.`);
   }
 let consecutive=0;let last='';let intersectsWeek=false;for(const s of history){const d=formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd');if(d===last)continue;const adjacent=last&&d===format(addDays(parseISO(last),1),'yyyy-MM-dd');consecutive=adjacent?consecutive+1:1;intersectsWeek=Boolean(adjacent&&intersectsWeek)||dates.includes(d);if(consecutive>maxStreak&&intersectsWeek)issues.push(`${e.display_name}: sequência superior a ${maxStreak} dias consecutivos.`);last=d;}
-  const off=dates.map((d,i)=>days.has(d)||vacationOnDate(c.vacations||[],e.id,d)||approvedFullDayOff(c,e.id,d)?-1:i).filter(i=>i>=0);const p=c.answers.preferences[e.id];const requested=p&&(!p.start||(!p.end?false:p.start<=(dates[6]||monday)&&p.end>=(dates[0]||monday)))?p.days:[];preferences.push({employee_id:e.id,requested,off,met:!requested.length||(p?.mode==='pair'?requested.every(d=>off.includes(d)):requested.some(d=>off.includes(d)))});
+  const off=dates.map((d,i)=>!isPlanningDate(d,c.planningStart)||days.has(d)||vacationOnDate(c.vacations||[],e.id,d)||approvedFullDayOff(c,e.id,d)?-1:i).filter(i=>i>=0);const p=c.answers.preferences[e.id];const requested=p&&(!p.start||(!p.end?false:p.start<=(dates[6]||monday)&&p.end>=(dates[0]||monday)))?p.days.filter(day=>isPlanningDate(dates[day]||monday,c.planningStart)):[];preferences.push({employee_id:e.id,requested,off,met:!requested.length||(p?.mode==='pair'?requested.every(d=>off.includes(d)):requested.some(d=>off.includes(d)))});
   if(fixedRestDays(c.answers,e.id).some(d=>days.has(dates[d]||'')))issues.push(`${e.display_name}: folga fixa aprovada não respeitada.`);
   // Require at least one configured continuous weekly rest inside/between the local week boundaries.
-  const first=rows.at(0),lastRow=rows.at(-1);const boundary=fromZonedTime(`${monday}T00:00:00`,c.timezone).getTime();const end=fromZonedTime(`${format(addDays(parseISO(monday),7),'yyyy-MM-dd')}T00:00:00`,c.timezone).getTime();const gaps=[first?(Date.parse(first.starts_at)-boundary)/60000:10080,...rows.slice(1).map((a,i)=>{const prev=rows[i];return prev?(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000:0;}),lastRow?(end-Date.parse(lastRow.ends_at))/60000:10080];if(Math.max(...gaps)<c.rules.weeklyRest)issues.push(`${e.display_name}: repouso semanal contínuo insuficiente.`);
+  const restRows=isPartialLaunchWeek(dates,c.planningStart)?[...rows,...existingWeek.filter(s=>!isPlanningDate(formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd'),c.planningStart))].sort((a,b)=>a.starts_at.localeCompare(b.starts_at)):rows;const first=restRows.at(0),lastRow=restRows.at(-1);const boundary=fromZonedTime(`${monday}T00:00:00`,c.timezone).getTime();const end=fromZonedTime(`${format(addDays(parseISO(monday),7),'yyyy-MM-dd')}T00:00:00`,c.timezone).getTime();const gaps=[first?(Date.parse(first.starts_at)-boundary)/60000:10080,...restRows.slice(1).map((a,i)=>{const prev=restRows[i];return prev?(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000:0;}),lastRow?(end-Date.parse(lastRow.ends_at))/60000:10080];if(Math.max(...gaps)<c.rules.weeklyRest)issues.push(`${e.display_name}: repouso semanal contínuo insuficiente.`);
   if(c.rules.restDay==='sabado_domingo'&&(days.has(dates[5]||'')||days.has(dates[6]||'')))issues.push(`${e.display_name}: folgas configuradas para sábado e domingo.`);if(c.rules.restDay==='domingo'&&days.has(dates[6]||''))issues.push(`${e.display_name}: repouso de domingo configurado.`);if(c.rules.restDay==='segunda'&&days.has(dates[0]||''))issues.push(`${e.display_name}: repouso de segunda configurado.`);
  }
- const ruleFindings=unitRuleFindings(assignments,dates,c.answers.unit_rules,new Map(employees.map(e=>[e.id,e.display_name])),c.timezone,c.answers.operating_days,(c.answers.special_dates||[]).filter(r=>!r.closed).map(r=>r.date));issues.push(...ruleFindings.filter(f=>f.severity==='block').map(f=>f.message));const warnings=ruleFindings.filter(f=>f.severity!=='block');
+ const ruleFindings=unitRuleFindings(assignments,dates,c.answers.unit_rules,new Map(employees.map(e=>[e.id,e.display_name])),c.timezone,c.answers.operating_days.filter(day=>isPlanningDate(dates[day]||monday,c.planningStart)),(c.answers.special_dates||[]).filter(r=>!r.closed&&isPlanningDate(r.date,c.planningStart)).map(r=>r.date));issues.push(...ruleFindings.filter(f=>f.severity==='block').map(f=>f.message));const warnings=ruleFindings.filter(f=>f.severity!=='block');
  const shiftById=new Map(c.answers.shifts.map(s=>[s.id,s]));
- const coverage=dates.flatMap((date,day)=>c.answers.operating_days.includes(day)?coverageForDate(c.answers,date).filter(r=>{const sh=shiftById.get(r.shift_id);return Boolean(sh&&isShiftOpenOnDay(c.answers,sh,day));}).map(r=>({...r,date,actual:assignments.filter(a=>a.date===date&&a.shift_id===r.shift_id).length})):[]);
+ const coverage=dates.flatMap((date,day)=>isPlanningDate(date,c.planningStart)&&c.answers.operating_days.includes(day)?coverageForDate(c.answers,date).filter(r=>{const sh=shiftById.get(r.shift_id);return Boolean(sh&&isShiftOpenOnDay(c.answers,sh,day));}).map(r=>({...r,date,actual:assignments.filter(a=>a.date===date&&a.shift_id===r.shift_id).length})):[]);
  const coverageIssues:string[]=[];
  for(const r of coverage)if(r.actual<r.minimum)coverageIssues.push(`${r.date} · ${c.answers.shifts.find(s=>s.id===r.shift_id)?.name}: faltam ${r.minimum-r.actual} pessoa(s) para a cobertura mínima.`);
  if((c.answers.period_demands?.length??0)>0){
-  const openDaysToCheck=dates.map((date,day)=>({date,day})).filter(({date,day})=>c.answers.operating_days.includes(day)&&!closedDate(c.answers,date)).map(({day})=>day);
+  const openDaysToCheck=dates.map((date,day)=>({date,day})).filter(({date,day})=>isPlanningDate(date,c.planningStart)&&c.answers.operating_days.includes(day)&&!closedDate(c.answers,date)).map(({day})=>day);
   const periodDeficits=evaluatePeriodDemands(c.answers,employees,{assignments,dates,timezone:c.timezone,daysToCheck:openDaysToCheck});
   for(const d of periodDeficits)coverageIssues.push(d.message);
  }

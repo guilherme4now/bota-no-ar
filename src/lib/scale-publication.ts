@@ -1,13 +1,17 @@
-import { netMinutes, weekDates, type PlanAssignment, type PlanningContext, type StoredPlan } from './scale-planning';
+import { netMinutes, weekDates, employeeEffectiveLimits, type PlanAssignment, type PlanningContext, type StoredPlan } from './scale-planning';
 import { vacationWorkdays } from './scale-vacations';
+import { assignmentsBeforePlanningStart, isPartialLaunchWeek, SCALE_CUTOFF_PUBLICATION_MESSAGE } from './scale-planning-period';
 
 /** Mirror the unchanged database contract; never bypass transactional protections. */
 export function publicationCompatibilityIssues(assignments: PlanAssignment[], monday: string, context: PlanningContext): string[] {
   const dates = weekDates(monday);
   const issues: string[] = [];
+  const partial = isPartialLaunchWeek(dates, context.planningStart);
+  if(context.planningStart && assignmentsBeforePlanningStart(assignments, context.timezone, context.planningStart)) return ['Não é permitido publicar turnos anteriores a 16/12/2026.'];
+  if(partial && !context.launchCutoffPublicationReady) return [SCALE_CUTOFF_PUBLICATION_MESSAGE];
   for (const employee of context.employees.filter(e => e.active && context.answers.employee_ids.includes(e.id))) {
     const rows = assignments.filter(a => a.employee_id === employee.id);
-    const required = vacationWorkdays(context.vacations ?? [], employee.id, dates, context.answers.operating_days);
+    const required = partial ? employeeEffectiveLimits(employee.id, dates, context).requiredWorkdays : vacationWorkdays(context.vacations ?? [], employee.id, dates, context.answers.operating_days);
     if (rows.length !== required || new Set(rows.map(row => row.date)).size !== required) {
       issues.push(`${employee.display_name}: a publicação atual aceita ${required} dia(s) nesta semana. O regime ou a exceção desta prévia exige atualização das proteções de publicação.`);
     }
