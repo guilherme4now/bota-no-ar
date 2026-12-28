@@ -729,3 +729,5 @@
 .scale-results-grid tbody select { font-size: 12px; padding: 6px; }
 .scale-results-grid td { vertical-align: top; }
 .scale-results-grid thead th { white-space: nowrap; }
+
+.scale-results-overview h3 { font-size: 16px; margin: 0; line-height: 1.4; }
