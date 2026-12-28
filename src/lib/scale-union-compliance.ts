@@ -89,6 +89,29 @@ export const DEFAULT_REGIMES: Record<string, EmployeeContractRegime> = {
   'custom': { regime: 'custom', dailyHours: 8.0, weeklyHours: 44 },
 };
 
+// The result depends only on the exact interval, unit timezone and break, not
+// the employee or the remaining schedule. A bounded cache avoids repeating
+// thousands of identical minute-by-minute timezone conversions across audits.
+type NightMinutes = {
+  rawNightMinutes: number;
+  reducedNightMinutes: number;
+  nightExtensionRawMinutes: number;
+  nightExtensionReducedMinutes: number;
+};
+const nightMinutesCache = new Map<string, NightMinutes>();
+const NIGHT_CACHE_LIMIT = 2048;
+
+function contractRegime(employeeId: string, regimes: Record<string, EmployeeContractRegime>, rules?: PlanningRules): EmployeeContractRegime {
+  const explicit = regimes[employeeId];
+  if (explicit) return explicit;
+  const fallback = DEFAULT_REGIMES['5x2_8h48']!;
+  return {
+    ...fallback,
+    dailyHours: rules && Number.isFinite(rules.daily) && rules.daily > 0 ? rules.daily / 60 : fallback.dailyHours,
+    weeklyHours: rules && Number.isFinite(rules.weekly) && rules.weekly > 0 ? rules.weekly / 60 : fallback.weeklyHours,
+  };
+}
+
 /**
  * Calcula minutos trabalhados em janela noturna urbana (22h às 05h) e aplica a hora noturna reduzida CLT Art. 73 §1º (52m30s = fator 60/52.5),
  * descontando o intervalo intrajornada (breakMinutes) centralizado no turno.
@@ -99,12 +122,7 @@ export function calculateNightReducedMinutes(
   endsAtIso: string,
   timezone = 'America/Sao_Paulo',
   breakMinutes = 0,
-): {
-  rawNightMinutes: number;
-  reducedNightMinutes: number;
-  nightExtensionRawMinutes: number;
-  nightExtensionReducedMinutes: number;
-} {
+): NightMinutes {
   const startMs = Date.parse(startsAtIso);
   const endMs = Date.parse(endsAtIso);
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
@@ -112,6 +130,9 @@ export function calculateNightReducedMinutes(
   }
   const totalGrossMinutes = (endMs - startMs) / 60_000;
   const safeBreakMinutes = Math.max(0, Math.min(breakMinutes, totalGrossMinutes));
+  const cacheKey = JSON.stringify([startMs, endMs, timezone, safeBreakMinutes]);
+  const cached = nightMinutesCache.get(cacheKey);
+  if (cached) return { ...cached };
   const breakStartMs = startMs + ((totalGrossMinutes - safeBreakMinutes) / 2) * 60_000;
   const breakEndMs = breakStartMs + safeBreakMinutes * 60_000;
   const startDateLocal = formatInTimeZone(startMs, timezone, 'yyyy-MM-dd');
@@ -149,12 +170,10 @@ export function calculateNightReducedMinutes(
   const nightExtensionRawMinutes = qualifiesExtension ? Math.round(post5amMinutes) : 0;
   const nightExtensionReducedMinutes = qualifiesExtension ? Math.round(post5amMinutes * (60 / 52.5)) : 0;
 
-  return {
-    rawNightMinutes: rawNightRounded,
-    reducedNightMinutes,
-    nightExtensionRawMinutes,
-    nightExtensionReducedMinutes,
-  };
+  const result = { rawNightMinutes: rawNightRounded, reducedNightMinutes, nightExtensionRawMinutes, nightExtensionReducedMinutes };
+  if (nightMinutesCache.size >= NIGHT_CACHE_LIMIT) nightMinutesCache.delete(nightMinutesCache.keys().next().value!);
+  nightMinutesCache.set(cacheKey, result);
+  return { ...result };
 }
 
 /**
@@ -230,11 +249,9 @@ export function calculateOvertime(
 ): Record<string, OvertimeDetail> {
   const result: Record<string, OvertimeDetail> = {};
   const includeExt = options.includeNightExtension === true;
-  void rules;
 
   for (const emp of employees) {
-    const regime = employeeRegimes[emp.id] ?? DEFAULT_REGIMES['5x2_8h48'];
-    if (!regime) throw new Error('Regime padrão não configurado.');
+    const regime = contractRegime(emp.id, employeeRegimes, rules);
     const contractDailyMin = Math.round(regime.dailyHours * 60);
     const contractWeeklyMin = Math.round(regime.weeklyHours * 60);
     const empRegimeKey = employeeRegimes[emp.id]?.regime;
@@ -475,8 +492,7 @@ export function auditUnionCompliance(
   // 3. Limite Diário de Horas Extras (CLT Art. 59: Máximo 2h extras/dia)
   const overtimeLimitViolators: string[] = [];
   for (const emp of employees) {
-    const regime = employeeRegimes[emp.id] ?? DEFAULT_REGIMES['5x2_8h48'];
-    if (!regime) throw new Error('Regime padrão não configurado.');
+    const regime = contractRegime(emp.id, employeeRegimes, rules);
     const maxAllowedDailyMin = Math.round((regime.dailyHours + 2) * 60);
 
     const empRows = assignments.filter((a) => a.employee_id === emp.id);

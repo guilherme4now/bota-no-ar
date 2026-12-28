@@ -90,7 +90,7 @@ export function employeeEffectiveLimits(employeeId:string,dates:string[],c:Plann
 }
 export function netMinutes(a:Pick<PlanAssignment,'starts_at'|'ends_at'|'break_minutes'>):number{return (Date.parse(a.ends_at)-Date.parse(a.starts_at))/60000-a.break_minutes;}
 const overlap=(a:{starts_at:string;ends_at:string},b:{starts_at:string;ends_at:string})=>Date.parse(a.starts_at)<Date.parse(b.ends_at)&&Date.parse(b.starts_at)<Date.parse(a.ends_at);
-export function assignmentAllowed(a:PlanAssignment,c:PlanningContext):boolean {
+export function assignmentAllowed(a:PlanAssignment,c:PlanningContext,preparedLimits?:EmployeeLimits):boolean {
  const day=(parseISO(a.date).getDay()+6)%7;
  if(closedDate(c.answers,a.date))return false;
  const specialOverride=c.answers.special_dates?.find(r=>r.date===a.date)?.employee_overrides?.find(o=>o.employee_id===a.employee_id);
@@ -98,7 +98,7 @@ export function assignmentAllowed(a:PlanAssignment,c:PlanningContext):boolean {
  if(vacationOverlaps(c.vacations||[],a.employee_id,a.starts_at,a.ends_at,c.timezone))return false;
  if(fixedRestDays(c.answers,a.employee_id).includes(day))return false;
  if((c.rules.restDay==='sabado_domingo'&&(day===5||day===6))||(c.rules.restDay==='domingo'&&day===6)||(c.rules.restDay==='segunda'&&day===0))return false;
- const limits=employeeEffectiveLimits(a.employee_id,weekDates(format(addDays(parseISO(a.date),-day),'yyyy-MM-dd')),c);
+ const limits=preparedLimits??employeeEffectiveLimits(a.employee_id,weekDates(format(addDays(parseISO(a.date),-day),'yyyy-MM-dd')),c);
  const net=netMinutes(a);if(!Number.isFinite(net)||net<=0||net>limits.maxDailyMinutes||(net>360&&a.break_minutes<c.rules.pause))return false;
  if(c.absences.some(r=>r.requester_employee_id===a.employee_id&&r.requested_starts_at&&r.requested_ends_at&&overlap(a,{starts_at:r.requested_starts_at,ends_at:r.requested_ends_at})))return false;
  for(const s of c.existing.filter(s=>s.employee_id===a.employee_id&&s.status!=='cancelled')){if(overlap(a,s))return false;const gap=Date.parse(a.starts_at)>=Date.parse(s.ends_at)?(Date.parse(a.starts_at)-Date.parse(s.ends_at))/60000:(Date.parse(s.starts_at)-Date.parse(a.ends_at))/60000;if(gap<limits.minRestMinutes)return false;}
@@ -123,11 +123,12 @@ export function assignmentAllowed(a:PlanAssignment,c:PlanningContext):boolean {
 export function analyzePlan(assignments:PlanAssignment[],monday:string,c:PlanningContext,weekIndex=0):PlanResult {
  const dates=weekDates(monday);const issues:string[]=[];if(!completeCoverage(c.answers))issues.push('Complete a cobertura de todos os dias e turnos.');
  const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
+ const limitsByEmp=new Map(employees.map(e=>[e.id,employeeEffectiveLimits(e.id,dates,c,weekIndex)]));
  issues.push(...restConfigurationIssues(c.answers,employees.map(e=>e.id),new Map(employees.map(e=>[e.id,e.display_name]))));
  issues.push(...specialDateIssues(c.answers));
- for(const a of assignments){const shift=c.answers.shifts.find(s=>s.id===a.shift_id);const aDay=dates.indexOf(a.date);if(!shift||aDay<0||!employees.some(e=>e.id===a.employee_id)||!c.answers.employee_shifts[a.employee_id]?.includes(a.shift_id)||!isShiftOpenOnDay(c.answers,shift,aDay)){issues.push('Turno, data ou colaborador não pertence à configuração.');continue;}const expected=makeAssignment(a.employee_id,shift,a.date,c.timezone);if(expected.starts_at!==a.starts_at||expected.ends_at!==a.ends_at||expected.break_minutes!==a.break_minutes)issues.push('Horários diferentes do turno configurado.');if(!assignmentAllowed(a,c))issues.push(`${employees.find(e=>e.id===a.employee_id)?.display_name}: conflito de disponibilidade, jornada ou descanso.`);}
+ for(const a of assignments){const shift=c.answers.shifts.find(s=>s.id===a.shift_id);const aDay=dates.indexOf(a.date);if(!shift||aDay<0||!employees.some(e=>e.id===a.employee_id)||!c.answers.employee_shifts[a.employee_id]?.includes(a.shift_id)||!isShiftOpenOnDay(c.answers,shift,aDay)){issues.push('Turno, data ou colaborador não pertence à configuração.');continue;}const expected=makeAssignment(a.employee_id,shift,a.date,c.timezone);if(expected.starts_at!==a.starts_at||expected.ends_at!==a.ends_at||expected.break_minutes!==a.break_minutes)issues.push('Horários diferentes do turno configurado.');if(!assignmentAllowed(a,c,limitsByEmp.get(a.employee_id)))issues.push(`${employees.find(e=>e.id===a.employee_id)?.display_name}: conflito de disponibilidade, jornada ou descanso.`);}
  const preferences:PlanResult['preferences']=[];
- for(const e of employees){const rows=assignments.filter(a=>a.employee_id===e.id).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));const days=new Set(rows.map(a=>a.date));const limits=employeeEffectiveLimits(e.id,dates,c,weekIndex);const required=limits.requiredWorkdays;const maxWeekly=limits.maxWeeklyMinutes;const maxStreak=limits.maxStreak;
+ for(const e of employees){const rows=assignments.filter(a=>a.employee_id===e.id).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));const days=new Set(rows.map(a=>a.date));const limits=limitsByEmp.get(e.id)!;const required=limits.requiredWorkdays;const maxWeekly=limits.maxWeeklyMinutes;const maxStreak=limits.maxStreak;
   if(limits.flexibleWorkdays){if(days.size>required||rows.length!==days.size)issues.push(`${e.display_name}: o modelo permite no máximo ${required} dia(s) de trabalho nesta semana.`);}
   else if(days.size!==required||rows.length!==required)issues.push(`${e.display_name}: o modelo exige ${required} dia(s) de trabalho nesta semana, considerando férias, ausências aprovadas, datas fechadas e o regime do colaborador.`);
   // Standalone live shifts cannot be silently merged into this weekly snapshot.

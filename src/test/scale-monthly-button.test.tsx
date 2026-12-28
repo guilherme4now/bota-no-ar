@@ -5,6 +5,8 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { createScaleDemoContext } from '../lib/scale-demo';
 import { analyzePlan } from '../lib/scale-planning';
 import { generateMonthlyPlan } from '../lib/scale-monthly';
+import { optimizeScaleStrategically } from '../lib/scale-strategy';
+import { calculateStrategicInWorker } from '../lib/scale-monthly-client';
 import ScalePlanningTab from '../legacy/ScalePlanningTab';
 import { apiFetch } from '../legacy/lib/api';
 
@@ -13,6 +15,7 @@ vi.mock('../legacy/ScaleCctImporter', () => ({ ScaleCctImporter: () => null }));
 vi.mock('../lib/scale-monthly-client', () => ({
   calculateMonthlyInWorker: vi.fn(async (month: string, context: ReturnType<typeof createScaleDemoContext>, variation: number, _signal: AbortSignal, progress: (week: number, total: number) => void) =>
     generateMonthlyPlan(month, context, variation, progress)),
+  calculateStrategicInWorker: vi.fn(async (monday: string, context: ReturnType<typeof createScaleDemoContext>, variation: number) => optimizeScaleStrategically(monday, context, {variation})),
 }));
 
 afterEach(() => { cleanup(); vi.mocked(apiFetch).mockReset(); vi.mocked(apiFetch).mockImplementation(() => { throw new Error('A prévia não deve chamar a API'); }); });
@@ -167,6 +170,23 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(published).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Fechar teste' }));
     expect(screen.queryByRole('region', { name: 'Escala de teste' })).toBeNull();
+    client.clear();
+  });
+  it('executa otimização estratégica com a interface responsiva e cancelamento sem publicação', async () => {
+    const context=createScaleDemoContext();
+    const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
+    client.setQueryData(['scale-planning','company-test','unit-test'],{context,plans:[]});
+    vi.mocked(calculateStrategicInWorker).mockImplementationOnce((_monday,_context,_variation,signal)=>new Promise((_resolve,reject)=>{
+      signal.addEventListener('abort',()=>reject(new DOMException('Cancelado','AbortError')),{once:true});
+    }));
+    const published=vi.fn();
+    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={published}/></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button',{name:'Otimizar com a equipe atual'}));
+    expect(await screen.findByText('Simulando alternativas com a equipe atual…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Cancelar cálculo'}));
+    expect(await screen.findByRole('button',{name:'Otimizar com a equipe atual'})).toBeTruthy();
+    expect(published).not.toHaveBeenCalled();
+    expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
     client.clear();
   });
 });

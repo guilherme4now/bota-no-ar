@@ -4,6 +4,7 @@ import { buildAccountingSummaryCsv, buildScaleAssignmentsCsv } from '../lib/scal
 import {
   auditUnionCompliance,
   calculateOvertime,
+  calculateNightReducedMinutes,
   effectiveCltMinutes,
 } from '../lib/scale-union-compliance';
 
@@ -161,5 +162,26 @@ describe('Accounting / DP Labor Law Audit (CLT + Súmulas TST)', () => {
     expect(csv).toContain('Novembro de 2026;Ana Costa;Portaria;5x2_8h;22;8;0;2;1;160:00;30:00;34:17;01:00;02:00;08:00;170:00;1');
     expect(csv).toContain('Ausencias Aprovadas (dias)');
     expect(csv).toContain('Portaria 671/2021 MTP');
+  });
+  it('uses the configured unit contract for employees without individual hours', () => {
+    const a = makeAssignment(emp1, { ...shiftDay, end: '17:30' }, '2026-12-21', 'America/Sao_Paulo');
+    const employees = [{id:emp1,display_name:'Maria'}];
+    const rules = {daily:480,weekly:2400,rest:660,pause:60,weeklyRest:1440,restDay:'flexible'};
+    const overtime = calculateOvertime([a],employees,{},rules,'America/Sao_Paulo');
+    expect(overtime[emp1]?.regularMinutes).toBe(480);
+    expect(overtime[emp1]?.overtimeWeekdayMinutes).toBe(30);
+    expect(auditUnionCompliance([a],[a.date],employees,{},rules,{timezone:'America/Sao_Paulo'}).totalOvertime50Hours).toBe(0.5);
+    const individual = calculateOvertime([a],employees,{[emp1]:{regime:'5x2_8h48',dailyHours:8.8,weeklyHours:44}},rules,'America/Sao_Paulo');
+    expect(individual[emp1]?.overtimeWeekdayMinutes).toBe(0);
+  });
+  it('reuses exact night intervals without mixing unit timezone, break or mutated results', () => {
+    const a = makeAssignment(emp1, shiftNightExt, '2026-11-23', 'America/Sao_Paulo');
+    const first = calculateNightReducedMinutes(a.starts_at,a.ends_at,'America/Sao_Paulo',60);
+    expect(first.rawNightMinutes).toBe(360);
+    expect(first.nightExtensionRawMinutes).toBe(60);
+    first.rawNightMinutes = 999;
+    expect(calculateNightReducedMinutes(a.starts_at,a.ends_at,'America/Sao_Paulo',60).rawNightMinutes).toBe(360);
+    expect(calculateNightReducedMinutes(a.starts_at,a.ends_at,'America/Sao_Paulo',30).rawNightMinutes).toBe(390);
+    expect(calculateNightReducedMinutes(a.starts_at,a.ends_at,'UTC',60).rawNightMinutes).toBe(210);
   });
 });

@@ -15,11 +15,16 @@ export function generatePlan(monday:string,c:PlanningContext,variation=0,weekInd
  return solvePlan(monday,c,variation,weekIndex,false);
 }
 
+// Strategic and monthly previews use the same hard scheduling constraints as the server.
+export function generatePlanAllowingCoverageShortfall(monday:string,c:PlanningContext,variation=0,weekIndex=0):PlanResult {
+ return solvePlan(monday,c,variation,weekIndex,true);
+}
+
 export function generatePlanWithCoverageFallback(monday:string,c:PlanningContext,variation=0,weekIndex=0):PlanResult {
  try {return solvePlan(monday,c,variation,weekIndex,false);}
  catch(error){
   if(!(error instanceof InfeasiblePlanError))throw error;
-  return solvePlan(monday,c,variation,weekIndex,true);
+  return generatePlanAllowingCoverageShortfall(monday,c,variation,weekIndex);
  }
 }
 
@@ -35,33 +40,51 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  const sundayMaxWeeks=c.answers.union_cct?.sunday_rotation_max_weeks??3;
  const candidates=new Map<string,PlanAssignment>();
  const shiftById=new Map(c.answers.shifts.map(s=>[s.id,s]));
+ // Convert historical timestamps to the unit's local date once per solve. Reuse
+ // those dates for Sunday rotation, week-boundary rest, and rolling windows.
+ const existingByEmp=new Map<string,typeof c.existing>();
+ const historicalDatesByEmp=new Map<string,Set<string>>();
+ const existingByEmpDate=new Map<string,typeof c.existing>();
+ for(const shift of c.existing){
+  if(shift.status==='cancelled')continue;
+  const date=formatInTimeZone(shift.starts_at,c.timezone,'yyyy-MM-dd');
+  const shifts=existingByEmp.get(shift.employee_id)||[];
+  shifts.push(shift);existingByEmp.set(shift.employee_id,shifts);
+  const worked=historicalDatesByEmp.get(shift.employee_id)||new Set<string>();
+  worked.add(date);historicalDatesByEmp.set(shift.employee_id,worked);
+  const key=`${shift.employee_id}_${date}`;
+  const dayShifts=existingByEmpDate.get(key)||[];
+  dayShifts.push(shift);existingByEmpDate.set(key,dayShifts);
+ }
+ const prevSatDate=format(addDays(parseISO(monday),-2),'yyyy-MM-dd');
+ const prevSunDate=format(addDays(parseISO(monday),-1),'yyyy-MM-dd');
+ const priorSundays=Array.from({length:6},(_,i)=>format(addDays(parseISO(monday),-1-i*7),'yyyy-MM-dd'));
+ const limitsByEmp=new Map(employees.map(e=>[e.id,employeeEffectiveLimits(e.id,dates,c,weekIndex)]));
  for(const [day,date]of dates.entries())if(c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};if(allowCoverageShortfall&&r.minimum>0)model.variables[`short_${key}`]={[key]:1,score:-1000000};model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
  for(const e of employees){
-  const limits=employeeEffectiveLimits(e.id,dates,c,weekIndex);const targetWorkdays=limits.requiredWorkdays;const maxWeeklyMinutes=limits.maxWeeklyMinutes;
+  const limits=limitsByEmp.get(e.id)!;const targetWorkdays=limits.requiredWorkdays;const maxWeeklyMinutes=limits.maxWeeklyMinutes;
   model.constraints[`week_${e.id}`]=limits.flexibleWorkdays?{max:targetWorkdays}:{equal:targetWorkdays};model.constraints[`hours_${e.id}`]={max:maxWeeklyMinutes};
   for(const date of dates){model.constraints[`day_${e.id}_${date}`]={max:1};}
   const allowed=c.answers.employee_shifts[e.id];if(!allowed?.length)throw new Error(`Vincule ${e.display_name} a pelo menos um turno.`);
   // Histórico de domingos trabalhados nas semanas anteriores para aplicar rodízio justo (Lei 10.101/00 / CLT Art. 386).
-  const workedPriorDates=new Set(c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled').map(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')));
+  const workedPriorDates=historicalDatesByEmp.get(e.id)||new Set<string>();
   let consecutiveSundays=0;
-  for(let w=1;w<=6;w++){const prevSun=format(addDays(parseISO(monday),-1-(w-1)*7),'yyyy-MM-dd');if(workedPriorDates.has(prevSun))consecutiveSundays++;else break;}
-  let recentSundays=0;
-  for(let w=1;w<=4;w++){const prevSun=format(addDays(parseISO(monday),-1-(w-1)*7),'yyyy-MM-dd');if(workedPriorDates.has(prevSun))recentSundays++;}
+  for(const prevSun of priorSundays){if(workedPriorDates.has(prevSun))consecutiveSundays++;else break;}
+  const recentSundays=priorSundays.slice(0,4).filter(date=>workedPriorDates.has(date)).length;
   const isArt386=c.answers.employees_config?.[e.id]?.sunday_rotation_1x1===true||c.answers.unit_rules?.sex?.[e.id]==='F';
   const womenEveryDays=c.answers.unit_rules?.sunday_off?.women_every_days??15;
   const maxConsecutiveWomenSundays=Math.max(0,Math.floor(womenEveryDays/7)-1);
   const empSundayMaxWeeks=isArt386?Math.max(2,maxConsecutiveWomenSundays+1):sundayMaxWeeks;
   const sundayPenalty=empSundayMaxWeeks>0?((empSundayMaxWeeks>=2&&consecutiveSundays>=empSundayMaxWeeks-1?220:0)+recentSundays*30):0;
-  const priorNonCancelled=c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled');
-  const prevSatDate=format(addDays(parseISO(monday),-2),'yyyy-MM-dd');
-  const prevSunDate=format(addDays(parseISO(monday),-1),'yyyy-MM-dd');
-  const prevSatShifts=priorNonCancelled.filter(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')===prevSatDate);
-  const prevSunShifts=priorNonCancelled.filter(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')===prevSunDate);
+  const priorNonCancelled=existingByEmp.get(e.id)||[];
+  const employeeContext={...c,existing:priorNonCancelled};
+  const prevSatShifts=existingByEmpDate.get(`${e.id}_${prevSatDate}`)||[];
+  const prevSunShifts=existingByEmpDate.get(`${e.id}_${prevSunDate}`)||[];
   for(let d=0;d<7;d++){const date=dates[d];if(!date)continue;if(!c.answers.operating_days.includes(d))continue;
    if(d===6&&isArt386&&consecutiveSundays>=maxConsecutiveWomenSundays)continue;
    if(fixedRestDays(c.answers,e.id).includes(d))continue;
    if((c.rules.restDay==='sabado_domingo'&&(d===5||d===6))||(c.rules.restDay==='domingo'&&d===6)||(c.rules.restDay==='segunda'&&d===0))continue;
-   for(const shift of c.answers.shifts.filter(s=>allowed.includes(s.id))){if(!isShiftOpenOnDay(c.answers,shift,d))continue;const a=makeAssignment(e.id,shift,date,c.timezone);if(!assignmentAllowed(a,c))continue;
+   for(const shift of c.answers.shifts.filter(s=>allowed.includes(s.id))){if(!isShiftOpenOnDay(c.answers,shift,d))continue;const a=makeAssignment(e.id,shift,date,c.timezone);if(!assignmentAllowed(a,employeeContext,limits))continue;
     // Virada de semana (Súmula 110 TST): se trabalhou sábado e folgou domingo, segunda precisa respeitar >= 35h de descanso.
     if(d===0&&prevSatShifts.length>0&&prevSunShifts.length===0&&prevSatShifts.some(prev=>(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000<2100))continue;
     const key=`x_${e.id}_${d}_${shift.id}`;const cov=`c_${d}_${shift.id}`;const pref=c.answers.preferences[e.id];const rank=pref?.days.indexOf(d)??-1;const applicable=!pref?.start||(pref.start<=date&&(!pref.end||pref.end>=date));
@@ -106,10 +129,11 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
   }
  }
  // Pairwise incompatibility for overlaps, minimum 11h interjourney rest, and 35h DSR+interjourney rest (Súmula 110 TST).
- let pair=0;let dsrPair=0;const unitRules=c.answers.unit_rules;const unitInterjourneyHours=unitRules?.min_interjourney_hours??unitRules?.scale_5x2?.interjourney.min_hours??0;const restBy=new Map(employees.map(e=>[e.id,Math.max(employeeEffectiveLimits(e.id,dates,c,weekIndex).minRestMinutes,unitInterjourneyHours*60)]));
+ let pair=0;let dsrPair=0;const unitRules=c.answers.unit_rules;const unitInterjourneyHours=unitRules?.min_interjourney_hours??unitRules?.scale_5x2?.interjourney.min_hours??0;const restBy=new Map(employees.map(e=>[e.id,Math.max(limitsByEmp.get(e.id)!.minRestMinutes,unitInterjourneyHours*60)]));
  const candidatesByEmpDate=new Map<string,string[]>();
- for(const [k,a]of entries){const mapKey=`${a.employee_id}_${a.date}`;const list=candidatesByEmpDate.get(mapKey)||[];list.push(k);candidatesByEmpDate.set(mapKey,list);}
- for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){const first=entries[i],second=entries[j];if(!first||!second)continue;const [ki,a]=first;const [kj,b]=second;if(a.employee_id!==b.employee_id||a.date===b.date)continue;
+ const entriesByEmp=new Map<string,typeof entries>();
+ for(const entry of entries){const [k,a]=entry;const mapKey=`${a.employee_id}_${a.date}`;const list=candidatesByEmpDate.get(mapKey)||[];list.push(k);candidatesByEmpDate.set(mapKey,list);const empEntries=entriesByEmp.get(a.employee_id)||[];empEntries.push(entry);entriesByEmp.set(a.employee_id,empEntries);}
+ for(const empEntries of entriesByEmp.values())for(let i=0;i<empEntries.length;i++)for(let j=i+1;j<empEntries.length;j++){const first=empEntries[i],second=empEntries[j];if(!first||!second)continue;const [ki,a]=first;const [kj,b]=second;if(a.employee_id!==b.employee_id||a.date===b.date)continue;
   const [earlierKey,earlier,laterKey,later]=Date.parse(a.starts_at)<=Date.parse(b.starts_at)?[ki,a,kj,b]:[kj,b,ki,a];
   const gap=(Date.parse(later.starts_at)-Date.parse(earlier.ends_at))/60000;
   if(gap<(restBy.get(earlier.employee_id)??c.rules.rest)){const k=`rest_${pair++}`;model.constraints[k]={max:1};const vi=model.variables[earlierKey],vj=model.variables[laterKey];if(vi)vi[k]=1;if(vj)vj[k]=1;}
@@ -138,9 +162,8 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  // Virada de semana para terça-feira (d=1): se trabalhou domingo e folgar segunda, terça precisa respeitar >= 35h.
  const monDate=dates[0],tueDate=dates[1];
  if(monDate&&tueDate){
-  const prevSunDate=format(addDays(parseISO(monday),-1),'yyyy-MM-dd');
   for(const e of employees){
-   const prevSun=c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled'&&formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')===prevSunDate);
+   const prevSun=existingByEmpDate.get(`${e.id}_${prevSunDate}`)||[];
    if(!prevSun.length)continue;
    const monKeys=candidatesByEmpDate.get(`${e.id}_${monDate}`)||[];
    const tueKeys=candidatesByEmpDate.get(`${e.id}_${tueDate}`)||[];
@@ -155,7 +178,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
   }
  }
  // Rolling six-day windows (or seven-day for 6x1 alternating week), including known adjacent shifts.
- for(const e of employees){const maxStreak=employeeEffectiveLimits(e.id,dates,c,weekIndex).maxStreak;const win=maxStreak+1;for(let start=-maxStreak;start<=6;start++){const key=`rolling_${e.id}_${start}`;const left=format(addDays(parseISO(monday),start),'yyyy-MM-dd'),right=format(addDays(parseISO(monday),start+win),'yyyy-MM-dd');const known=new Set(c.existing.filter(s=>s.employee_id===e.id&&s.status!=='cancelled').map(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')).filter(d=>d>=left&&d<right)).size;model.constraints[key]={max:maxStreak-known};for(const [k,a]of entries)if(a.employee_id===e.id&&a.date>=left&&a.date<right){const v=model.variables[k];if(v)v[key]=1;}}}
+ for(const e of employees){const maxStreak=limitsByEmp.get(e.id)!.maxStreak;const win=maxStreak+1;for(let start=-maxStreak;start<=6;start++){const key=`rolling_${e.id}_${start}`;const left=format(addDays(parseISO(monday),start),'yyyy-MM-dd'),right=format(addDays(parseISO(monday),start+win),'yyyy-MM-dd');const known=[...(historicalDatesByEmp.get(e.id)||[])].filter(d=>d>=left&&d<right).length;model.constraints[key]={max:maxStreak-known};for(const [k,a]of entriesByEmp.get(e.id)||[])if(a.date>=left&&a.date<right){const v=model.variables[k];if(v)v[key]=1;}}}
  const raw=solver.Solve(model);const solved=raw&&typeof raw==='object'?raw as Record<string,unknown>:{};
  if(!solved['feasible']){
   const ruleConflicts=[...detectRuleConflicts(c.answers,c.rules),...detectUnitRuleConflicts(c.answers.unit_rules,c.answers.shifts,c.answers.employee_shifts,new Map(employees.map(e=>[e.id,e.display_name])))];

@@ -1,15 +1,22 @@
 import type { MonthlyPlanResult } from './scale-monthly';
 import type { PlanningContext } from './scale-planning';
+import type { StrategicOptimizationReport } from './scale-strategy';
 
 export type MonthlyWorkerReply =
   | { type: 'progress'; done: number; total: number }
   | { type: 'result'; result: MonthlyPlanResult }
+  | { type: 'strategy'; result: StrategicOptimizationReport }
   | { type: 'error'; message: string };
 
-export function calculateMonthlyInWorker(
-  month: string, context: PlanningContext, variation: number, signal: AbortSignal,
+type WorkerRequest =
+  | { month: string; context: PlanningContext; variation: number }
+  | { type: 'optimize'; monday: string; context: PlanningContext; variation: number };
+
+type CalculationResults = { result: MonthlyPlanResult; strategy: StrategicOptimizationReport };
+function runCalculation<T extends keyof CalculationResults>(
+  payload: WorkerRequest, expected: T, signal: AbortSignal,
   onProgress: (done: number, total: number) => void,
-): Promise<MonthlyPlanResult> {
+): Promise<CalculationResults[T]> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(new DOMException('Cálculo cancelado.', 'AbortError')); return; }
     let worker: Worker;
@@ -32,7 +39,7 @@ export function calculateMonthlyInWorker(
     signal.addEventListener('abort', abort, { once: true });
     worker.onmessage = (event: MessageEvent<MonthlyWorkerReply>) => {
       const reply = event.data;
-      if (!reply || typeof reply !== 'object' || !['progress', 'result', 'error'].includes(reply.type)) {
+      if (!reply || typeof reply !== 'object' || !['progress', expected, 'error'].includes(reply.type)) {
         cleanup();
         reject(new Error('O cálculo retornou uma resposta inválida. Tente novamente.'));
         return;
@@ -43,8 +50,9 @@ export function calculateMonthlyInWorker(
         return;
       }
       cleanup();
-      if (reply.type === 'result') resolve(reply.result);
-      else reject(new Error(reply.message));
+      if (reply.type === 'error') reject(new Error(reply.message));
+      else if (reply.type === expected) resolve(reply.result as CalculationResults[T]);
+      else reject(new Error('Resposta de cálculo inesperada.'));
     };
     worker.onerror = () => {
       cleanup();
@@ -54,7 +62,19 @@ export function calculateMonthlyInWorker(
       cleanup();
       reject(new Error('O resultado da escala não pôde ser recebido. Tente novamente.'));
     };
-    try { worker.postMessage({ month, context, variation }); }
+    try { worker.postMessage(payload); }
     catch { cleanup(); reject(new Error('Não foi possível iniciar o cálculo com os dados da unidade.')); }
   });
+}
+
+export function calculateMonthlyInWorker(
+  month: string, context: PlanningContext, variation: number, signal: AbortSignal,
+  onProgress: (done: number, total: number) => void,
+): Promise<MonthlyPlanResult> {
+  return runCalculation({ month, context, variation }, 'result', signal, onProgress);
+}
+export function calculateStrategicInWorker(
+  monday: string, context: PlanningContext, variation: number, signal: AbortSignal,
+): Promise<StrategicOptimizationReport> {
+  return runCalculation({ type: 'optimize', monday, context, variation }, 'strategy', signal, () => {});
 }

@@ -5,16 +5,14 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { AlertTriangle, CalendarDays, Check, CheckCircle2, Copy, Download, Printer, Settings2, Sparkles, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { approvedFullDayOff, analyzePlan, completeCoverage, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
-import { auditMonthlyAssignments, analyzeMonthlyPlan, generateMonthlyPlan, getAvailableMonthOptions, getMonthDays, getMonthMondays, type MonthlyPlanResult } from '@/lib/scale-monthly';
-import { calculateMonthlyInWorker } from '@/lib/scale-monthly-client';
+import { analyzeMonthlyPlan, getAvailableMonthOptions, getMonthMondays, type MonthlyPlanResult } from '@/lib/scale-monthly';
+import { calculateMonthlyInWorker, calculateStrategicInWorker } from '@/lib/scale-monthly-client';
 import { createScaleDemoContext } from '@/lib/scale-demo';
 import { exportAccountingSummaryCsv, exportScaleAssignmentsCsv } from '@/lib/scale-holidays';
 import { calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { detectRuleConflicts } from '@/lib/scale-feasibility';
 import {
-  generateBestEffortPlan,
-  optimizeScaleStrategically,
   type StrategicOptimizationReport,
   type StrategicScenario,
 } from '@/lib/scale-strategy';
@@ -171,139 +169,76 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     return body.data;
   }
 
-  function buildMonthlyFromContext(monthKey: string, ctx: PlanningContext, useBestEffortFallback: boolean): { monthResult: MonthlyPlanResult; combined: PlanResult } {
-    if (!useBestEffortFallback) {
-      const monthResult = generateMonthlyPlan(monthKey, ctx, variation);
-      const combined: PlanResult = {
-        assignments: monthResult.allAssignments,
-        issues: monthResult.issues,
-        warnings: monthResult.warnings,
-        coverage: Object.values(monthResult.weeklySummaries).flatMap((s) => s.coverage).filter(row => monthResult.dates.includes(row.date)),
-        coverage_issues: Object.values(monthResult.weeklySummaries).flatMap(s => s.coverage_issues ?? []),
-        preferences: Object.values(monthResult.weeklySummaries).flatMap((s) => s.preferences),
-        total_minutes: monthResult.totalMinutes,
-        coverage_percent: monthResult.overallCoveragePercent,
-        context: ctx,
-      };
-      return { monthResult, combined };
-    }
-
-    const mondays = getMonthMondays(monthKey);
-    const monthDays = getMonthDays(monthKey);
-    const monthDaySet = new Set(monthDays);
-    const accumulatedExisting = [...ctx.existing];
-    const weeklySummaries: Record<string, PlanResult> = {};
-    const allAssignments: PlanAssignment[] = [];
-    const issues: string[] = [];
-    const warnings: MonthlyPlanResult['warnings'] = [];
-
-    for (let i = 0; i < mondays.length; i++) {
-      const wkMonday = mondays[i];
-      if (!wkMonday) continue;
-      const chained: PlanningContext = { ...ctx, existing: accumulatedExisting };
-      const wkSummary = generateBestEffortPlan(wkMonday, chained, (variation + i) % 20, i);
-      weeklySummaries[wkMonday] = wkSummary;
-      for (const a of wkSummary.assignments) {
-        allAssignments.push(a);
-        accumulatedExisting.push({
-          employee_id: a.employee_id,
-          starts_at: a.starts_at,
-          ends_at: a.ends_at,
-          break_minutes: a.break_minutes,
-          status: 'confirmed',
-        });
-      }
-      issues.push(...wkSummary.issues);
-      warnings.push(...(wkSummary.warnings || []));
-    }
-
-    const monthOnlyAssignments = allAssignments.filter((a) => monthDaySet.has(a.date));
-    const monthOnlyMinutes = monthOnlyAssignments.reduce((acc, a) => {
-      const dur = (Date.parse(a.ends_at) - Date.parse(a.starts_at)) / 60000 - (a.break_minutes || 0);
-      return acc + Math.max(0, Math.round(dur));
-    }, 0);
-    const allCoverage = Object.values(weeklySummaries).flatMap((s) => s.coverage).filter((r) => monthDaySet.has(r.date));
-    const minTotal = allCoverage.reduce((n, r) => n + r.minimum, 0);
-    const coveragePercent = Object.keys(weeklySummaries).length !== mondays.length ? 0 : minTotal
-      ? Math.round((100 * allCoverage.reduce((n, r) => n + Math.min(r.actual, r.minimum), 0)) / minTotal)
-      : monthOnlyAssignments.length > 0 ? 100 : 0;
-
-    const monthLabel = parseISO(`${monthKey}-01`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
-    const capitalizedLabel = monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1);
-    const monthResult: MonthlyPlanResult = {
-      monthKey,
-      monthLabel: capitalizedLabel,
-      dates: monthDays,
-      mondays,
-      weeklySummaries,
-      allAssignments,
-      totalMinutes: monthOnlyMinutes,
-      totalHours: Math.round((monthOnlyMinutes / 60) * 10) / 10,
-      overallCoveragePercent: coveragePercent,
-      issues: [...new Set(issues)],
-      warnings: [...new Map(warnings.map((w) => [w.message, w])).values()],
-      unionAudit: auditMonthlyAssignments(monthOnlyAssignments, monthDays, ctx),
-      usedBestEffortFallback: true,
-    };
+  async function buildMonthlyFromContext(monthKey: string, ctx: PlanningContext, signal: AbortSignal): Promise<{ monthResult: MonthlyPlanResult; combined: PlanResult }> {
+    const monthResult = await calculateMonthlyInWorker(monthKey, ctx, variation, signal, (done, total) => {
+      setMonthlyProgress(`Calculando semana ${done} de ${total}…`);
+    });
+    const dateSet = new Set(monthResult.dates);
     const combined: PlanResult = {
-      assignments: allAssignments,
+      assignments: monthResult.allAssignments,
       issues: monthResult.issues,
       warnings: monthResult.warnings,
-      coverage: allCoverage,
-      coverage_issues: Object.values(weeklySummaries).flatMap(s => s.coverage_issues ?? []),
-      preferences: Object.values(weeklySummaries).flatMap((s) => s.preferences),
-      total_minutes: monthOnlyMinutes,
-      coverage_percent: coveragePercent,
+      coverage: Object.values(monthResult.weeklySummaries).flatMap(s => s.coverage).filter(row => dateSet.has(row.date)),
+      coverage_issues: Object.values(monthResult.weeklySummaries).flatMap(s => s.coverage_issues ?? []),
+      preferences: Object.values(monthResult.weeklySummaries).flatMap(s => s.preferences),
+      total_minutes: monthResult.totalMinutes,
+      coverage_percent: monthResult.overallCoveragePercent,
       context: ctx,
     };
     return { monthResult, combined };
   }
 
-  function loadScenarioIntoPreview(scenario: StrategicScenario) {
+  async function loadScenarioIntoPreview(scenario: StrategicScenario, signal: AbortSignal) {
+    const monthly = planningMode === 'month'
+      ? await buildMonthlyFromContext(selectedMonth, scenario.recommendedContext, signal)
+      : null;
+    if (signal.aborted) return;
     setSelectedScenarioId(scenario.id);
     setStored(null);
     setConfirmation(null);
     setError('');
-    if (planningMode === 'month') {
-      const { monthResult, combined } = buildMonthlyFromContext(
-        selectedMonth,
-        scenario.recommendedContext,
-        scenario.changes.coverageBestEffort || !scenario.meetsOperation,
-      );
-      setMonthlyPreview(monthResult);
-      setPreview(combined);
-      setPreviewContext(scenario.recommendedContext);
-      setSetupVersion(scenario.recommendedContext.setup_version);
-    } else {
-      setMonthlyPreview(null);
-      setPreview(scenario.planResult);
-      setPreviewContext(scenario.recommendedContext);
-      setSetupVersion(scenario.recommendedContext.setup_version);
+    setMonthlyPreview(monthly?.monthResult ?? null);
+    setPreview(monthly?.combined ?? scenario.planResult);
+    setPreviewContext(scenario.recommendedContext);
+    setSetupVersion(scenario.recommendedContext.setup_version);
+  }
+
+  // Strategy calculations and scenario previews also run off the UI thread.
+  // A cancelled or superseded calculation cannot replace the current preview.
+  async function runStrategicJob(work: (signal: AbortSignal) => Promise<void>) {
+    if (monthlyJob.current || busy) return;
+    const controller = new AbortController();
+    monthlyJob.current = controller;
+    setBusy(true);
+    setError('');
+    setMonthlyProgress('Simulando alternativas com a equipe atual…');
+    try {
+      await work(controller.signal);
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Não foi possível executar a otimização estratégica.');
+    } finally {
+      if (monthlyJob.current === controller) {
+        monthlyJob.current = null;
+        setBusy(false);
+        setMonthlyProgress('');
+      }
     }
   }
 
-  function runStrategicOptimization(baseCtxOverride?: PlanningContext) {
+  async function runStrategicOptimization(baseCtxOverride?: PlanningContext) {
     const baseContext = baseCtxOverride || query.data?.context;
-    if (!baseContext) return;
+    if (!baseContext || busy || applyingStrategy) return;
     setCompletion(null);
     setDemo(null);
-    setBusy(true);
-    setError('');
     setConfirmation(null);
-    try {
-      const targetMonday =
-        planningMode === 'month'
-          ? (getMonthMondays(selectedMonth)[0] || monday)
-          : monday;
-      const report = optimizeScaleStrategically(targetMonday, baseContext, { variation });
+    await runStrategicJob(async signal => {
+      const targetMonday = planningMode === 'month' ? (getMonthMondays(selectedMonth)[0] || monday) : monday;
+      const report = await calculateStrategicInWorker(targetMonday, baseContext, variation, signal);
+      await loadScenarioIntoPreview(report.bestZeroHireScenario, signal);
+      if (signal.aborted) return;
       setStrategicReport(report);
-      loadScenarioIntoPreview(report.bestZeroHireScenario);
-      setVariation((v) => (v + 1) % 20);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível executar a otimização estratégica.');
-    } finally {
-      setBusy(false);
-    }
+      setVariation(v => (v + 1) % 20);
+    });
   }
 
   async function applyStrategicScenario(scenario: StrategicScenario) {
@@ -328,26 +263,28 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         setup_version: query.data.context.setup_version,
       });
       const refreshed = await query.refetch();
-      setNotifyNotice(`Reorganização "${scenario.title}" aplicada na unidade com sucesso. Agora você já pode salvar e publicar a escala.`);
+      setNotifyNotice(`Reorganização "${scenario.title}" aplicada na unidade. Gere e revise a nova proposta antes de salvar ou publicar.`);
       setStrategicReport(null);
       setSelectedScenarioId(null);
       if (refreshed.data) {
         const freshCtx = refreshed.data.context;
-        if (planningMode === 'month') {
-          const { monthResult, combined } = buildMonthlyFromContext(
-            selectedMonth,
-            freshCtx,
-            scenario.changes.coverageBestEffort || !scenario.meetsOperation,
-          );
-          setMonthlyPreview(monthResult);
-          setPreview(combined);
-          setPreviewContext(freshCtx);
-          setSetupVersion(freshCtx.setup_version);
-        } else {
-          const nextReport = optimizeScaleStrategically(monday, freshCtx, { variation });
-          setStrategicReport(nextReport);
-          loadScenarioIntoPreview(nextReport.bestZeroHireScenario);
-        }
+        setPreview(null);
+        setMonthlyPreview(null);
+        setStored(null);
+        await runStrategicJob(async signal => {
+          if (planningMode === 'month') {
+            const { monthResult, combined } = await buildMonthlyFromContext(selectedMonth, freshCtx, signal);
+            if (signal.aborted) return;
+            setMonthlyPreview(monthResult);
+            setPreview(combined);
+            setPreviewContext(freshCtx);
+            setSetupVersion(freshCtx.setup_version);
+          } else {
+            const nextReport = await calculateStrategicInWorker(monday, freshCtx, variation, signal);
+            await loadScenarioIntoPreview(nextReport.bestZeroHireScenario, signal);
+            if (!signal.aborted) setStrategicReport(nextReport);
+          }
+        });
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível aplicar a reorganização estratégica.');
@@ -1342,7 +1279,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                           size="sm"
                           variant={isSelected ? 'default' : 'outline'}
                           className="h-7 text-xs"
-                          onClick={() => loadScenarioIntoPreview(sc)}
+                          disabled={busy || applyingStrategy}
+                          onClick={() => void runStrategicJob(signal => loadScenarioIntoPreview(sc, signal))}
                         >
                           {isSelected ? (
                             <>

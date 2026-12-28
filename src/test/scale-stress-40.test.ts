@@ -95,4 +95,32 @@ describe('Estresse 5x2: 40 colaboradores, dois turnos, operação sete dias',()=
       history.push(...summary.assignments.map(a=>({...a,status:'confirmed'})));
     }
   },60_000);
+  it('gera mês com déficit real sem relaxar jornada, folgas ou vínculos',()=>{
+    const ctx=context(true,16);
+    const start=performance.now();
+    const result=generateMonthlyPlan('2027-01',ctx);
+    log('fixed-month-understaffed',start,{weeks:result.mondays.length,rows:result.allAssignments.length,coverage:result.overallCoveragePercent,issues:result.issues.length});
+    expect(result.usedBestEffortFallback).toBe(true);
+    expect(result.overallCoveragePercent).toBeGreaterThan(0);
+    expect(result.overallCoveragePercent).toBeLessThan(100);
+    const history=[...ctx.existing];
+    for(const week of result.mondays){
+      const summary=result.weeklySummaries[week]!;
+      const chained={...ctx,existing:[...history]};
+      assertWorkdays(summary,chained,week);
+      const reviewed=analyzePlan(summary.assignments,week,chained);
+      expect(reviewed.issues).toEqual(reviewed.coverage_issues);
+      expect(reviewed.issues.length).toBeGreaterThan(0);
+      history.push(...summary.assignments.map(a=>({...a,status:'confirmed'})));
+    }
+  },60_000);
+  it('não cria turnos nem inventa vínculos para uma configuração inválida',()=>{
+    const ctx=context();
+    ctx.answers.employee_shifts[ctx.employees[0]!.id]=[];
+    expect(()=>generatePlanWithCoverageFallback(monday,ctx)).toThrow(/Vincule/);
+    const result=generateMonthlyPlan('2027-01',ctx);
+    expect(result.allAssignments).toEqual([]);
+    expect(result.overallCoveragePercent).toBe(0);
+    expect(result.issues.length).toBe(result.mondays.length);
+  },30_000);
 });

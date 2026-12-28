@@ -1,41 +1,31 @@
 import { addDays, format, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
-import solver, { type Model } from 'javascript-lp-solver';
 import { diagnoseScaleFeasibility, type FeasibilityEmployee } from './scale-feasibility';
-import { generatePlan } from './scale-generator';
+import { generatePlan, generatePlanAllowingCoverageShortfall } from './scale-generator';
 import {
-  buildPeriodDemandSlicesForDay,
   estimateMinimumTeamSize,
   formatTimeMinutes,
   generateShiftsFromSchedule,
-  isShiftOpenOnDay,
   parseTimeMinutes,
   resolveEmployeeEffectiveOpenDays,
   resolveOperatingSchedule,
   resolveSectorOperatingSchedule,
-  shiftCoversSliceOnDay,
 } from './scale-operating-engine';
 import {
-  analyzePlan,
   approvedFullDayOff,
-  assignmentAllowed,
-  employeeEffectiveLimits,
-  makeAssignment,
   netMinutes,
   weekDates,
   type PlanAssignment,
   type PlanResult,
   type PlanningContext,
 } from './scale-planning';
-import { fixedRestDays } from './scale-rest';
 import {
   shiftDurationDetails,
   WEEK_DAYS,
   type SetupAnswers,
 } from './scale-setup';
-import { closedDate, coverageForDate } from './scale-special-dates';
+import { closedDate } from './scale-special-dates';
 import { auditUnionCompliance, type EmployeeContractRegime, type UnionAuditReport } from './scale-union-compliance';
-import { assignmentCovers } from './scale-unit-rules';
 import { vacationOnDate } from './scale-vacations';
 
 export type OperationalCapacityStatus =
@@ -361,10 +351,8 @@ function collectUncoveredSlots(summary: PlanResult, context: PlanningContext): U
 }
 
 /**
- * Gera a melhor escala possível utilizando EXCLUSIVAMENTE os colaboradores cadastrados,
- * mantendo TODAS as regras trabalhistas da CLT (11h interjornada, 35h DSR, pausa Art. 71,
- * limite diário/semanal, máximo de dias consecutivos, rodízio Art. 386, férias e indisponibilidades)
- * como restrições rígidas, e tratando déficits de cobertura como folga penalizada (soft coverage).
+ * Produz proposta com cobertura pendente sem flexibilizar dias de trabalho,
+ * vínculos, folgas ou outras regras obrigatórias. Usa o motor do servidor.
  */
 export function generateBestEffortPlan(
   monday: string,
@@ -372,343 +360,7 @@ export function generateBestEffortPlan(
   variation = 0,
   weekIndex = 0,
 ): PlanResult {
-  const dates = weekDates(monday);
-  const employees = c.employees.filter((e) => e.active && c.answers.employee_ids.includes(e.id));
-  if (!employees.length) {
-    throw new Error('Cadastre e selecione pelo menos um colaborador ativo para otimizar a escala.');
-  }
-  if (!c.answers.shifts.length) {
-    throw new Error('Cadastre pelo menos um turno para otimizar a escala.');
-  }
-
-  const model: Model = {
-    optimize: 'score',
-    opType: 'max',
-    constraints: {},
-    variables: {},
-    binaries: {},
-    options: { timeout: 2200, tolerance: 0.01, presolve: true },
-  };
-
-  const sundayMaxWeeks = c.answers.union_cct?.sunday_rotation_max_weeks ?? 3;
-  const candidates = new Map<string, PlanAssignment>();
-  const shiftById = new Map(c.answers.shifts.map((s) => [s.id, s]));
-
-  // Cobertura com variáveis de déficit penalizadas (prioriza cobrir mínimos, picos e dias úteis)
-  for (const [day, date] of dates.entries()) {
-    if (!c.answers.operating_days.includes(day)) continue;
-    for (const r of coverageForDate(c.answers, date)) {
-      const sh = shiftById.get(r.shift_id);
-      if (!sh || !isShiftOpenOnDay(c.answers, sh, day)) continue;
-      const key = `c_${day}_${r.shift_id}`;
-      if (r.minimum > 0) {
-        model.constraints[key] = { min: r.minimum };
-        // Peso maior para dias úteis e turnos que cobrem pico para maximizar continuidade operacional
-        const isWeekday = day <= 4;
-        const slackPenalty = isWeekday ? -5200 : -4800;
-        model.variables[`short_${key}`] = { [key]: 1, score: slackPenalty };
-      }
-      if (r.ideal > 0) {
-        model.constraints[`ideal_${key}`] = { max: r.ideal };
-        model.constraints[`linked_${key}`] = { max: 0 };
-        model.variables[`bonus_${key}`] = {
-          [`ideal_${key}`]: 1,
-          [`linked_${key}`]: 1,
-          score: 120,
-        };
-      }
-    }
-  }
-
-  for (const e of employees) {
-    const limits = employeeEffectiveLimits(e.id, dates, c, weekIndex);
-    const targetWorkdays = limits.requiredWorkdays;
-    const maxWeeklyMinutes = limits.maxWeeklyMinutes;
-
-    // Permite trabalhar até targetWorkdays (no modo melhor esforço, nunca ultrapassa o limite legal)
-    // e incentiva fortemente o aproveitamento integral das horas contratadas (+250/dia)
-    model.constraints[`week_${e.id}`] = { max: targetWorkdays };
-    model.constraints[`hours_${e.id}`] = { max: maxWeeklyMinutes };
-    for (const date of dates) {
-      model.constraints[`day_${e.id}_${date}`] = { max: 1 };
-    }
-
-    const allowed = (c.answers.employee_shifts[e.id] || []).filter((id) => shiftById.has(id));
-    const effectiveAllowed = allowed.length > 0 ? allowed : c.answers.shifts.map((s) => s.id);
-
-    const workedPriorDates = new Set(
-      c.existing
-        .filter((s) => s.employee_id === e.id && s.status !== 'cancelled')
-        .map((s) => formatInTimeZone(s.starts_at, c.timezone, 'yyyy-MM-dd')),
-    );
-    let consecutiveSundays = 0;
-    for (let w = 1; w <= 6; w++) {
-      const prevSun = format(addDays(parseISO(monday), -1 - (w - 1) * 7), 'yyyy-MM-dd');
-      if (workedPriorDates.has(prevSun)) consecutiveSundays++;
-      else break;
-    }
-    let recentSundays = 0;
-    for (let w = 1; w <= 4; w++) {
-      const prevSun = format(addDays(parseISO(monday), -1 - (w - 1) * 7), 'yyyy-MM-dd');
-      if (workedPriorDates.has(prevSun)) recentSundays++;
-    }
-    const isArt386 =
-      c.answers.employees_config?.[e.id]?.sunday_rotation_1x1 === true ||
-      c.answers.unit_rules?.sex?.[e.id] === 'F';
-    const womenEveryDays = c.answers.unit_rules?.sunday_off?.women_every_days ?? 15;
-    const maxConsecutiveWomenSundays = Math.max(0, Math.floor(womenEveryDays / 7) - 1);
-    const empSundayMaxWeeks = isArt386 ? Math.max(2, maxConsecutiveWomenSundays + 1) : sundayMaxWeeks;
-    const sundayPenalty =
-      empSundayMaxWeeks > 0
-        ? (empSundayMaxWeeks >= 2 && consecutiveSundays >= empSundayMaxWeeks - 1 ? 220 : 0) +
-          recentSundays * 30
-        : 0;
-
-    const priorNonCancelled = c.existing.filter((s) => s.employee_id === e.id && s.status !== 'cancelled');
-    const prevSatDate = format(addDays(parseISO(monday), -2), 'yyyy-MM-dd');
-    const prevSunDate = format(addDays(parseISO(monday), -1), 'yyyy-MM-dd');
-    const prevSatShifts = priorNonCancelled.filter(
-      (s) => formatInTimeZone(s.starts_at, c.timezone, 'yyyy-MM-dd') === prevSatDate,
-    );
-    const prevSunShifts = priorNonCancelled.filter(
-      (s) => formatInTimeZone(s.starts_at, c.timezone, 'yyyy-MM-dd') === prevSunDate,
-    );
-
-    for (let d = 0; d < 7; d++) {
-      const date = dates[d];
-      if (!date || !c.answers.operating_days.includes(d)) continue;
-      if (d === 6 && isArt386 && consecutiveSundays >= maxConsecutiveWomenSundays) continue;
-      if (fixedRestDays(c.answers, e.id).includes(d)) continue;
-      if (
-        (c.rules.restDay === 'sabado_domingo' && (d === 5 || d === 6)) ||
-        (c.rules.restDay === 'domingo' && d === 6) ||
-        (c.rules.restDay === 'segunda' && d === 0)
-      ) {
-        continue;
-      }
-
-      for (const shift of c.answers.shifts.filter((s) => effectiveAllowed.includes(s.id))) {
-        if (!isShiftOpenOnDay(c.answers, shift, d)) continue;
-        const a = makeAssignment(e.id, shift, date, c.timezone);
-        if (!assignmentAllowed(a, c)) continue;
-        if (
-          d === 0 &&
-          prevSatShifts.length > 0 &&
-          prevSunShifts.length === 0 &&
-          prevSatShifts.some((prev) => (Date.parse(a.starts_at) - Date.parse(prev.ends_at)) / 60000 < 2100)
-        ) {
-          continue;
-        }
-
-        const key = `x_${e.id}_${d}_${shift.id}`;
-        const cov = `c_${d}_${shift.id}`;
-        const pref = c.answers.preferences[e.id];
-        const rank = pref?.days.indexOf(d) ?? -1;
-        const applicable = !pref?.start || (pref.start <= date && (!pref.end || pref.end >= date));
-        const shiftRank = effectiveAllowed.indexOf(shift.id);
-        const primaryShiftBonus = shiftRank === 0 ? 18 : Math.max(0, 6 - shiftRank * 2);
-        const sameSectorBonus =
-          (c.answers.employees_config?.[e.id]?.sector || '').toLocaleLowerCase('pt-BR') ===
-          shift.sector.toLocaleLowerCase('pt-BR')
-            ? 25
-            : 0;
-        const covMin = coverageForDate(c.answers, date).find((r) => r.shift_id === shift.id)?.minimum || 0;
-        const score =
-          250 +
-          primaryShiftBonus +
-          sameSectorBonus +
-          covMin * 30 -
-          (applicable && rank >= 0 ? 20 * (pref?.days.length || 1) - rank * 4 : 0) -
-          (d === 6 ? sundayPenalty : 0) -
-          (c.answers.unit_rules?.preferred_off_days?.[e.id]?.includes(d) ? 15 : 0) +
-          ((d + variation + employees.indexOf(e)) % 7) * 0.01;
-
-        model.variables[key] = {
-          score,
-          [`week_${e.id}`]: 1,
-          [`hours_${e.id}`]: netMinutes(a),
-          [`day_${e.id}_${date}`]: 1,
-        };
-        const variable = model.variables[key];
-        if (variable && model.constraints[cov]) {
-          variable[cov] = 1;
-        }
-        if (variable && model.constraints[`linked_${cov}`]) {
-          variable[`linked_${cov}`] = -1;
-        }
-        if (model.binaries) model.binaries[key] = 1;
-        candidates.set(key, a);
-      }
-    }
-  }
-
-  // Demandas por faixa horária com folga penalizada (prioriza faixas de pico)
-  const entries = [...candidates];
-  if ((c.answers.period_demands?.length ?? 0) > 0) {
-    for (let day = 0; day < 7; day++) {
-      const date = dates[day];
-      if (!date || !c.answers.operating_days.includes(day) || closedDate(c.answers, date)) continue;
-      const slices = buildPeriodDemandSlicesForDay(c.answers, day);
-      for (const [idx, slice] of slices.entries()) {
-        if (slice.minimum <= 0) continue;
-        const pKey = `pslot_${day}_${idx}`;
-        model.constraints[pKey] = { min: slice.minimum };
-        model.variables[`short_${pKey}`] = { [pKey]: 1, score: -3500 };
-        for (const [candKey, a] of entries) {
-          const shiftDay = dates.indexOf(a.date);
-          if (shiftDay < 0) continue;
-          const sh = shiftById.get(a.shift_id);
-          if (!sh) continue;
-          if (slice.sector) {
-            const empSector = c.answers.employees_config?.[a.employee_id]?.sector;
-            const shiftSector = sh.sector || empSector || '';
-            if (shiftSector.toLocaleLowerCase('pt-BR') !== slice.sector.toLocaleLowerCase('pt-BR')) continue;
-          }
-          if (!shiftCoversSliceOnDay(sh, shiftDay, day, slice.startMin, slice.endMin)) continue;
-          const v = model.variables[candKey];
-          if (v) v[pKey] = 1;
-        }
-      }
-    }
-  }
-
-  // Restrições RÍGIDAS da CLT: 11h interjornada + 35h DSR (Súmula 110 TST) + virada de semana
-  let pair = 0;
-  let dsrPair = 0;
-  const unitRules = c.answers.unit_rules;
-  const unitInterjourneyHours =
-    unitRules?.min_interjourney_hours ?? unitRules?.scale_5x2?.interjourney.min_hours ?? 0;
-  const restBy = new Map(
-    employees.map((e) => [
-      e.id,
-      Math.max(employeeEffectiveLimits(e.id, dates, c, weekIndex).minRestMinutes, unitInterjourneyHours * 60),
-    ]),
-  );
-  const candidatesByEmpDate = new Map<string, string[]>();
-  for (const [k, a] of entries) {
-    const mapKey = `${a.employee_id}_${a.date}`;
-    const list = candidatesByEmpDate.get(mapKey) || [];
-    list.push(k);
-    candidatesByEmpDate.set(mapKey, list);
-  }
-  for (let i = 0; i < entries.length; i++) {
-    for (let j = i + 1; j < entries.length; j++) {
-      const first = entries[i];
-      const second = entries[j];
-      if (!first || !second) continue;
-      const [ki, a] = first;
-      const [kj, b] = second;
-      if (a.employee_id !== b.employee_id || a.date === b.date) continue;
-      const [earlierKey, earlier, laterKey, later] =
-        Date.parse(a.starts_at) <= Date.parse(b.starts_at) ? [ki, a, kj, b] : [kj, b, ki, a];
-      const gap = (Date.parse(later.starts_at) - Date.parse(earlier.ends_at)) / 60000;
-      if (gap < (restBy.get(earlier.employee_id) ?? c.rules.rest)) {
-        const k = `rest_${pair++}`;
-        model.constraints[k] = { max: 1 };
-        const vi = model.variables[earlierKey];
-        const vj = model.variables[laterKey];
-        if (vi) vi[k] = 1;
-        if (vj) vj[k] = 1;
-      }
-      const dayDiff = Math.round(
-        (Date.parse(`${later.date}T12:00:00Z`) - Date.parse(`${earlier.date}T12:00:00Z`)) / 86_400_000,
-      );
-      if (dayDiff === 2 && gap < 2100) {
-        const midDate = format(addDays(parseISO(earlier.date), 1), 'yyyy-MM-dd');
-        const midKeys = candidatesByEmpDate.get(`${earlier.employee_id}_${midDate}`) || [];
-        const k = `dsr35_${dsrPair++}`;
-        model.constraints[k] = { max: 1 };
-        const vi = model.variables[earlierKey];
-        const vj = model.variables[laterKey];
-        if (vi) vi[k] = 1;
-        if (vj) vj[k] = 1;
-        for (const mk of midKeys) {
-          const vm = model.variables[mk];
-          if (vm) vm[k] = -1;
-        }
-      }
-    }
-  }
-
-  // Regras de bloqueio da unidade (soft penalty no modo melhor esforço caso conflitem com falta de equipe)
-  if (unitRules) {
-    const ruleKeys = (id: string, date: string, only?: (a: PlanAssignment) => boolean) =>
-      (candidatesByEmpDate.get(`${id}_${date}`) || []).filter((k) => {
-        const a = candidates.get(k);
-        return Boolean(a && (!only || only(a)));
-      });
-    const inForce = (m: { valid_from?: string | undefined; valid_until?: string | undefined }, d: string) =>
-      (!m.valid_from || m.valid_from <= d) && (!m.valid_until || m.valid_until >= d);
-    let ur = 0;
-    const link = (keys: string[], coef: number, k: string) => {
-      for (const key of keys) {
-        const v = model.variables[key];
-        if (v) v[k] = (v[k] || 0) + coef;
-      }
-    };
-    dates.forEach((date, d) => {
-      if (!c.answers.operating_days.includes(d)) return;
-      for (const g of unitRules.never_off_together.filter((x) => x.severity === 'block' && inForce(x, date))) {
-        const k = `ur_${ur++}`;
-        model.constraints[k] = { min: 1 };
-        model.variables[`short_${k}`] = { [k]: 1, score: -2500 };
-        for (const id of g.employee_ids) link(ruleKeys(id, date), 1, k);
-      }
-      for (const g of unitRules.min_present.filter((x) => x.severity === 'block' && inForce(x, date))) {
-        const k = `ur_${ur++}`;
-        model.constraints[k] = { min: g.minimum };
-        model.variables[`short_${k}`] = { [k]: 1, score: -2500 };
-        for (const id of g.employee_ids) link(ruleKeys(id, date), 1, k);
-      }
-      for (const g of unitRules.cover_for.filter((x) => x.severity === 'block' && inForce(x, date))) {
-        const [a, b] = g.employee_ids;
-        const covers = (x: PlanAssignment) => assignmentCovers(x, g.cover_start, g.cover_end, c.timezone);
-        const k0 = `ur_${ur++}`;
-        model.constraints[k0] = { min: 1 };
-        model.variables[`short_${k0}`] = { [k0]: 1, score: -2500 };
-        link(ruleKeys(a, date), 1, k0);
-        link(ruleKeys(b, date), 1, k0);
-        for (const [who, other] of [
-          [a, b],
-          [b, a],
-        ] as const) {
-          const k = `ur_${ur++}`;
-          model.constraints[k] = { max: 0 };
-          link(ruleKeys(who, date, (x) => !covers(x)), 1, k);
-          link(ruleKeys(other, date), -1, k);
-        }
-      }
-    });
-  }
-
-  // Janelas móveis de sequência máxima consecutiva (CLT)
-  for (const e of employees) {
-    const maxStreak = employeeEffectiveLimits(e.id, dates, c, weekIndex).maxStreak;
-    const win = maxStreak + 1;
-    for (let start = -maxStreak; start <= 6; start++) {
-      const key = `rolling_${e.id}_${start}`;
-      const left = format(addDays(parseISO(monday), start), 'yyyy-MM-dd');
-      const right = format(addDays(parseISO(monday), start + win), 'yyyy-MM-dd');
-      const known = new Set(
-        c.existing
-          .filter((s) => s.employee_id === e.id && s.status !== 'cancelled')
-          .map((s) => formatInTimeZone(s.starts_at, c.timezone, 'yyyy-MM-dd'))
-          .filter((d) => d >= left && d < right),
-      ).size;
-      model.constraints[key] = { max: Math.max(0, maxStreak - known) };
-      for (const [k, a] of entries) {
-        if (a.employee_id === e.id && a.date >= left && a.date < right) {
-          const v = model.variables[k];
-          if (v) v[key] = 1;
-        }
-      }
-    }
-  }
-
-  const raw = solver.Solve(model);
-  const solved = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const rows = entries.filter(([key]) => Number(solved[key]) > 0.5).map(([, a]) => a);
-  return analyzePlan(rows, monday, c, weekIndex);
+  return generatePlanAllowingCoverageShortfall(monday, c, variation, weekIndex);
 }
 
 /**
@@ -1131,7 +783,7 @@ export function optimizeScaleStrategically(
     tradeoffs: string[],
   ) => {
     const uncovered = collectUncoveredSlots(planResult, ctx);
-    const meetsOperation = uncovered.length === 0 && planResult.coverage_percent === 100;
+    const meetsOperation = uncovered.length === 0 && planResult.coverage_percent === 100 && planResult.issues.length === 0 && !(planResult.warnings ?? []).some(w => w.severity === 'block');
     const explanation = explainPlanDistribution(planResult, ctx, dates, changes);
     const totalMissingSlots = uncovered.reduce((acc, u) => acc + u.missing, 0);
     const avgWorkdays = Math.max(1, baseTeamEstimate.workdaysPerEmployee || 5);
@@ -1433,7 +1085,7 @@ export function optimizeScaleStrategically(
         4,
         'Máximo aproveitamento sem contratar (equipe exclusiva)',
         `0 contratações · ${bestAttempt.plan.coverage_percent}% coberto`,
-        `Utiliza exclusivamente os ${activeEmps.length} colaborador(es) cadastrado(s), respeitando 100% da CLT, para atingir a maior cobertura matematicamente possível (${bestAttempt.plan.coverage_percent}%).`,
+        `Utiliza exclusivamente os ${activeEmps.length} colaborador(es) cadastrado(s), aplicando as restrições de planejamento, para buscar a cobertura disponível (${bestAttempt.plan.coverage_percent}%).`,
         bestAttempt.ctx,
         bestAttempt.plan,
         {
@@ -1474,7 +1126,7 @@ export function optimizeScaleStrategically(
         restModeSwitchedToVariable: false,
         shiftsRebuilt: false,
         coverageBestEffort: true,
-        highlights: ['Mantém conformidade integral com a CLT usando apenas a equipe atual.'],
+        highlights: ['Mantém as restrições obrigatórias de planejamento usando apenas a equipe atual.'],
       },
       [],
     );

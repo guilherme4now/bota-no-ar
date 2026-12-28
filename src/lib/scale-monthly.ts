@@ -5,8 +5,7 @@ import { sundayRuleFindings } from './scale-unit-rules';
  */
 
 import { addDays, format, parseISO, startOfMonth, endOfMonth, startOfWeek, isSameMonth } from 'date-fns';
-import { generatePlan } from './scale-generator';
-import { generateBestEffortPlan } from './scale-strategy';
+import { generatePlanWithCoverageFallback } from './scale-generator';
 import { analyzePlan, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
 import { auditUnionCompliance, type EmployeeContractRegime, type UnionAuditReport } from './scale-union-compliance';
 
@@ -31,7 +30,7 @@ export interface MonthlyPlanResult {
   /** Alertas legais e avisos operacionais das regras da unidade (não impedem publicar). */
   warnings: { severity: 'legal' | 'operational' | 'block'; source: string; message: string }[];
   unionAudit: UnionAuditReport;
-  /** True quando ao menos uma semana usou distribuição melhor-esforço (100% CLT, sem contratações) porque a cobertura mínima estrita não fechava. */
+  /** True quando ao menos uma semana tem déficit de cobertura após a tentativa com as mesmas restrições de jornada. */
   usedBestEffortFallback?: boolean;
 }
 
@@ -228,25 +227,14 @@ export function generateMonthlyPlan(
 
     let summary: PlanResult | null = null;
     let lastError: unknown = null;
-    // Tenta até 3 variações caso uma semana colida com a borda da semana anterior
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        summary = generatePlan(monday, chainedContext, (variation + i + attempt * 3) % 20, i);
-        break;
-      } catch (e) {
-        lastError = e;
-      }
-    }
-
-    // Se a cobertura mínima estrita não fecha com a equipe atual, gera automaticamente
-    // a melhor escala visual possível 100% CLT (sem contratações) em vez de deixar a semana toda em "Folga".
-    if (!summary) {
-      try {
-        summary = generateBestEffortPlan(monday, chainedContext, (variation + i) % 20, i);
-        usedBestEffortFallback = true;
-      } catch (fallbackErr) {
-        lastError = lastError ?? fallbackErr;
-      }
+    // Exactly the weekly server engine: one strict attempt, then at most one
+    // coverage-only fallback. Changing the objective's tie-breaker three times
+    // does not resolve impossible minimum coverage; no workday rule is relaxed.
+    try {
+      summary = generatePlanWithCoverageFallback(monday, chainedContext, (variation + i) % 20, i);
+      if ((summary.coverage_issues?.length ?? 0) > 0) usedBestEffortFallback = true;
+    } catch (error) {
+      lastError = error;
     }
 
     if (summary) {
