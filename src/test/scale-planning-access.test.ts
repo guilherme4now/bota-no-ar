@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import type {SupabaseClient} from '@supabase/supabase-js';
-import {handleScalePlanning} from '../server/edge/shared/scale-planning-api';
+import {handleScalePlanning,scaleCommitFailure} from '../server/edge/shared/scale-planning-api';
 const id='11111111-1111-4111-8111-111111111111';
 describe('Planning access and explicit consent',()=>{
  it('requires confirmation before changing special dates',async()=>{const client={rpc:async()=>({data:true}),from:()=>{throw new Error('Must not write');}} as unknown as SupabaseClient;const r=await handleScalePlanning(new Request('https://app.test/scale/planning',{method:'POST',body:JSON.stringify({company_id:id,unit_id:id,action:'special_dates',confirmed:false,special_dates:[]})}),client,id);expect(r.status).toBe(400);expect((await r.json()).error).toBe('Confirme a ação antes de salvar ou publicar.');});
@@ -21,3 +21,10 @@ describe('Planning access and explicit consent',()=>{
   }
  });
 });
+
+ it('explica a falha de salvamento parcial sem expor mensagens internas',()=>{
+  expect(scaleCommitFailure({code:'PGRST202',message:'private details'},false,'2026-12-14')).toContain('atualização do Supabase');
+  const partial=scaleCommitFailure({code:'P0001',message:'private details'},false,'2026-12-14');
+  expect(partial).toContain('16 a 20/12/2026');
+  expect(partial).not.toContain('private details');
+ });

@@ -7,6 +7,7 @@ import { savedMonthResults, SCALE_RESULTS_START } from '../lib/scale-saved-resul
 import { handleScalePlanning } from '../server/edge/shared/scale-planning-api';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import ScaleSavedResults from '../legacy/ScaleSavedResults';
+import { apiFetch } from '../legacy/lib/api';
 import { workspaceAreas } from '../lib/module-destinations';
 import { searchWorkspace } from '../lib/workspace-search';
 
@@ -58,6 +59,18 @@ describe('Resultados mensais já salvos', () => {
     fireEvent.click(screen.getByLabelText('Somente publicadas'));
     expect(screen.getAllByText('08:00–17:24')).toHaveLength(1);
     expect(screen.getAllByText('Proposta oculta')).toHaveLength(7);
+    client.clear();
+  });
+  it('permite notificar a escala salva somente após confirmação e usa o período recortado',async()=>{
+    const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
+    client.setQueryData(['scale-results','company','unit','2026-12'],[saved('2026-12-14','published',2,'2026-12-16')]);
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({data:{message:'Escala enviada para 1 colaborador.'}})));
+    render(<QueryClientProvider client={client}><ScaleSavedResults companyId="company" unitId="unit" timezone="America/Sao_Paulo" initialMonth="2026-12" onPlan={vi.fn()}/></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button',{name:'Notificar equipe no WhatsApp'}));
+    expect(vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button',{name:'Confirmar envio pelo WhatsApp'}));
+    expect(await screen.findByText('Escala enviada para 1 colaborador.')).toBeTruthy();
+    expect(apiFetch).toHaveBeenCalledWith('/scale/notify-published',expect.objectContaining({method:'POST',body:JSON.stringify({company_id:'company',unit_id:'unit',period_start:'2026-12-16',period_end:'2026-12-31',confirmed:true,pending_only:false})}));
     client.clear();
   });
   it('consulta histórico do mês sem exigir configuração atual e permite apenas gestores', async () => {

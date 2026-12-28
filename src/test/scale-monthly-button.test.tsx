@@ -88,6 +88,61 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(openResults).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/));
     client.clear();
   }, 30_000);
+  it('notifica somente depois de confirmar todas as semanas e mantém a publicação se o envio falhar', async () => {
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
+    const client = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
+    client.setQueryData(['scale-planning','company-test','unit-test'],{context,plans:[]});
+    const order:string[]=[];
+    const published=vi.fn();
+    vi.mocked(apiFetch).mockImplementation(async (url,init)=>{
+      if(init?.method==='POST'){
+        const body=JSON.parse(String(init.body));
+        if(url==='/scale/notify-published'){
+          expect(body.confirmed).toBe(true);
+          expect(body.pending_only).toBe(false);
+          order.push('notify');
+          return new Response(JSON.stringify({error:'Conecte o WhatsApp'}),{status:400});
+        }
+        order.push(body.action);
+        return new Response(JSON.stringify({data:{}}));
+      }
+      return new Response(JSON.stringify({data:{context,plans:[]}}));
+    });
+    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={published}/></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button',{name:/Gerar Escala 5x2 de/}));
+    fireEvent.click(await screen.findByRole('button',{name:'Publicar Escala'}));
+    expect(order).toEqual([]);
+    fireEvent.click(screen.getByRole('button',{name:'Publicar e notificar equipe'}));
+    expect(await screen.findByText(/Escala publicada. Envio ao WhatsApp não confirmado: Conecte o WhatsApp/)).toBeTruthy();
+    expect(order.at(-1)).toBe('notify');
+    expect(order.slice(0,-1).length).toBeGreaterThan(0);
+    expect(order.slice(0,-1).every(action=>action==='publish')).toBe(true);
+    expect(screen.getByText('Escala publicada com sucesso')).toBeTruthy();
+    expect(published).toHaveBeenCalledTimes(1);
+    client.clear();
+  }, 30_000);
+  it('não notifica se a publicação falhar e identifica a semana recusada', async () => {
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
+    const client = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
+    client.setQueryData(['scale-planning','company-test','unit-test'],{context,plans:[]});
+    const published=vi.fn();
+    const posts:string[]=[];
+    vi.mocked(apiFetch).mockImplementation(async (url,init)=>{
+      if(init?.method==='POST'){
+        posts.push(url);
+        return new Response(JSON.stringify({error:'Banco recusou a operação'}),{status:400});
+      }
+      return new Response(JSON.stringify({data:{context,plans:[]}}));
+    });
+    render(<QueryClientProvider client={client}><ScalePlanningTab companyId="company-test" unitId="unit-test" onPublished={published}/></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button',{name:/Gerar Escala 5x2 de/}));
+    fireEvent.click(await screen.findByRole('button',{name:'Publicar Escala'}));
+    fireEvent.click(screen.getByRole('button',{name:'Publicar e notificar equipe'}));
+    expect((await screen.findAllByText(/Semana de .*Banco recusou a operação/)).length).toBeGreaterThan(0);
+    expect(posts).toEqual(['/scale/planning']);
+    expect(published).not.toHaveBeenCalled();
+    client.clear();
+  }, 30_000);
   it('does not publish when the manager leaves before confirming publication', async () => {
     const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
