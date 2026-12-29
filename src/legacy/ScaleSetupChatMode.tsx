@@ -747,8 +747,8 @@ export default function ScaleSetupChatMode({
               </span>
             </div>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={onSwitchToVisual}>
-            Ajustar nos Cards
+          <Button type="button" variant="outline" size="sm" disabled={saving || creatingTeam} onClick={onSwitchToVisual}>
+            Editar horários e detalhes
           </Button>
         </div>
 
@@ -1016,3 +1016,4 @@ export default function ScaleSetupChatMode({
     </div>
   );
 }
+

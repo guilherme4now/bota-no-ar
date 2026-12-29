@@ -112,7 +112,7 @@ function formatHoursMinutes(totalMinutes: number): string {
   return m > 0 ? `${h}h ${String(m).padStart(2, '0')}min` : `${h}h`;
 }
 
-function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
+export function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
   const schedule = resolveOperatingSchedule(a);
   const stats = computeOperatingScheduleStats(schedule);
   const [showDayDetails, setShowDayDetails] = useState(false);
@@ -365,7 +365,7 @@ function OperatingScheduleEditor({ answers: a, onChange }: { answers: SetupAnswe
   );
 }
 
-function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
+export function SectorSchedulesPanel({ answers: a, onChange, allowGenerate = true }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void; allowGenerate?: boolean }) {
   const [editingSector, setEditingSector] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
 
@@ -457,14 +457,14 @@ function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers;
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <span className="text-xs font-semibold text-foreground block">
-            Funcionamento por setor & geração automática de turnos
-            <HelpTip text="Por padrão cada setor herda o horário da unidade. Personalize apenas os setores que abrem em horários diferentes (ex.: Cozinha às 05h) e clique em 'Gerar turnos' para criar e vincular automaticamente." />
+            {allowGenerate ? "Funcionamento por setor & geração automática de turnos" : "Horários por setor"}
+            <HelpTip text={allowGenerate ? "Cada setor herda o horário da unidade. Personalize e gere turnos se necessário." : "Cada setor herda o horário da unidade. Personalize somente os setores com horário diferente, sem substituir os turnos existentes."} />
           </span>
           <span className="text-[11px] text-muted-foreground">
             Cada setor herda o horário da unidade — personalize só se algum setor abrir diferente.
           </span>
         </div>
-        <Button
+        {allowGenerate && <Button
           type="button"
           size="sm"
           variant="outline"
@@ -472,7 +472,7 @@ function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers;
           onClick={() => generateForSectors(a.sectors)}
         >
           <Sparkles className="h-3.5 w-3.5 mr-1" /> Gerar turnos pelo funcionamento
-        </Button>
+        </Button>}
       </div>
 
       {feedback && (
@@ -564,7 +564,7 @@ function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers;
                   >
                     {isOpen ? 'Fechar horário' : 'Personalizar horário'}
                   </Button>
-                  <Button
+                  {allowGenerate && <Button
                     type="button"
                     size="sm"
                     variant="outline"
@@ -573,7 +573,7 @@ function SectorSchedulesPanel({ answers: a, onChange }: { answers: SetupAnswers;
                     onClick={() => generateForSectors([sector])}
                   >
                     <Sparkles className="h-3 w-3 mr-1" /> Gerar turnos
-                  </Button>
+                  </Button>}
                 </div>
               </div>
 
@@ -912,10 +912,11 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
     });
   }
 
-  function requestApplySegment(segmentId: string) {
+  function requestApplySegment(segmentId: string, synchronize = false) {
     // Só pede confirmação se a unidade já tem equipe vinculada aos setores/turnos atuais;
     // ao criar/configurar uma unidade nova, trocar o segmento aplica imediatamente.
-    if (hasConfiguredSegment && hasLinkedTeam && segmentId !== currentSegment) {
+    if (hasConfiguredSegment && segmentId === currentSegment && !synchronize) return;
+    if (hasConfiguredSegment && (hasLinkedTeam || synchronize)) {
       setPendingSegment(segmentId);
       return;
     }
@@ -1068,7 +1069,7 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
 
         {a.segment && (
           <div className="pt-2">
-            <Button type="button" className="w-full sm:w-auto" onClick={() => requestApplySegment(a.segment)}>
+            <Button type="button" className="w-full sm:w-auto" onClick={() => requestApplySegment(a.segment, true)}>
               <Sparkles className="size-4 mr-2" />
               Sincronizar Sugestões de {getSegmentPreset(a.segment).name} com IA
             </Button>

@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { apiFetch } from './lib/api';
 import ScaleJourneySteps from './ScaleJourneySteps';
 import ScaleCoverageEditor from './ScaleCoverageEditor';
+import ScaleOperationEditor from './ScaleOperationEditor';
 import ScalePlanPreview from './ScalePlanPreview';
 import ScaleSpecialDatesEditor from './ScaleSpecialDatesEditor';
 import { ScaleCctImporter } from './ScaleCctImporter';
@@ -65,6 +66,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [monday, setMonday] = useState(() => mondayForDate(format(addDays(new Date(), 7), 'yyyy-MM-dd')) || SCALE_PLANNING_FIRST_MONDAY);
 
   const [coverage, setCoverage] = useState(false);
+  const [operationEditor, setOperationEditor] = useState(false);
+  const [operationNotice, setOperationNotice] = useState('');
   const [preview, setPreview] = useState<PlanResult | null>(null);
   const [monthlyPreview, setMonthlyPreview] = useState<MonthlyPlanResult | null>(null);
   const [setupVersion, setSetupVersion] = useState(0);
@@ -688,7 +691,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           <p className="text-sm text-muted-foreground">{preview ? (publishedView ? "Escala publicada · somente leitura" : stored ? "Proposta aberta · salve as alterações para atualizar" : "Nova proposta · ainda não salva") : "Escolha o período, gere e revise sua escala."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-        
+        <Button type="button" variant="outline" disabled={busy || applyingStrategy || notifyingTeam} onClick={()=>{setOperationNotice('');setOperationEditor(true);}}><Clock className="size-4"/> Editar horários e setores</Button>
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground">Configurações</summary>
           <div className="flex flex-wrap items-center gap-2 mt-2">
@@ -705,6 +708,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </details>
         </div>
       </header>
+      {operationNotice && <p role="status" className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-primary">{operationNotice}</p>}
       {/* O gerador continua acessível sem apagar uma proposta ao navegar. */}
       <section aria-label="Calcular escala" className="space-y-2 rounded-xl border border-border bg-card p-3">
       <div><h4 className="text-base font-semibold">Calcular escala</h4><p className="text-sm text-muted-foreground">{teamReady && coverageReady ? 'Escolha o período e revise antes de publicar.' : 'Complete a equipe e a cobertura para liberar o cálculo.'}</p></div>
@@ -909,7 +913,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             </details>}
             <div className="flex flex-wrap gap-2">
               {onOpenTeam && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onOpenTeam}>Conferir equipe</Button>}
-              {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>}
+              {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button><Button type="button" variant="ghost" size="sm" disabled={busy || applyingStrategy || notifyingTeam} onClick={()=>{setOperationNotice('');setOperationEditor(true);}}><Clock className="size-4"/> Ajustar horários</Button></>}
             </div>
             {confirmation && <div ref={confirmationAnchor} className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
               <p className="text-sm">{confirmation === 'publish' ? `Publicar a escala para ${activeEmployees.length} colaborador(es)? ${monthlyPreview ? 'As semanas serão confirmadas separadamente, inclusive os dias de transição exibidos abaixo.' : ''} A versão ficará bloqueada para edições.` : 'Salvar a prévia como proposta sem publicar?'}</p>
@@ -1458,6 +1462,17 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         );
       })()}
 
+      {operationEditor && <ScaleOperationEditor companyId={companyId} unitId={unitId} onClose={()=>setOperationEditor(false)} onSaved={async()=>{
+        setBusy(true);
+        setPreview(null);setMonthlyPreview(null);setStored(null);setPreviewContext(null);
+        setCompletion(null);setConfirmation(null);setConfirmations(null);setStrategicReport(null);setSelectedScenarioId(null);setDemo(null);setError('');
+        try {
+          await Promise.all([qc.invalidateQueries({queryKey}),qc.invalidateQueries({queryKey:['scale-setup',companyId,unitId]})]);
+          setOperationNotice('Horários e setores salvos. Confira a cobertura e gere uma nova proposta para o mesmo período.');
+        } finally {
+          setOperationEditor(false);setBusy(false);
+        }
+      }}/>}
       {coverage && (
         <ScaleCoverageEditor
           context={c}

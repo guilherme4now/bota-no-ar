@@ -314,6 +314,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
 
   async function leave() {
     if (saveInFlight.current) return;
+    if (!dirty && initial?.status === "completed" && versionRef.current === initial.version) { onClose(); return; }
     if (await save()) onClose();
   }
 
@@ -352,7 +353,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
           <span className="text-sm font-medium">{mode === 'visual' ? 'Configuração passo a passo' : 'Com a Tina'}</span>
           <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setMode(mode === 'visual' ? 'chat' : 'visual')}>
             {mode === 'visual' ? <MessageCircle className="size-4" /> : <LayoutGrid className="size-4" />}
-            {mode === 'visual' ? 'Conversar com a Tina' : 'Editar detalhes'}
+            {mode === 'visual' ? 'Conversar com a Tina' : 'Editar manualmente'}
           </Button>
         </div>
         <span role="status" className="text-xs text-muted-foreground">
@@ -374,7 +375,11 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
             employees={employees}
             saving={saving}
             onChange={change}
-            onSaveNow={(a, st, conf) => save(a, st, Boolean(conf))}
+            onSaveNow={async (a, st, conf) => {
+              const saved = await save(a, st, Boolean(conf));
+              if (saved) setStep(Math.max(0, Math.min(st, 4)));
+              return saved;
+            }}
             onCreateEmployees={createEmployeesBatch}
             onOpenCrmModal={() => setCrm(true)}
             onSwitchToVisual={() => setMode('visual')}
