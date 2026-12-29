@@ -94,7 +94,7 @@ describe('Edição direta da operação',()=>{
   it('não substitui os horários ao clicar no segmento atual e exige confirmação ao sincronizar sugestões',()=>{
     const onChange=vi.fn();
     render(<ScaleSetupFields step={0} answers={{...setup.answers, segment:'geral'}} employees={[]} onChange={onChange} onCrm={vi.fn()} onPreference={vi.fn()}/>);
-    const current=screen.getByText(BUSINESS_SEGMENTS.geral!.name,{exact:true});
+    const current=screen.getByText(BUSINESS_SEGMENTS['geral']!.name,{exact:true});
     fireEvent.click(current);
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button',{name:/Sincronizar Sugestões/}));
