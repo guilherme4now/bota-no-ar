@@ -936,7 +936,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           {!publishedView && !busy && !stalePreview && !strategyNeedsApply && missingDates.length===0 && reusedPublishedWeeks===0 && activeCtx.answers.model==='5x2' && activeCtx.answers.weekly_minutes===2520 && <ScaleHourSuggestions
             key={setupVersion+":"+fingerprint(preview.assignments)}
             context={activeCtx} assignments={preview.assignments}
-            dates={monthlyPreview?monthlyPreview.dates:weekDates(monday).filter(d=>isPlanningDate(d,SCALE_PLANNING_START))}
+            dates={(monthlyPreview?monthlyPreview.mondays.flatMap(weekDates):weekDates(monday)).filter(d=>isPlanningDate(d,SCALE_PLANNING_START))}
             onReview={suggestion=>{setOperationNotice('');setHourSuggestion(suggestion);setOperationEditor(true);}}
           />}
           <ScalePlanPreview
@@ -1550,3 +1550,4 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     </section>
   );
 }
+
