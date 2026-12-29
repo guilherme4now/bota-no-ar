@@ -157,7 +157,7 @@ export function buildAccountingSummaryCsv(rows: AccountingSummaryRow[], periodLa
   );
 
   const note =
-    'OBSERVACAO;Apuracao de jornada prevista (Escala 5x2). Nao substitui registro de ponto eletronico (Portaria 671/2021 MTP) nem folha de pagamento/eSocial. Conferir CCT aplicavel.';
+    'OBSERVACAO;Estimativa de jornada prevista (Escala 5x2). Intervalos posicionados por estimativa; conferir trabalho que atravessa a meia-noite e semanas de transicao. Nao substitui registro de ponto eletronico (Portaria 671/2021 MTP) nem folha de pagamento/eSocial. Conferir CCT aplicavel.';
 
   return `\uFEFF${[header, ...lines, '', note].join('\r\n')}`;
 }

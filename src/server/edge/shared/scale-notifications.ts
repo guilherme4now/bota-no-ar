@@ -165,7 +165,7 @@ export async function handleNotifyPublishedScale(
         .maybeSingle(),
       client
         .from('scale_shifts')
-        .select('id,employee_id,starts_at,ends_at,break_minutes,status')
+        .select('id,employee_id,starts_at,ends_at,break_minutes,status',{count:'exact'})
         .eq('company_id', companyId)
         .eq('unit_id', unitId)
         .eq('status', 'published')
@@ -174,7 +174,7 @@ export async function handleNotifyPublishedScale(
         .order('starts_at'),
       client
         .from('scale_employees')
-        .select('id,display_name,phone,active,scale_crm_records(notes,deleted_at)')
+        .select('id,display_name,phone,active,scale_crm_records(notes,deleted_at)',{count:'exact'})
         .eq('company_id', companyId)
         .eq('unit_id', unitId),
       adminClient.from('scale_employees').select('id,phone,active').eq('company_id', companyId).eq('active', true).limit(1000),
@@ -191,6 +191,9 @@ export async function handleNotifyPublishedScale(
     if (phoneDirectory.error || !Array.isArray(phoneDirectory.data) || phoneDirectory.data.length >= 1000) return json({ error: 'Não foi possível verificar telefones únicos da equipe. Nenhuma mensagem foi enviada.' }, 503);
     if (shiftsRes.error || employeesRes.error) return json({ error: 'Não foi possível consultar a escala ou equipe.' }, 503);
     const publishedShifts = shiftsRes.data || [];
+    if ((shiftsRes.count!=null&&shiftsRes.count!==publishedShifts.length)||publishedShifts.length>=1000||(employeesRes.count!=null&&employeesRes.count!==(employeesRes.data||[]).length)||(employeesRes.data||[]).length>=1000) {
+      return json({error:'A consulta retornou uma escala ou equipe incompleta. Divida o período e tente novamente. Nenhuma mensagem foi enviada.'},503);
+    }
     if (publishedShifts.length === 0) {
       return json(
         { error: 'Nenhum turno publicado encontrado neste período. Publique a escala antes de notificar.' },
@@ -208,8 +211,8 @@ export async function handleNotifyPublishedScale(
 
     const confirmedShifts = new Set<string>();
     if (pendingOnly) {
-      const existing = await client.from('scale_shift_confirmations').select('shift_id,employee_id,response').eq('company_id', companyId).eq('unit_id', unitId).eq('response', 'confirmed').in('shift_id', publishedShifts.map(s => s.id));
-      if (existing.error || !Array.isArray(existing.data)) return json({ error: 'Não consegui conferir confirmações. Nenhum lembrete enviado.' }, 503);
+      const existing = await client.from('scale_shift_confirmations').select('shift_id,employee_id,response',{count:'exact'}).eq('company_id', companyId).eq('unit_id', unitId).eq('response', 'confirmed').in('shift_id', publishedShifts.map(s => s.id));
+      if (existing.error || !Array.isArray(existing.data) || existing.data.length>=1000 || (existing.count!=null&&existing.count!==existing.data.length)) return json({ error: 'Não consegui conferir confirmações. Nenhum lembrete enviado.' }, 503);
       for (const row of existing.data) confirmedShifts.add(row.employee_id + ':' + row.shift_id);
     }
     const sender =
@@ -276,7 +279,7 @@ export async function handleNotifyPublishedScale(
         skipped_confirmed: alreadyConfirmed,
         message:
           (sentCount > 0
-            ? `${pendingOnly ? 'Lembrete' : 'Escala'} enviado no WhatsApp para ${sentCount} colaborador(es).`
+            ? `${pendingOnly ? 'Lembrete' : 'Escala'} aceito para envio pelo WhatsApp para ${sentCount} colaborador(es). A entrega ainda depende do provedor e da confirmação do colaborador.`
             : 'Nenhuma mensagem enviada.') +
           (pendingOnly && alreadyConfirmed ? ` ${alreadyConfirmed} colaborador(es) já confirmaram todos os turnos.` : '') +
           (skippedNoPhone.length ? ` Sem WhatsApp válido no CRM: ${skippedNoPhone.join(', ')}.` : '') +

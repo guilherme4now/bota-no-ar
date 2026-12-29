@@ -17,7 +17,7 @@ async function readShiftWindow(client:SupabaseClient,companyId:string,unitId:str
  const rows:PlanningContext['existing']=[];
  const pageSize=500;
  for(let offset=0;;offset+=pageSize){
-  const result=await client.from('scale_shifts').select('employee_id,starts_at,ends_at,break_minutes,status',{count:'exact'}).eq('unit_id',unitId).eq('company_id',companyId).neq('status','cancelled').gte('ends_at',from).lte('starts_at',to).order('id',{ascending:true}).range(offset,offset+pageSize-1);
+  const result=await client.from('scale_shifts').select('employee_id,starts_at,ends_at,break_minutes,status,sector_name',{count:'exact'}).eq('unit_id',unitId).eq('company_id',companyId).neq('status','cancelled').gte('ends_at',from).lte('starts_at',to).order('id',{ascending:true}).range(offset,offset+pageSize-1);
   if(result.error||!Array.isArray(result.data))throw new Error('Não foi possível verificar todos os turnos existentes.');
   rows.push(...result.data);
   if(result.count!=null&&rows.length>=result.count)return rows;

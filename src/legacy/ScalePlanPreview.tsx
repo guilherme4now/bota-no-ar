@@ -49,6 +49,9 @@ export interface ScalePlanPreviewProps {
   context: PlanningContext;
   monday: string;
   locked: boolean;
+  lockedDates?: string[];
+  unknownDates?: string[];
+  printEnabled?: boolean;
   published: boolean;
   datesOverride?: string[] | undefined;
   isMonthly?: boolean;
@@ -64,6 +67,9 @@ export default function ScalePlanPreview({
   context: c,
   monday,
   locked,
+  lockedDates=[],
+  unknownDates=[],
+  printEnabled=true,
   published,
   datesOverride,
   isMonthly = false,
@@ -74,6 +80,8 @@ export default function ScalePlanPreview({
   exportActions,
 }: ScalePlanPreviewProps) {
   const rawDates = datesOverride && datesOverride.length > 0 ? datesOverride : weekDates(monday);
+  const knownDates=rawDates.filter(date=>!unknownDates.includes(date));
+  const batchLocked=locked||lockedDates.length>0||unknownDates.length>0;
   const [selectedSector, setSelectedSector] = useState('all');
   const [selectedShiftId, setSelectedShiftId] = useState('all');
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
@@ -102,7 +110,7 @@ export default function ScalePlanPreview({
   }, [summary.assignments]);
 
   const specialDateSet = new Set([
-    ...(c.answers.special_dates || []).map(d => d.date),
+    ...(c.answers.special_dates || []).filter(d=>d.scope!=='empresa'&&d.scope!=='comemorativa').map(d => d.date),
     ...[...new Set(rawDates.map(date => Number(date.slice(0, 4))))].flatMap(year => getNationalHolidaysBR(year).map(h => h.date)),
   ]);
   const dates = rawDates.filter((d) => {
@@ -191,7 +199,7 @@ export default function ScalePlanPreview({
   const includeNightExtension = c.answers.union_cct?.apply_night_extension_sumula_60 === true;
   const unionAudit = auditUnionCompliance(
     summary.assignments.filter(a => rawDates.includes(a.date)),
-    rawDates,
+    knownDates,
     allEmployees,
     employeeRegimes,
     c.rules,
@@ -240,13 +248,13 @@ export default function ScalePlanPreview({
     const shift = vis?.shift;
     const unavailable = Boolean(vacation) || absence;
     const conflict = Boolean(a) && unavailable;
-    const disabled = locked || published || (!a && unavailable);
-    const offLabel = vacation ? 'Férias' : absence ? 'Ausência aprovada' : isClosedDay(date) ? 'Unidade fechada' : 'Folga';
+    const disabled = locked || published || lockedDates.includes(date) || unknownDates.includes(date) || (!a && unavailable);
+    const offLabel = unknownDates.includes(date) ? 'Sem cálculo' : vacation ? 'Férias' : absence ? 'Ausência aprovada' : isClosedDay(date) ? 'Unidade fechada' : 'Folga';
     const hours = a ? `${formatInTimeZone(a.starts_at, c.timezone, 'HH:mm')}–${formatInTimeZone(a.ends_at, c.timezone, 'HH:mm')}` : '';
     const label = a ? shift?.name || 'Turno não cadastrado' : offLabel;
     return (
       <div className="scale-calendar-cell-wrap">
-        <div className={cn('scale-calendar-cell', a ? (vis?.cell || 'bg-primary/10 border-primary/30 text-primary') : unavailable ? 'scale-calendar-unavailable' : 'scale-calendar-off', conflict && 'scale-calendar-conflict', !disabled && 'scale-calendar-editable')} data-cell-state={conflict ? 'conflict' : a ? 'shift' : vacation ? 'vacation' : absence ? 'absence' : 'off'}>
+        <div className={cn('scale-calendar-cell', a ? (vis?.cell || 'bg-primary/10 border-primary/30 text-primary') : unavailable ? 'scale-calendar-unavailable' : 'scale-calendar-off', conflict && 'scale-calendar-conflict', !disabled && 'scale-calendar-editable')} data-cell-state={conflict ? 'conflict' : a ? 'shift' : vacation ? 'vacation' : absence ? 'absence' : unknownDates.includes(date) ? 'unknown' : 'off'}>
           <div className="scale-calendar-card-content" aria-hidden="true">
             <span className="scale-calendar-card-heading">
               {a ? <span className={cn('scale-calendar-dot', vis?.dot || 'bg-primary')} /> : unavailable ? <CalendarDays className="size-3.5 shrink-0"/> : <Coffee className="size-3.5 shrink-0"/>}
@@ -293,14 +301,14 @@ export default function ScalePlanPreview({
     let vacationDays = 0;
     let absenceDays = 0;
     let sundaysWorked = 0;
-    for (const d of rawDates) {
+    for (const d of knownDates) {
       if (!workedDateSet.has(d)) {
         if (vacationOnDate(c.vacations || [], empId, d)) vacationDays++;
         else if (approvedFullDayOff(c, empId, d)) absenceDays++;
       }
       if (workedDateSet.has(d) && new Date(`${d}T12:00:00`).getDay() === 0) sundaysWorked++;
     }
-    const offDays = Math.max(0, rawDates.length - workedDays - vacationDays - absenceDays);
+    const offDays = Math.max(0, knownDates.length - workedDays - vacationDays - absenceDays);
     const ot = overtimeReport[empId];
     const workedHours = ot ? Math.round((ot.totalWorkedMinutes / 60) * 10) / 10 : 0;
     return { workedDays, offDays, vacationDays, absenceDays, sundaysWorked, workedHours };
@@ -319,6 +327,7 @@ export default function ScalePlanPreview({
         const a = assignmentIndex.get(emp.id)?.get(d);
         const absent = approvedFullDayOff(c, emp.id, d);
         if (a && (vac || absent)) return `• ${dayLabel}: CONFLITO — turno e ${vac ? 'férias' : 'ausência aprovada'}. Confirme com o gestor.`;
+        if (unknownDates.includes(d)) return `• ${dayLabel}: Sem cálculo — consulte o gestor`;
         if (vac) return `• ${dayLabel}: Férias`;
         if (!a) return `• ${dayLabel}: ${approvedFullDayOff(c, emp.id, d) ? 'Ausência aprovada' : 'Folga'}`;
         const sh = c.answers.shifts.find((s) => s.id === a.shift_id);
@@ -347,7 +356,7 @@ export default function ScalePlanPreview({
       const wkDates = weekDates(wkMonday);
       const daysToCheck = wkDates
         .map((dt, day) => ({ dt, day }))
-        .filter(({ dt, day }) => rawDateSet.has(dt) && c.answers.operating_days.includes(day) && !closedDate(c.answers, dt))
+        .filter(({ dt, day }) => rawDateSet.has(dt) && !unknownDates.includes(dt) && c.answers.operating_days.includes(day) && !closedDate(c.answers, dt))
         .map(({ day }) => day);
       if (daysToCheck.length > 0) {
         const deficits = evaluatePeriodDemands(c.answers, allEmployees, {
@@ -355,6 +364,7 @@ export default function ScalePlanPreview({
           dates: wkDates,
           timezone: c.timezone,
           daysToCheck,
+          existing:c.existing.filter(s=>s.status!=='cancelled'&&formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')<wkMonday),
         });
         for (const d of deficits) periodDemandIssues.push(d.message);
       }
@@ -365,14 +375,14 @@ export default function ScalePlanPreview({
   const otherIssues=displayIssues.filter(issue=>!coveredGapMessages.has(issue));
   const distributionExplanation = explainPlanDistribution(summary, c, rawDates, strategicChanges, unionAudit);
   const filteredEmployeeIds = new Set(employees.map((e) => e.id));
-  const employeeSheets = buildEmployeeScheduleSheets(summary.assignments, dates, c).filter((s) =>
+  const employeeSheets = buildEmployeeScheduleSheets(summary.assignments, dates.filter(date=>!unknownDates.includes(date)), c).filter((s) =>
     filteredEmployeeIds.has(s.employeeId),
   );
 
   // Only move a surplus assignment within the same week. Never remove another
   // minimum coverage slot, add workdays, or apply a suggestion automatically.
   const gapSuggestions = useMemo(() => {
-    if (!gapTarget || locked || published) return [];
+    if (!gapTarget || batchLocked || published) return [];
     const {date, shiftId} = gapTarget;
     const shift = c.answers.shifts.find(sh => sh.id === shiftId);
     const target = summary.coverage.find(row => row.date === date && row.shift_id === shiftId);
@@ -408,13 +418,16 @@ export default function ScalePlanPreview({
       if(results.length>=5) break;
     }
     return results;
-  }, [gapTarget, locked, published, c, summary]);
+  }, [gapTarget, batchLocked, published, c, summary]);
 
   return (
-    <div className="space-y-4 scale-print-area">
-      <ScalePrintReport summary={summary} context={c} dates={rawDates} title={`Escala 5x2 — ${isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}`} published={published}/>
+    <div className={cn("space-y-4",printEnabled&&"scale-print-area")}>
+      <ScalePrintReport summary={summary} context={c} dates={rawDates} title={`Escala 5x2 — ${isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}`} published={published} unknownDates={unknownDates}/>
 
-      <ScaleResultsOverview summary={summary} context={c} dates={rawDates} label={isMonthly?(monthLabel||'Período mensal'):'Período semanal'} published={published} locked={locked} activeDay={activeDay} teamCount={allEmployees.length}
+      {unknownDates.length>0&&<p role="status" className="rounded-lg border border-destructive/30 p-3 text-sm">Há dias sem cálculo. Não são folgas e não entram nos totais de folgas.</p>}
+      {(c.answers.period_demands?.length??0)>0&&<p className="text-xs text-muted-foreground">A cobertura por horário considera o turno inteiro. A posição dos intervalos não é cadastrada; confirme o revezamento das pausas antes de operar.</p>}
+      <p className="text-xs text-muted-foreground">Horas e adicionais são estimativas da jornada prevista; a posição de pausas e a apuração da folha devem ser conferidas, principalmente nas viradas de mês.</p>
+      <ScaleResultsOverview summary={summary} context={c} dates={rawDates} label={isMonthly?(monthLabel||'Período mensal'):'Período semanal'} published={published} locked={batchLocked} activeDay={activeDay} teamCount={allEmployees.length}
         overtimeHours={unionAudit.totalOvertimeHours} overtime50={unionAudit.totalOvertime50Hours} overtime100={unionAudit.totalOvertime100Hours}
         reviewRequired={!unionAudit.isCompliant||displayIssues.length>0||(summary.warnings??[]).some(w=>w.severity==='block'||w.severity==='legal')}
         auditOpen={showUnionAudit} onToggleAudit={()=>setShowUnionAudit(v=>!v)} onDay={inspectDay} onGap={row=>setGapTarget({date:row.date,shiftId:row.shift_id})} exportActions={exportActions}/>
@@ -746,7 +759,7 @@ export default function ScalePlanPreview({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!locked && allEmployees.length >= 2 && (
+          {!batchLocked && allEmployees.length >= 2 && (
             <Button
               type="button"
               variant="outline"
@@ -850,7 +863,7 @@ export default function ScalePlanPreview({
                       <strong className="block text-sm">{shift?.name || 'Turno'}</strong>
                       <p className="text-xs text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
                       <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
-                      {!locked && !published && <div className="flex flex-wrap gap-1.5">
+                      {!batchLocked && !published && <div className="flex flex-wrap gap-1.5">
                         {lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca com a Tina</Button>}
                         <Button size="sm" variant="outline" onClick={() => { setMobileDate(date); jumpToGrid.current = true; setScheduleView('grid'); }}>Editar na grade</Button>
                       </div>}
@@ -957,7 +970,7 @@ export default function ScalePlanPreview({
                                   {wd.entryTime} → {wd.exitTime}
                                 </span>
                                 <span className="text-muted-foreground">
-                                  Interv.: {wd.breakWindow}
+                                  Interv. estimado: {wd.breakWindow}
                                 </span>
                               </div>
                             </div>
@@ -1194,7 +1207,7 @@ export default function ScalePlanPreview({
                                   : 'bg-destructive/15 text-destructive font-bold',
                               )}
                             >
-                              {!met && !locked && !published ? <button type="button" className="w-full cursor-pointer underline underline-offset-2" aria-label={`Sugerir cobertura para ${sh?.name || 'Turno'} em ${date}`} onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>{shortName} {actual}/{row.minimum}</button> : <span className="block break-words">{shortName} {actual}/{row.minimum}</span>}
+                              {!met && !batchLocked && !published ? <button type="button" className="w-full cursor-pointer underline underline-offset-2" aria-label={`Sugerir cobertura para ${sh?.name || 'Turno'} em ${date}`} onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>{shortName} {actual}/{row.minimum}</button> : <span className="block break-words">{shortName} {actual}/{row.minimum}</span>}
                               {sh && (
                                 <span className="block text-[9px] opacity-80 tabular-nums">
                                   {sh.start}–{sh.end}
@@ -1509,7 +1522,7 @@ export default function ScalePlanPreview({
           {gapSuggestions.map(proposal=><div key={proposal.employeeId+proposal.from} className="rounded-xl border p-3 space-y-2">
             <strong>{c.employees.find(e=>e.id===proposal.employeeId)?.display_name}</strong>
             <p className="text-sm">Mover turno de {format(parseISO(proposal.from),'dd/MM')} para {gapTarget && format(parseISO(gapTarget.date),'dd/MM')}.</p>
-            <Button disabled={locked||published} onClick={()=>{onChange(proposal.rows);setGapTarget(null);}}>Aplicar ao rascunho</Button>
+            <Button disabled={batchLocked||published} onClick={()=>{onChange(proposal.rows);setGapTarget(null);}}>Aplicar ao rascunho</Button>
           </div>)}
         </DialogContent>
       </Dialog>

@@ -1,3 +1,4 @@
+import { addDays, format, parseISO } from 'date-fns';
 import { fromZonedTime } from 'date-fns-tz';
 import { fixedRestDays } from './scale-rest';
 import {
@@ -68,6 +69,7 @@ export interface EvaluatePeriodDemandsOptions {
   timezone?: string | undefined;
   strictShiftLinks?: boolean | undefined;
   daysToCheck?: number[] | undefined;
+  existing?: Array<{employee_id:string;starts_at:string;ends_at:string;sector_name?:string|null}> | undefined;
 }
 
 export function parseTimeMinutes(hhmm: string, allow24 = false): number {
@@ -460,6 +462,20 @@ export function shiftCoversSliceOnDay(
   return false;
 }
 
+const datedSliceCache=new Map<string,[number,number]>();
+/** Actual dated intervals never wrap Sunday backwards into the same Monday. */
+export function intervalCoversDatedSlice(row:{starts_at:string;ends_at:string},date:string,sliceStartMin:number,sliceEndMin:number,timezone:string):boolean {
+ const key=JSON.stringify([date,sliceStartMin,sliceEndMin,timezone]);
+ let bounds=datedSliceCache.get(key);
+ if(!bounds){
+  const at=(minute:number)=>fromZonedTime(`${minute===1440?format(addDays(parseISO(date),1),'yyyy-MM-dd'):date}T${formatTimeMinutes(minute%1440)}:00`,timezone).getTime();
+  bounds=[at(sliceStartMin),at(sliceEndMin)];
+  if(datedSliceCache.size>=4096)datedSliceCache.delete(datedSliceCache.keys().next().value!);
+  datedSliceCache.set(key,bounds);
+ }
+ return Date.parse(row.starts_at)<=bounds[0]&&Date.parse(row.ends_at)>=bounds[1];
+}
+
 interface ExpandedPeriodEntry {
   day: number;
   startMin: number;
@@ -647,9 +663,6 @@ export function evaluatePeriodDemands(
       if (hasAssignments && options.dates && options.assignments) {
         const dayDate = options.dates[day];
         if (!dayDate) continue;
-        const baseMidnightMs = fromZonedTime(`${dayDate}T00:00:00`, timezone).getTime();
-        const sliceStartMs = baseMidnightMs + slice.startMin * 60_000;
-        const sliceEndMs = baseMidnightMs + slice.endMin * 60_000;
         const matchedEmployees = new Set<string>();
 
         for (const a of options.assignments) {
@@ -662,11 +675,14 @@ export function evaluatePeriodDemands(
               continue;
             }
           }
-          const aStart = Date.parse(a.starts_at);
-          const aEnd = Date.parse(a.ends_at);
-          if (aStart <= sliceStartMs && aEnd >= sliceEndMs) {
+          if (intervalCoversDatedSlice(a,dayDate,slice.startMin,slice.endMin,timezone)) {
             matchedEmployees.add(a.employee_id);
           }
+        }
+        for(const a of options.existing??[]){
+          if(!activeEmployees.some(e=>e.id===a.employee_id))continue;
+          if(slice.sector&&a.sector_name?.toLocaleLowerCase('pt-BR')!==slice.sector.toLocaleLowerCase('pt-BR'))continue;
+          if(intervalCoversDatedSlice(a,dayDate,slice.startMin,slice.endMin,timezone))matchedEmployees.add(a.employee_id);
         }
         available = matchedEmployees.size;
       } else {
@@ -1250,5 +1266,6 @@ export function generateShiftsFromSchedule(
 
   return { shifts, coverage };
 }
+
 
 

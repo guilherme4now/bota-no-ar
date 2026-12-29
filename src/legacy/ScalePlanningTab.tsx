@@ -23,7 +23,7 @@ import ScaleCoverageEditor from './ScaleCoverageEditor';
 import ScalePlanPreview from './ScalePlanPreview';
 import ScaleSpecialDatesEditor from './ScaleSpecialDatesEditor';
 import { ScaleCctImporter } from './ScaleCctImporter';
-import { monthlyCommitSteps, publicationCompatibilityIssues } from '@/lib/scale-publication';
+import { monthlyCommitSteps, publicationCompatibilityIssues, fingerprint } from '@/lib/scale-publication';
 import { SCALE_PLANNING_START, SCALE_PLANNING_FIRST_MONTH, SCALE_PLANNING_FIRST_MONDAY, isPlanningDate, planningDateForWeek, assignmentsBeforePlanningStart } from '@/lib/scale-planning-period';
 
 export interface ScalePlanningTabProps {
@@ -451,6 +451,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
   async function commit(notifyAfterPublication = false) {
     if (commitInFlight.current || !preview || !preview.assignments.length || !confirmation) return;
+    if(monthlyPreview?.mondays.some(day=>!monthlyPreview.weeklySummaries[day])) {setError('Há semanas sem cálculo. Gere novamente ou salve cada semana concluída separadamente.');return;}
     if (assignmentsBeforePlanningStart(monthlyPreview ? pendingMonthAssignments(monthlyPreview,preview.assignments) : preview.assignments,(previewContext || query.data?.context)?.timezone || 'America/Sao_Paulo')) { setError('A proposta contém turnos anteriores a 16/12/2026. Gere uma nova escala antes de confirmar.'); return; }
     if (setupVersion !== query.data?.context.setup_version) { setError('A equipe ou a configuração mudou. Gere a escala novamente antes de confirmar.'); return; }
     commitInFlight.current = true;
@@ -463,7 +464,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       if (planningMode === 'month' && monthlyPreview) {
         const latest = await loadMonthlySnapshot(selectedMonth);
         if (latest.context.setup_version !== setupVersion) throw new Error('A configuração mudou. Gere novamente antes de confirmar. Nenhuma semana foi confirmada nesta tentativa.');
-        const steps = monthlyCommitSteps(monthlyPreview.mondays, preview.assignments, latest.plans);
+        const steps = monthlyCommitSteps(monthlyPreview.mondays, preview.assignments, latest.plans, monthlyPreview.baseline);
         if (confirmation === 'publish') {
           const problems = steps.filter(step => !step.skip).flatMap(step => publicationCompatibilityIssues(step.assignments, step.monday, {...latest.context,planningStart:SCALE_PLANNING_START}));
           if (problems.length) throw new Error(problems.join(' '));
@@ -471,10 +472,14 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           const freshIssues = [...new Set(review.flatMap(week=>week.issues))];
           if(freshIssues.length)throw new Error('Nenhuma semana foi confirmada nesta tentativa. '+freshIssues.join(' '));
         }
+        const savedIds=new Map<string,string>();
         for (const step of steps) {
-          if (step.skip) { completedWeeks++; continue; }
+          if (step.skip) {
+            setMonthlyPreview(prev=>prev?{...prev,publishedMondays:[...new Set([...(prev.publishedMondays??[]),step.monday])]}:prev);
+            completedWeeks++;continue;
+          }
           currentCommitWeek = step.monday;
-          await action({
+          const saved=await action({
             action: confirmation,
             confirmed: true,
             period_start: step.monday,
@@ -484,7 +489,22 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             plan_id: step.planId,
             version: step.version,
           });
+          if(confirmation==='save'&&typeof saved.id==='string')savedIds.set(step.monday,saved.id);
+          if(confirmation==='publish')setMonthlyPreview(prev=>prev?{...prev,publishedMondays:[...new Set([...(prev.publishedMondays??[]),step.monday])],weeklySummaries:{...prev.weeklySummaries,[step.monday]:saved.summary??prev.weeklySummaries[step.monday]}}:prev);
           completedWeeks++;
+        }
+        if(confirmation==='save'&&savedIds.size) {
+          // Rebase only on a verified snapshot of this exact successful save.
+          // A failed refresh does not invalidate the already completed operation.
+          try {
+            const refreshed=await loadMonthlySnapshot(selectedMonth);
+            const baseline={...monthlyPreview.baseline};
+            for(const step of steps) {
+              const matching=refreshed.plans.find(p=>p.period_start===step.monday&&p.id===savedIds.get(step.monday)&&p.status==='draft'&&fingerprint(p.assignments)===fingerprint(step.assignments));
+              if(matching)baseline[step.monday]={id:matching.id,version:matching.version};
+            }
+            setMonthlyPreview(prev=>prev?{...prev,baseline}:prev);
+          } catch { /* Keep the original baseline and require reconciliation on edits. */ }
         }
       } else {
         currentCommitWeek = monday;
@@ -635,6 +655,9 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const activeEmployees = c.employees.filter(e => e.active && c.answers.employee_ids.includes(e.id));
   const teamReady = activeEmployees.length > 0;
   const coverageReady = c.answers.shifts.length > 0 && c.answers.coverage.length > 0 && completeCoverage(c.answers) && activeEmployees.every(e => c.answers.employee_shifts[e.id]?.length);
+  const missingDates=monthlyPreview?.mondays.filter(day=>!monthlyPreview.weeklySummaries[day]).flatMap(weekDates)??[];
+  const publishedDates=(monthlyPreview?.publishedMondays??[]).flatMap(weekDates);
+  const transitionDates=monthlyPreview?.mondays.flatMap(weekDates).filter(date=>isPlanningDate(date,SCALE_PLANNING_START)&&!monthlyPreview.dates.includes(date))??[];
   const reusedPublishedWeeks = monthlyPreview?.publishedMondays?.length ?? 0;
   const publishedView = completion?.kind === 'publish' || stored?.status === 'published' || Boolean(monthlyPreview?.mondays.length && reusedPublishedWeeks === monthlyPreview.mondays.length);
   const currentStep = publishedView ? 4 : preview ? 3 : !teamReady ? 0 : !coverageReady ? 1 : 2;
@@ -864,7 +887,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                 <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
               </div>
               <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2 w-full sm:flex sm:w-auto">
-                <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview || !preview.assignments.length} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
+                <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview || !preview.assignments.length || missingDates.length>0} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
                 <Button disabled={!canPublish} onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
               </div>
             </div>
@@ -889,13 +912,15 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
               {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button>}
             </div>
             {confirmation && <div ref={confirmationAnchor} className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
-              <p className="text-sm">{confirmation === 'publish' ? `Publicar a escala para ${activeEmployees.length} colaborador(es)? ${monthlyPreview ? 'As semanas serão confirmadas separadamente.' : ''} A versão ficará bloqueada para edições.` : 'Salvar a prévia como proposta sem publicar?'}</p>
+              <p className="text-sm">{confirmation === 'publish' ? `Publicar a escala para ${activeEmployees.length} colaborador(es)? ${monthlyPreview ? 'As semanas serão confirmadas separadamente, inclusive os dias de transição exibidos abaixo.' : ''} A versão ficará bloqueada para edições.` : 'Salvar a prévia como proposta sem publicar?'}</p>
               {confirmation === 'publish' && <p className="text-sm text-muted-foreground">Você pode publicar sem enviar mensagens ou publicar e enviar os horários individuais aos colaboradores com WhatsApp válido e único no CRM. O envio só começa após todas as semanas serem publicadas.</p>}
               <div className="flex flex-wrap gap-2"><Button disabled={busy || stalePreview || (confirmation === 'publish' && !canPublish)} onClick={() => void commit()}>{busy ? 'Confirmando…' : confirmation === 'publish' ? 'Confirmar Publicação' : 'Confirmar Salvamento'}</Button>{confirmation === 'publish' && <Button variant="outline" disabled={!canPublish || busy || notifyingTeam} onClick={() => void commit(true)}><Send className="size-4"/> Publicar e notificar equipe</Button>}<Button variant="ghost" disabled={busy} onClick={() => setConfirmation(null)}>Voltar à revisão</Button></div>
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </div>}
           </section>}
-          {reusedPublishedWeeks > 0 && !publishedView && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{reusedPublishedWeeks} semana(s) já publicada(s) preservada(s). A prévia mensal mantém essas semanas intactas; para editar uma semana pendente, abra o planejamento semanal. Apenas semanas pendentes serão confirmadas.</p>}
+          {transitionDates.length>0&&!publishedView&&<p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">A confirmação usa semanas completas: inclui também {transitionDates.map(d=>d.split('-').reverse().join('/')).join(', ')}. Esses dias são necessários para validar a jornada e aparecerão no mês correspondente.</p>}
+          {missingDates.length>0&&<p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm">Há semanas sem cálculo concluído. Esses dias não são folgas. Gere novamente ou abra uma semana individual para salvar uma proposta concluída.</p>}
+          {reusedPublishedWeeks > 0 && !publishedView && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{reusedPublishedWeeks} semana(s) já publicada(s) preservada(s). Você pode editar os cartões das semanas pendentes; as publicadas permanecem bloqueadas. Para trocas em lote, abra o planejamento semanal. Apenas semanas pendentes serão confirmadas.</p>}
           <ScalePlanPreview
             summary={preview}
             context={activeCtx}
@@ -925,7 +950,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             </Button>
             <Button
               variant="outline" size="sm"
-              disabled={busy || preview.assignments.length === 0}
+              disabled={busy || preview.assignments.length === 0 || missingDates.length>0}
               onClick={() => {
                 const periodDates = planningMode === 'month' && monthlyPreview ? monthlyPreview.dates : weekDates(monday).filter(date=>isPlanningDate(date,SCALE_PLANNING_START));
                 const dateSet = new Set(periodDates);
@@ -1001,13 +1026,18 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             </Button>
             </>}
             published={publishedView}
-            locked={publishedView || busy || reusedPublishedWeeks > 0}
+            locked={publishedView || busy || missingDates.length>0}
+            lockedDates={publishedDates}
+            unknownDates={missingDates}
+            printEnabled={active}
             onChange={(assignments) => {
-              if(reusedPublishedWeeks > 0)return;
+              if(missingDates.length>0)return;
+              if(fingerprint(assignments.filter(a=>publishedDates.includes(a.date)))!==fingerprint(preview.assignments.filter(a=>publishedDates.includes(a.date)))) {setError('Semanas publicadas não podem ser alteradas.');return;}
               setCompletion(null);
               const activeCtx = previewContext || c;
               if (monthlyPreview) {
-                const weeklyResults = analyzeMonthlyPlan(monthlyPreview.mondays, assignments, activeCtx);
+                const pendingResults = analyzeMonthlyPlan(monthlyPreview.mondays, assignments, activeCtx,monthlyPreview.publishedMondays);
+                const weeklyResults = [...pendingResults,...(monthlyPreview.publishedMondays??[]).flatMap(day=>monthlyPreview.weeklySummaries[day]?[monthlyPreview.weeklySummaries[day]!]:[])];
                 const monthDaySet = new Set(monthlyPreview.dates);
                 const combinedCoverage = weeklyResults.flatMap((r) => r.coverage).filter((row) => monthDaySet.has(row.date));
                 const coveragePercent = minimumCoveragePercent(combinedCoverage);

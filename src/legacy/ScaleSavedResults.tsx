@@ -4,7 +4,7 @@ import { format, parseISO } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import { CalendarDays, ArrowLeft, Printer, RefreshCw, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { type StoredPlan } from '@/lib/scale-planning';
+import { approvedFullDayOff, type StoredPlan } from '@/lib/scale-planning';
 import { savedMonthResults, SCALE_RESULTS_START, SCALE_RESULTS_FIRST_MONTH } from '@/lib/scale-saved-results';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { apiFetch } from './lib/api';
@@ -77,11 +77,12 @@ export default function ScaleSavedResults({ companyId, unitId, timezone, initial
         <div><h4 className="font-semibold">WhatsApp da equipe</h4><p className="text-sm text-muted-foreground">Envie somente os turnos publicados deste mês para cada colaborador. Propostas e dias sem publicação nunca são enviados. Telefones devem estar válidos e únicos no CRM.</p></div>
         {result.drafts + result.missing > 0 && <p className="text-sm text-muted-foreground">O mês está parcialmente publicado. Apenas os turnos já publicados entram no envio.</p>}
         {!notificationChoice && <div className="flex flex-wrap gap-2"><Button disabled={notificationBusy} onClick={()=>{setNotificationChoice('all');setNotificationNotice('');}}><Send className="size-4"/> Notificar equipe no WhatsApp</Button><Button variant="outline" disabled={notificationBusy} onClick={()=>{setNotificationChoice('pending');setNotificationNotice('');}}>Lembrar quem não confirmou</Button></div>}
-        {notificationChoice && <div className="rounded-lg border border-border p-3 space-y-2"><p className="text-sm">{notificationChoice==='pending'?'Enviar lembrete a quem tem turnos sem confirmação?':'Enviar os horários publicados do mês para todo colaborador elegível? Quem já recebeu pode receber novamente.'}</p><div className="flex flex-wrap gap-2"><Button disabled={notificationBusy} onClick={()=>void notifySavedPeriod()}>{notificationBusy?'Enviando…':'Confirmar envio pelo WhatsApp'}</Button><Button variant="ghost" disabled={notificationBusy} onClick={()=>setNotificationChoice(null)}>Cancelar</Button></div></div>}
+        {notificationChoice && <div className="rounded-lg border border-border p-3 space-y-2"><p className="text-sm">{notificationChoice==='pending'?'Enviar lembrete a quem tem turnos sem confirmação? Quem recebeu mas não respondeu poderá receber novamente.':'Enviar os horários publicados do mês para todo colaborador elegível? Quem já recebeu pode receber novamente.'}</p><div className="flex flex-wrap gap-2"><Button disabled={notificationBusy} onClick={()=>void notifySavedPeriod()}>{notificationBusy?'Enviando…':'Confirmar envio pelo WhatsApp'}</Button><Button variant="ghost" disabled={notificationBusy} onClick={()=>setNotificationChoice(null)}>Cancelar</Button></div></div>}
         {notificationNotice && <p role="status" className="text-sm rounded-lg border border-border p-3">{notificationNotice}</p>}
       </section>}
       {!result.published && !result.drafts ? <div className="border border-dashed rounded-xl p-6 text-center space-y-3"><CalendarDays className="size-7 mx-auto text-muted-foreground" /><p className="font-medium">Nenhuma escala salva neste mês.</p><p className="text-sm text-muted-foreground">Escolha outro mês ou gere e salve uma escala.</p><Button onClick={onPlan}>Gerar escala</Button></div> :
-        <div className="scale-print-area rounded-xl border border-border overflow-hidden bg-card">
+        <div className="scale-print-area scale-saved-print-area rounded-xl border border-border overflow-hidden bg-card">
+          <header className="scale-saved-print-heading"><h2>Escala — {monthLabel}</h2><p>{publishedOnly?'Somente publicadas':'Publicadas e propostas, conforme situação de cada dia'} · {employee==='all'?'Toda a equipe':employees[0]?.name}</p></header>
           <div className="overflow-x-auto" tabIndex={0} aria-label="Tabela mensal de horários e folgas">
             <table className="w-full text-sm border-collapse">
               <thead className="bg-muted/50"><tr><th className="sticky left-0 bg-muted text-left px-3 py-3 min-w-32">Data</th><th className="text-left px-3 py-3 min-w-28">Situação</th>{employees.map(e => <th key={e.id} scope="col" className="text-left min-w-44 px-3 py-3">{e.name}</th>)}</tr></thead>
@@ -95,7 +96,7 @@ export default function ScaleSavedResults({ companyId, unitId, timezone, initial
                   {employees.map(e => {
                     const rows = shown?.assignments.filter(a => a.date === date && a.employee_id === e.id) ?? [];
                     const inTeam = context?.answers.employee_ids.includes(e.id);
-                    const off = shown ? inTeam ? vacationOnDate(context?.vacations ?? [], e.id, date) ? 'Férias' : shown.status === 'draft' && (shown.summary?.issues?.length ?? 0) > 0 ? 'Sem turno · revisar' : 'Folga' : 'Sem registro' : '—';
+                    const off = shown ? inTeam ? vacationOnDate(context?.vacations ?? [], e.id, date) ? 'Férias' : context&&approvedFullDayOff(context,e.id,date) ? 'Ausência aprovada' : shown.status === 'draft' && (shown.summary?.issues?.length ?? 0) > 0 ? 'Sem turno · revisar' : 'Folga' : 'Sem registro' : '—';
                     return <td key={e.id} className="px-3 py-2 border-l border-border/40 align-top">{rows.length ? rows.map((a, index) => <div key={`${a.shift_id}-${index}`} className="space-y-0.5"><strong className="font-medium tabular-nums whitespace-nowrap">{formatInTimeZone(a.starts_at, tz, 'HH:mm')}–{formatInTimeZone(a.ends_at, tz, 'HH:mm')}{formatInTimeZone(a.ends_at, tz, 'yyyy-MM-dd') !== date ? ' (+1d)' : ''}</strong><span className="block text-xs text-muted-foreground">{context?.answers.shifts.find(sh => sh.id === a.shift_id)?.name || 'Turno'} · {a.break_minutes} min intervalo</span></div>) : <span className="text-muted-foreground">{off}</span>}</td>;
                   })}
                 </tr>;

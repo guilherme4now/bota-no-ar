@@ -227,17 +227,18 @@ export function sundayRuleFindings(
     if (checkedWomen.has(id)) return;
     checkedWomen.add(id);
     const set = new Set(workedDates[id] || []);
+    const maxForEmployee=rotation1x1Set.has(id)?1:maxConsecutiveWomenSundays;
     let streak = 0;
     const streakDates: string[] = [];
     for (const s of sundays) {
       if (set.has(s)) {
         streak++;
         streakDates.push(s);
-        if (streak > maxConsecutiveWomenSundays) {
+        if (streak > maxForEmployee) {
           issues.push({
             severity: 'legal',
             source: 'lei',
-            message: `${label(names, id)}: ${streakDates.length > 1 ? `domingos seguidos trabalhados (${streakDates.slice(-2).join(' e ')})` : `domingo trabalhado (${s})`}; mulheres têm folga de domingo a cada ${womenEveryDays} dias (CLT art. 386).`,
+            message: `${label(names, id)}: ${streakDates.length > 1 ? `domingos seguidos trabalhados (${streakDates.slice(-2).join(' e ')})` : `domingo trabalhado (${s})`}; ${rotation1x1Set.has(id)?'rodízio dominical 1x1 configurado.':`mulheres têm folga de domingo a cada ${womenEveryDays} dias (CLT art. 386).`}`,
           });
           break;
         }

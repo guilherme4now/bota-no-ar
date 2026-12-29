@@ -50,6 +50,7 @@ describe('Resultados mensais já salvos', () => {
     client.setQueryData(['scale-results', 'company', 'unit', '2026-12'], [saved('2026-12-14', 'published', 2, '2026-12-16'), saved('2026-12-21', 'draft', 1)]);
     render(<QueryClientProvider client={client}><ScaleSavedResults companyId="company" unitId="unit" timezone="America/Sao_Paulo" initialMonth="2026-12" onPlan={vi.fn()} /></QueryClientProvider>);
     expect(screen.getByText('Minhas escalas')).toBeTruthy();
+    expect(screen.getByLabelText('Tabela mensal de horários e folgas').closest('.scale-saved-print-area')).toBeTruthy();
     expect(screen.getByText('16/12/2026 a 31/12/2026 · 16 dias')).toBeTruthy();
     expect(screen.queryByText(/Semana 14\/12/)).toBeNull();
     expect(screen.getByLabelText('Mês das escalas salvas').getAttribute('min')).toBe('2026-12');

@@ -1,3 +1,4 @@
+import type { MonthlyPlanBaseline } from './scale-publication';
 import { sundayRuleFindings } from './scale-unit-rules';
 /**
  * Módulo de Planejamento Mensal para Escala 5x2.
@@ -34,6 +35,7 @@ export interface MonthlyPlanResult {
   usedBestEffortFallback?: boolean;
   /** Published weekly snapshots reused unchanged, including the month boundary. */
   publishedMondays?: string[];
+  baseline?: MonthlyPlanBaseline;
 }
 
 /** Calculate the selected period using real assignments, including fallback scenarios. */
@@ -165,6 +167,15 @@ export function analyzeMonthlyPlan(
   skipPublishedMondays: string[] = [],
 ): PlanResult[] {
   const accumulatedExisting = [...baseContext.existing];
+  const remembered=new Set(accumulatedExisting.filter(a=>a.status!=='cancelled').map(a=>JSON.stringify([a.employee_id,Date.parse(a.starts_at),Date.parse(a.ends_at),a.break_minutes])));
+  const remember=(a:PlanAssignment)=>{
+    const key=JSON.stringify([a.employee_id,Date.parse(a.starts_at),Date.parse(a.ends_at),a.break_minutes]);
+    if(remembered.has(key))return;
+    remembered.add(key);
+    accumulatedExisting.push({employee_id:a.employee_id,starts_at:a.starts_at,ends_at:a.ends_at,break_minutes:a.break_minutes,status:'confirmed',sector_name:baseContext.answers.shifts.find(sh=>sh.id===a.shift_id)?.sector??null});
+  };
+  const publishedDates=new Set(skipPublishedMondays.flatMap(weekDates));
+  assignments.filter(a=>publishedDates.has(a.date)).forEach(remember);
   const results: PlanResult[] = [];
   for (let idx = 0; idx < mondays.length; idx++) {
     const weekMonday = mondays[idx];
@@ -180,15 +191,7 @@ export function analyzeMonthlyPlan(
       idx,
     );
     results.push(summary);
-    for (const a of weekAssignments) {
-      accumulatedExisting.push({
-        employee_id: a.employee_id,
-        starts_at: a.starts_at,
-        ends_at: a.ends_at,
-        break_minutes: a.break_minutes,
-        status: 'confirmed',
-      });
-    }
+    weekAssignments.forEach(remember);
   }
   return results;
 }
@@ -213,10 +216,12 @@ export function generateMonthlyPlan(
   const allAssignments: PlanAssignment[] = [];
   const accumulatedExisting = [...baseContext.existing];
   const publishedByMonday = new Map<string, StoredPlan>();
+  const baseline:MonthlyPlanBaseline = {};
   for (const monday of mondays) {
     const matches = storedPlans.filter(plan => plan.period_start === monday);
     if (matches.length > 1) throw new Error(`A semana de ${monday} possui mais de uma escala ativa. Resolva a duplicidade antes de gerar o mês.`);
     const plan = matches[0];
+    baseline[monday]=plan?{id:plan.id,version:plan.version}:null;
     if (plan?.status === 'published') publishedByMonday.set(monday, plan);
   }
   // Stored snapshots are immutable. Seed their shifts as real history once,
@@ -228,7 +233,7 @@ export function generateMonthlyPlan(
     const key = existingKey(row);
     if (existingKeys.has(key)) return;
     existingKeys.add(key);
-    accumulatedExisting.push({employee_id:row.employee_id, starts_at:row.starts_at, ends_at:row.ends_at, break_minutes:row.break_minutes, status:'confirmed'});
+    accumulatedExisting.push({employee_id:row.employee_id, starts_at:row.starts_at, ends_at:row.ends_at, break_minutes:row.break_minutes, status:'confirmed',sector_name:baseContext.answers.shifts.find(sh=>sh.id===row.shift_id)?.sector??null});
   };
   for (const [monday, plan] of publishedByMonday) {
     const dates = new Set(weekDates(monday));
@@ -337,5 +342,6 @@ export function generateMonthlyPlan(
     unionAudit,
     usedBestEffortFallback,
     publishedMondays: [...publishedByMonday.keys()],
+    baseline,
   };
 }

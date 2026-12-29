@@ -2,8 +2,8 @@
  * Módulo de Cálculo de Horas Extras e Conformidade com Convenção Coletiva / CLT.
  */
 
-import { parseISO, format, startOfWeek } from 'date-fns';
-import { formatInTimeZone } from 'date-fns-tz';
+import { parseISO, format, startOfWeek, addDays } from 'date-fns';
+import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { netMinutes, type PlanAssignment, type PlanningRules } from './scale-planning';
 import type { SetupAnswers } from './scale-setup';
 import { getNationalHolidaysBR } from './scale-holidays';
@@ -234,6 +234,41 @@ function holidayStatusForAssignment(
   };
 }
 
+/** Split holiday exposure by actual local calendar date, preserving the same
+ * estimated midpoint break and reduced-hour total as the shift calculation. */
+export function estimatedWorkedMinutesByDate(a:PlanAssignment,timezone:string,includeExt=false):Array<{date:string;minutes:number}> {
+ const start=Date.parse(a.starts_at),end=Date.parse(a.ends_at);
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return [];
+ const total=effectiveCltMinutes(a,timezone,includeExt);
+ const first=formatInTimeZone(start,timezone,'yyyy-MM-dd');
+ const last=formatInTimeZone(end-1,timezone,'yyyy-MM-dd');
+ if(first===last)return [{date:first,minutes:total}];
+ const pause=Math.max(0,Math.min(a.break_minutes,(end-start)/60000))*60000;
+ const breakStart=start+(end-start-pause)/2,breakEnd=breakStart+pause;
+ const at=(date:string,time:string)=>+fromZonedTime(date+'T'+time+':00',timezone);
+ const net=(lo:number,hi:number)=>{
+  lo=Math.max(lo,start);hi=Math.min(hi,end);
+  return Math.max(0,hi-lo-Math.max(0,Math.min(hi,breakEnd)-Math.max(lo,breakStart)))/60000;
+ };
+ const reducedExtension=includeExt&&calculateNightReducedMinutes(a.starts_at,a.ends_at,timezone,a.break_minutes).nightExtensionRawMinutes>0;
+ const parts:Array<{date:string;minutes:number}>=[];
+ for(let d=first;d<=last;d=format(addDays(parseISO(d),1),'yyyy-MM-dd')){
+  const next=format(addDays(parseISO(d),1),'yyyy-MM-dd');
+  const midnight=at(d,'00:00'),five=at(d,'05:00'),twelve=at(d,'12:00'),night=at(d,'22:00'),endDay=at(next,'00:00');
+  const clock=net(midnight,endDay);
+  const reduced=net(midnight,five)+net(night,endDay)+(reducedExtension&&d!==first?net(five,twelve):0);
+  if(clock>0)parts.push({date:d,minutes:clock+reduced/7});
+ }
+ // Round cumulatively so the components always sum to the existing shift total.
+ let cumulative=0,allocated=0;
+ return parts.map((part,i)=>{
+  cumulative+=part.minutes;
+  const next=i===parts.length-1?total:Math.min(total,Math.round(cumulative));
+  const minutes=Math.max(0,next-allocated);allocated=next;
+  return {date:part.date,minutes};
+ });
+}
+
 /**
  * Calcula horas normais e horas extras (50% e 100%) para os colaboradores com base nas escalas e perfis,
  * considerando:
@@ -282,7 +317,7 @@ export function calculateOvertime(
     let nightExtensionRawMinutes = 0;
     let nightExtensionReducedMinutes = 0;
     let holidayWorkedMinutes = 0;
-    let holidayCount = 0;
+    const holidayDates = new Set<string>();
     let sundayCount = 0;
 
     // Rastreia minutos regulares por semana para apurar excesso semanal (50%) sem duplicar o que já entrou como 100%.
@@ -300,46 +335,50 @@ export function calculateOvertime(
       const parsedDate = parseISO(a.date);
       const wk = format(startOfWeek(parsedDate, { weekStartsOn: 1 }), 'yyyy-MM-dd');
       const isSunday = (parsedDate.getDay() + 6) % 7 === 6;
-      const holiday = holidayStatusForAssignment(a.date, emp.id, options.specialDates);
-
-      if (isSunday) sundayCount += 1;
-      if (holiday.isHoliday) {
-        holidayCount += 1;
-        holidayWorkedMinutes += workedMin;
+      const dateParts=estimatedWorkedMinutesByDate(a,timezone,includeExt);
+      let holidayPremium=0;
+      for(const part of dateParts){
+        const holiday=holidayStatusForAssignment(part.date,emp.id,options.specialDates);
+        if(!holiday.isHoliday||part.minutes<=0)continue;
+        holidayDates.add(part.date);
+        holidayWorkedMinutes+=part.minutes;
+        if(!holiday.compensated)holidayPremium+=part.minutes;
       }
+      if (isSunday) sundayCount += 1;
 
       workedByWeek.set(wk, (workedByWeek.get(wk) || 0) + workedMin);
 
       const dailyExcess = Math.max(0, workedMin - contractDailyMin);
       excessDailyMinutes += dailyExcess;
 
-      // Caso 1: Feriado trabalhado SEM folga compensatória -> TODAS as horas do dia pagas a 100% (Lei 605/49 Art. 9º / Súmula 146 TST).
-      if (holiday.isHoliday && !holiday.compensated) {
-        overtimeSundayMinutes += workedMin;
-        continue;
-      }
+      // Only the actual calendar-day holiday portion enters the 100% estimate.
+      // Do not count it again as ordinary daily overtime.
+      overtimeSundayMinutes+=holidayPremium;
+      const remaining=workedMin-holidayPremium;
+      const remainingExcess=Math.max(0,remaining-contractDailyMin);
+      if(remaining<=0)continue;
 
       // Caso 2: Domingo trabalhado SEM folga compensatória na mesma semana (> limite semanal de dias trabalhados -> Súmula 146 TST).
       const workedDaysThisWeek = daysCountByWeek.get(wk)?.size ?? 0;
       if (isSunday && workedDaysThisWeek > maxRegularDaysPerWeek) {
-        overtimeSundayMinutes += workedMin;
+        overtimeSundayMinutes += remaining;
         continue;
       }
 
       // Caso 3: Domingo com folga compensatória na semana -> horas normais até o limite diário + excesso a 100%.
       if (isSunday) {
-        const reg = Math.min(workedMin, contractDailyMin);
+        const reg = Math.min(remaining, contractDailyMin);
         regularMinutes += reg;
         regularByWeek.set(wk, (regularByWeek.get(wk) || 0) + reg);
-        overtimeSundayMinutes += dailyExcess;
+        overtimeSundayMinutes += remainingExcess;
         continue;
       }
 
       // Caso 4: Dia útil (ou feriado com folga compensatória marcada) -> horas normais + excesso diário a 50%.
-      const reg = Math.min(workedMin, contractDailyMin);
+      const reg = Math.min(remaining, contractDailyMin);
       regularMinutes += reg;
       regularByWeek.set(wk, (regularByWeek.get(wk) || 0) + reg);
-      overtimeWeekdayMinutes += dailyExcess;
+      overtimeWeekdayMinutes += remainingExcess;
     }
 
     // Excesso semanal sobre horas regulares que ainda não foi computado como extra diária ou 100% vira HE 50%.
@@ -370,7 +409,7 @@ export function calculateOvertime(
       nightExtensionRawMinutes,
       nightExtensionReducedMinutes,
       holidayWorkedMinutes,
-      holidayCount,
+      holidayCount:holidayDates.size,
       sundayCount,
     };
   }
@@ -580,14 +619,14 @@ export function auditUnionCompliance(
     const uncompensatedHolidayWorkers: string[] = [];
     const compensatedHolidayWorkers: string[] = [];
     for (const a of assignments) {
-      const h = holidayStatusForAssignment(a.date, a.employee_id, options.specialDates);
-      if (!h.isHoliday) continue;
       const emp = employees.find((e) => e.id === a.employee_id);
       if (!emp) continue;
-      if (h.compensated) {
-        if (!compensatedHolidayWorkers.includes(emp.display_name)) compensatedHolidayWorkers.push(emp.display_name);
-      } else if (!uncompensatedHolidayWorkers.includes(emp.display_name)) {
-        uncompensatedHolidayWorkers.push(emp.display_name);
+      for(const part of estimatedWorkedMinutesByDate(a,timezone,includeNightExtension)){
+        const h=holidayStatusForAssignment(part.date,a.employee_id,options.specialDates);
+        if(!h.isHoliday||part.minutes<=0)continue;
+        if(h.compensated){
+          if(!compensatedHolidayWorkers.includes(emp.display_name))compensatedHolidayWorkers.push(emp.display_name);
+        } else if(!uncompensatedHolidayWorkers.includes(emp.display_name))uncompensatedHolidayWorkers.push(emp.display_name);
       }
     }
     if (uncompensatedHolidayWorkers.length > 0 || compensatedHolidayWorkers.length > 0) {

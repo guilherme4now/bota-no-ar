@@ -107,3 +107,17 @@ describe('Regressões de interface da escala',()=>{
     expect(onChange).not.toHaveBeenCalled();
   });
 });
+
+
+it('não transforma uma semana que falhou em folga no calendário ou no PDF',()=>{
+  const dates=['2026-12-16','2026-12-17','2026-12-18'];
+  const summary=analyzePlan([], '2026-12-14',ctx);
+  render(<ScalePlanPreview summary={summary} context={ctx} monday="2026-12-14" datesOverride={dates} isMonthly locked={false} lockedDates={['2026-12-16']} unknownDates={['2026-12-17']} published={false} onChange={vi.fn()}/>);
+  const grid=screen.getByLabelText('Calendário de colaboradores');
+  expect(within(grid).getByLabelText('Pessoa teste em 2026-12-16')).toBeDisabled();
+  const unknown=within(grid).getByLabelText('Pessoa teste em 2026-12-17');
+  expect(unknown).toBeDisabled();
+  expect(unknown.closest('[data-cell-state="unknown"]')).toHaveTextContent('Sem cálculo');
+  expect(within(grid).getByLabelText('Pessoa teste em 2026-12-18')).not.toBeDisabled();
+  expect(screen.getByTestId('scale-print-report')).toHaveTextContent('Sem cálculo');
+});
