@@ -10,10 +10,13 @@ import { cn } from '@/lib/utils';
 import { apiFetch } from './lib/api';
 import { OperatingScheduleEditor, SectorSchedulesPanel, syncCoverageWithDays } from './ScaleSetupFields';
 import ScaleCoverageMatrix from './ScaleCoverageMatrix';
+import type { HourSuggestion } from '@/lib/scale-hour-suggestions';
+import { formatMinutesHM } from '@/lib/scale-5x2-rules';
 
 interface Props {
   companyId: string;
   unitId: string;
+  suggestion?: HourSuggestion | null;
   onClose: () => void;
   onSaved: () => void | Promise<void>;
 }
@@ -42,8 +45,9 @@ export default function ScaleOperationEditor(props: Props) {
     : <OperationSession {...props} initial={query.data}/>;
 }
 
-function OperationSession({ initial, companyId, unitId, onClose, onSaved }: Props & {initial: SetupConfig}) {
-  const [answers, setAnswers] = useState(initial.answers);
+function OperationSession({ initial, companyId, unitId, suggestion, onClose, onSaved }: Props & {initial: SetupConfig}) {
+  const validSuggestion=Boolean(suggestion&&suggestion.setupVersion===initial.version&&initial.answers.shifts.some(s=>s.id===suggestion.original.id&&s.start===suggestion.original.start&&s.end===suggestion.original.end&&s.pause===suggestion.original.pause&&s.sector===suggestion.original.sector));
+  const [answers, setAnswers] = useState(()=>validSuggestion&&suggestion?{...initial.answers,shifts:initial.answers.shifts.map(s=>s.id===suggestion.original.id?{...s,start:suggestion.proposed.start,end:suggestion.proposed.end,pause:suggestion.proposed.pause}:s)}:initial.answers);
   const [page,setPage] = useState<'shifts'|'hours'|'coverage'>('shifts');
   const [sector,setSector] = useState('');
   const [saving,setSaving] = useState(false);
@@ -122,7 +126,14 @@ function OperationSession({ initial, companyId, unitId, onClose, onSaved }: Prop
         </div>
       </header>
       <div ref={body} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 space-y-4" aria-label="Editor da operação" inert={saving}>
+        {suggestion&&<p role="status" className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm">{validSuggestion?'Sugestão carregada para revisão. Só será gravada se você confirmar o salvamento.':'A configuração mudou desde a sugestão. Revise os horários atuais e recalcule antes de aplicar.'}</p>}
         {page==='hours' && <>
+          {answers.model==='5x2'&&<section className="rounded-xl border bg-card p-3 space-y-2" aria-label="Jornada de referência da unidade">
+            <div className="flex flex-wrap items-center justify-between gap-2"><div><strong className="text-sm">Jornada de referência da unidade</strong><p className="text-lg font-semibold">{formatMinutesHM(answers.weekly_minutes)}/sem · {formatMinutesHM(answers.daily_minutes)}/dia</p></div>
+              {(answers.weekly_minutes!==2520||answers.daily_minutes!==504)&&<Button type="button" variant="outline" size="sm" onClick={()=>update({...answers,weekly_minutes:2520,daily_minutes:504})}>Usar 42h como referência</Button>}
+            </div>
+            <p className="text-xs text-muted-foreground">A referência de 42h não modifica os contratos individuais existentes nem os horários dos turnos. Quem não tem regime individual definido herda a referência da unidade. Regras mais restritas continuam válidas.</p>
+          </section>}
           <label className="block text-sm font-medium">Segmento da empresa
             <select aria-label="Segmento da empresa" value={answers.segment} onChange={e=>update({...answers,segment:e.target.value,segment_custom:e.target.value==='geral'?answers.segment_custom:''})}>
               {!Object.values(BUSINESS_SEGMENTS).some(s=>s.id===answers.segment)&&<option value={answers.segment}>{answers.segment}</option>}

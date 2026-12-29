@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { getSegmentPreset } from '../../../lib/scale-segments';
 import { dayOperatingScheduleSchema, setupAnswersSchema } from '../../../lib/scale-setup';
-import { defaultIntervalsFromLegacy, rebalanceShiftsForWorkload } from '../../../lib/scale-operating-engine';
+import { defaultIntervalsFromLegacy, rebalanceShiftsForUnitWorkload } from '../../../lib/scale-operating-engine';
 import { normalizeEmployeePhone } from '../../../legacy/lib/scaleCrm';
 
 const actionSchema = z.discriminatedUnion('type', [
@@ -368,18 +368,7 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
             ? Math.min(480, Math.round(nextWeekly / 6))
             : Math.round(nextWeekly / 5);
     const nextDaily = Math.max(60, Math.min(720, Math.round((act.daily_hours ? act.daily_hours * 60 : defaultDaily))));
-    const rebalanced = rebalanceShiftsForWorkload(baseAnswers.shifts, baseAnswers.daily_minutes, nextDaily);
-
-    const nextConfigs = { ...baseAnswers.employees_config };
-    for (const [empId, cfg] of Object.entries(nextConfigs)) {
-      if (Math.round(cfg.weekly_hours * 60) === baseAnswers.weekly_minutes) {
-        nextConfigs[empId] = {
-          ...cfg,
-          daily_hours: Math.round((nextDaily / 60) * 100) / 100,
-          weekly_hours: Math.round((nextWeekly / 60) * 100) / 100,
-        };
-      }
-    }
+    const rebalanced = rebalanceShiftsForUnitWorkload(baseAnswers.shifts, baseAnswers.daily_minutes, nextDaily);
 
     const nextAnswers = setupAnswersSchema.parse({
       ...baseAnswers,
@@ -387,7 +376,6 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
       daily_minutes: nextDaily,
       weekly_minutes: nextWeekly,
       shifts: rebalanced.shifts,
-      employees_config: nextConfigs,
     });
 
     if (current) {
@@ -404,7 +392,7 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
       if (insErr) return 'Não foi possível criar a configuração de jornada.';
     }
     const rebalanceMsg = rebalanced.adjustedCount > 0 ? ` (${rebalanced.adjustedCount} turno(s) reajustado(s) automaticamente)` : '';
-    return `Jornada atualizada para ${act.weekly_hours}h/sem (${Math.round((nextDaily / 60) * 100) / 100}h/dia · modelo ${nextModel})${rebalanceMsg}.`;
+    return `Jornada atualizada para ${act.weekly_hours}h/sem (${Math.round((nextDaily / 60) * 100) / 100}h/dia · modelo ${nextModel})${rebalanceMsg}. Contratos individuais existentes preservados.`;
   }
 
   if (act.type === 'set_operating_schedule') {

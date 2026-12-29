@@ -103,7 +103,7 @@ export const setupAnswersSchema = z.object({
  planning_mode: z.enum(['month','week']).default('month'),
  planning_month: z.string().default(''),
  planning_week: z.string().default(''),
- rest_mode: z.enum(['fixed','variable','mixed','suggest','alternating_6x1_4x3']).default('suggest'), daily_minutes: z.number().int().min(60).max(720).default(480), weekly_minutes: z.number().int().min(60).max(3600).default(2400),
+ rest_mode: z.enum(['fixed','variable','mixed','suggest','alternating_6x1_4x3']).default('suggest'), daily_minutes: z.number().int().min(60).max(720).default(504), weekly_minutes: z.number().int().min(60).max(3600).default(2520),
  sectors: z.array(z.string().trim().min(1).max(80)).max(50).default([]), jobs: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
  shifts: z.array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(80), sector: z.string().max(80), start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), pause: z.number().int().min(0).max(240) }).refine(s => shiftMinutes(s.start,s.end,s.pause)>0,'Intervalo deve ser menor que o turno.')).max(100).default([]),
  employee_ids: z.array(z.string().uuid()).max(1000).default([]), preferences: z.record(z.string().uuid(),preferenceSchema).default({}),

@@ -366,3 +366,13 @@ describe('Configuração simplificada da escala', () => {
     expect(next.coverage.filter(c => c.shift_id === shift1).every(c => c.minimum === 2 && c.ideal >= 2)).toBe(true);
   });
 });
+
+
+it('preserva o contrato individual de 40h e não amplia um turno automaticamente ao mudar a unidade para 42h',()=>{
+  const answers=buildSampleAnswers();
+  answers.daily_minutes=480;answers.weekly_minutes=2400;
+  const onChange=vi.fn();
+  render(<ScaleSetupFields step={1} answers={answers} employees={sampleEmployees} onChange={onChange} onCrm={vi.fn()} onPreference={vi.fn()}/>);
+  fireEvent.click(screen.getByRole('button',{name:/42h\/sem.*8h 24min\/dia/}));
+  expect(onChange).toHaveBeenCalledWith(expect.objectContaining({daily_minutes:504,weekly_minutes:2520,employees_config:answers.employees_config,shifts:answers.shifts}));
+});

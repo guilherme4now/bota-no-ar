@@ -21,6 +21,9 @@ import { apiFetch } from './lib/api';
 import ScaleJourneySteps from './ScaleJourneySteps';
 import ScaleCoverageEditor from './ScaleCoverageEditor';
 import ScaleOperationEditor from './ScaleOperationEditor';
+import ScaleHourSuggestions from './ScaleHourSuggestions';
+import type { HourSuggestion } from '@/lib/scale-hour-suggestions';
+import { formatMinutesHM } from '@/lib/scale-5x2-rules';
 import ScalePlanPreview from './ScalePlanPreview';
 import ScaleSpecialDatesEditor from './ScaleSpecialDatesEditor';
 import { ScaleCctImporter } from './ScaleCctImporter';
@@ -67,6 +70,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
 
   const [coverage, setCoverage] = useState(false);
   const [operationEditor, setOperationEditor] = useState(false);
+  const [hourSuggestion,setHourSuggestion]=useState<HourSuggestion|null>(null);
   const [operationNotice, setOperationNotice] = useState('');
   const [preview, setPreview] = useState<PlanResult | null>(null);
   const [monthlyPreview, setMonthlyPreview] = useState<MonthlyPlanResult | null>(null);
@@ -691,7 +695,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           <p className="text-sm text-muted-foreground">{preview ? (publishedView ? "Escala publicada · somente leitura" : stored ? "Proposta aberta · salve as alterações para atualizar" : "Nova proposta · ainda não salva") : "Escolha o período, gere e revise sua escala."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" disabled={busy || applyingStrategy || notifyingTeam} onClick={()=>{setOperationNotice('');setOperationEditor(true);}}><Clock className="size-4"/> Editar horários e setores</Button>
+        <Button type="button" variant="outline" disabled={busy || applyingStrategy || notifyingTeam} onClick={()=>{setOperationNotice('');setHourSuggestion(null);setOperationEditor(true);}}><Clock className="size-4"/> Editar horários e setores</Button>
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground">Configurações</summary>
           <div className="flex flex-wrap items-center gap-2 mt-2">
@@ -709,6 +713,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         </div>
       </header>
       {operationNotice && <p role="status" className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-primary">{operationNotice}</p>}
+      {c.answers.model==='5x2' && <section aria-label="Referência de jornada" className="rounded-xl border border-border bg-card px-4 py-3 space-y-1">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"><strong>Jornada da unidade: {formatMinutesHM(c.answers.weekly_minutes)}/sem · {formatMinutesHM(c.answers.daily_minutes)}/dia</strong><span className="text-muted-foreground">Limite efetivo: {formatMinutesHM(c.rules.weekly)}/sem · {formatMinutesHM(c.rules.daily)}/dia</span><span className="text-muted-foreground">{c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id)&&c.answers.employees_config[e.id]?.weekly_hours===40).length} contrato(s) individual(is) de 40h preservado(s)</span></div>
+        {c.rules.weekly<c.answers.weekly_minutes||c.rules.daily<c.answers.daily_minutes?<p className="text-sm text-amber-700 dark:text-amber-300">Uma regra da unidade limita a jornada abaixo da configuração. Revise Planejamento → Opções avançadas → Regras antes de aumentar os horários.</p>:<p className="text-xs text-muted-foreground">Novas unidades usam 42h · 8h24 por dia como padrão. Contratos existentes continuam respeitados.</p>}
+      </section>}
       {/* O gerador continua acessível sem apagar uma proposta ao navegar. */}
       <section aria-label="Calcular escala" className="space-y-2 rounded-xl border border-border bg-card p-3">
       <div><h4 className="text-base font-semibold">Calcular escala</h4><p className="text-sm text-muted-foreground">{teamReady && coverageReady ? 'Escolha o período e revise antes de publicar.' : 'Complete a equipe e a cobertura para liberar o cálculo.'}</p></div>
@@ -913,7 +921,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             </details>}
             <div className="flex flex-wrap gap-2">
               {onOpenTeam && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onOpenTeam}>Conferir equipe</Button>}
-              {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button><Button type="button" variant="ghost" size="sm" disabled={busy || applyingStrategy || notifyingTeam} onClick={()=>{setOperationNotice('');setOperationEditor(true);}}><Clock className="size-4"/> Ajustar horários</Button></>}
+              {(blockerCount > 0 || hasCriticalWarning || stalePreview) && <><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setCoverage(true)}>Revisar cobertura e folgas</Button><Button type="button" variant="ghost" size="sm" disabled={busy || applyingStrategy || notifyingTeam} onClick={()=>{setOperationNotice('');setHourSuggestion(null);setOperationEditor(true);}}><Clock className="size-4"/> Ajustar horários</Button></>}
             </div>
             {confirmation && <div ref={confirmationAnchor} className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
               <p className="text-sm">{confirmation === 'publish' ? `Publicar a escala para ${activeEmployees.length} colaborador(es)? ${monthlyPreview ? 'As semanas serão confirmadas separadamente, inclusive os dias de transição exibidos abaixo.' : ''} A versão ficará bloqueada para edições.` : 'Salvar a prévia como proposta sem publicar?'}</p>
@@ -925,6 +933,12 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           {transitionDates.length>0&&!publishedView&&<p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">A confirmação usa semanas completas: inclui também {transitionDates.map(d=>d.split('-').reverse().join('/')).join(', ')}. Esses dias são necessários para validar a jornada e aparecerão no mês correspondente.</p>}
           {missingDates.length>0&&<p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm">Há semanas sem cálculo concluído. Esses dias não são folgas. Gere novamente ou abra uma semana individual para salvar uma proposta concluída.</p>}
           {reusedPublishedWeeks > 0 && !publishedView && <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">{reusedPublishedWeeks} semana(s) já publicada(s) preservada(s). Você pode editar os cartões das semanas pendentes; as publicadas permanecem bloqueadas. Para trocas em lote, abra o planejamento semanal. Apenas semanas pendentes serão confirmadas.</p>}
+          {!publishedView && !busy && !stalePreview && !strategyNeedsApply && missingDates.length===0 && reusedPublishedWeeks===0 && activeCtx.answers.model==='5x2' && activeCtx.answers.weekly_minutes===2520 && <ScaleHourSuggestions
+            key={setupVersion+":"+fingerprint(preview.assignments)}
+            context={activeCtx} assignments={preview.assignments}
+            dates={monthlyPreview?monthlyPreview.dates:weekDates(monday).filter(d=>isPlanningDate(d,SCALE_PLANNING_START))}
+            onReview={suggestion=>{setOperationNotice('');setHourSuggestion(suggestion);setOperationEditor(true);}}
+          />}
           <ScalePlanPreview
             summary={preview}
             context={activeCtx}
@@ -1462,7 +1476,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         );
       })()}
 
-      {operationEditor && <ScaleOperationEditor companyId={companyId} unitId={unitId} onClose={()=>setOperationEditor(false)} onSaved={async()=>{
+      {operationEditor && <ScaleOperationEditor companyId={companyId} unitId={unitId} suggestion={hourSuggestion} onClose={()=>{setOperationEditor(false);setHourSuggestion(null);}} onSaved={async()=>{
         setBusy(true);
         setPreview(null);setMonthlyPreview(null);setStored(null);setPreviewContext(null);
         setCompletion(null);setConfirmation(null);setConfirmations(null);setStrategicReport(null);setSelectedScenarioId(null);setDemo(null);setError('');
@@ -1470,7 +1484,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           await Promise.all([qc.invalidateQueries({queryKey}),qc.invalidateQueries({queryKey:['scale-setup',companyId,unitId]})]);
           setOperationNotice('Horários e setores salvos. Confira a cobertura e gere uma nova proposta para o mesmo período.');
         } finally {
-          setOperationEditor(false);setBusy(false);
+          setOperationEditor(false);setHourSuggestion(null);setBusy(false);
         }
       }}/>}
       {coverage && (

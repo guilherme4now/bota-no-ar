@@ -18,7 +18,7 @@ import {
   formatCompactOperatingSummary,
   formatEngineHoursMinutes,
   generateShiftsFromSchedule,
-  rebalanceShiftsForWorkload,
+  rebalanceShiftsForUnitWorkload,
   resolveOperatingSchedule,
   resolveSectorOperatingSchedule,
   shiftFitsDayOperatingHours,
@@ -1696,24 +1696,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
     const weeklyM = a.weekly_minutes % 60;
 
     function applyUnitWorkload(nextDaily: number, nextWeekly: number, nextModel = a.model) {
-      const nextRegime = defaultRegimeFor({ model: nextModel, rest_mode: a.rest_mode, weekly_minutes: nextWeekly });
-      const nextDailyHours = Math.round((nextDaily / 60) * 100) / 100;
-      const nextWeeklyHours = Math.round((nextWeekly / 60) * 100) / 100;
-      const nextConfigs = { ...a.employees_config };
-      for (const [empId, cfg] of Object.entries(nextConfigs)) {
-        if (
-          Math.round(cfg.weekly_hours * 60) === a.weekly_minutes &&
-          Math.round(cfg.daily_hours * 60) === a.daily_minutes
-        ) {
-          nextConfigs[empId] = {
-            ...cfg,
-            regime: nextRegime,
-            daily_hours: nextDailyHours,
-            weekly_hours: nextWeeklyHours,
-          };
-        }
-      }
-      const rebalanced = rebalanceShiftsForWorkload(a.shifts, a.daily_minutes, nextDaily);
+      const rebalanced = rebalanceShiftsForUnitWorkload(a.shifts, a.daily_minutes, nextDaily);
       if (rebalanced.adjustedCount > 0) {
         setRebalanceNotice(
           `${rebalanced.adjustedCount} turno(s) ajustado(s) automaticamente para o limite de ${formatHoursMinutes(nextDaily)}/dia (${formatHoursMinutes(nextWeekly)}/sem).`,
@@ -1727,7 +1710,6 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
         daily_minutes: nextDaily,
         weekly_minutes: nextWeekly,
         shifts: rebalanced.shifts,
-        employees_config: nextConfigs,
       });
     }
 
@@ -1934,7 +1916,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
               })}
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Cada setor e colaborador pode manter horários ou jornadas próprias (ex.: Portaria 24h, 36h, 12x36, tempo parcial ou exceção em CCT nas opções avançadas).
+              Contratos individuais já cadastrados não são alterados ao mudar a referência da unidade. Para ampliar turnos, revise as sugestões no planejamento.
             </p>
             {rebalanceNotice && (
               <p

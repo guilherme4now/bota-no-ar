@@ -46,6 +46,7 @@ describe('Onda 1 — Feasibility diagnostics, primary shift priority, CSV export
   it('prioritizes employee primary shift (index 0) over secondary shift when coverage allows either', () => {
     const answers = setupAnswersSchema.parse({
       model: '5x2',
+      daily_minutes: 480, weekly_minutes: 2400,
       operating_days: [0, 1, 2, 3, 4],
       sectors: ['Operação'],
       shifts: [
@@ -79,6 +80,7 @@ describe('Onda 1 — Feasibility diagnostics, primary shift priority, CSV export
   it('surfaces specific capacity diagnosis when solver is infeasible', () => {
     const answers = setupAnswersSchema.parse({
       model: '5x2',
+      daily_minutes: 480, weekly_minutes: 2400,
       operating_days: [0, 1, 2, 3, 4, 5, 6],
       sectors: ['Portaria'],
       shifts: [{ id: shiftMain, name: 'Portaria Noite', sector: 'Portaria', start: '22:36', end: '05:00', pause: 60 }],
@@ -120,6 +122,7 @@ describe('Onda 1 — Feasibility diagnostics, primary shift priority, CSV export
     const shift = { id: shiftMain, name: 'Manhã', sector: 'Operação', start: '08:00', end: '17:00', pause: 60 };
     const answers = setupAnswersSchema.parse({
       model: '5x2',
+      daily_minutes: 480, weekly_minutes: 2400,
       operating_days: [0, 1, 2, 3, 4, 5, 6],
       sectors: ['Operação'],
       shifts: [shift],

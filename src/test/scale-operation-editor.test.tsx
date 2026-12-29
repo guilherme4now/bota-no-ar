@@ -104,3 +104,18 @@ describe('Edição direta da operação',()=>{
     expect(onChange).not.toHaveBeenCalled();
   });
 });
+
+it('aumenta somente a referência da unidade para 42h sem modificar um contrato individual de 40h',async()=>{
+  const emp=c.employees[0]!;
+  const specific={...setup,answers:{...setup.answers,daily_minutes:480,weekly_minutes:2400,employees_config:{[emp.id]:{sector:'Atendimento',regime:'5x2_8h' as const,daily_hours:8,weekly_hours:40}}}};
+  const saved=vi.fn();
+  api.mockImplementation(async (_url,init)=>Response.json({data:init?.method==='POST'?{...specific,version:8}:specific}));
+  render(<QueryClientProvider client={client()}><ScaleOperationEditor companyId="company" unitId="unit" onClose={vi.fn()} onSaved={saved}/></QueryClientProvider>);
+  await screen.findByLabelText('Entrada do turno 1');
+  fireEvent.click(screen.getByRole('button',{name:'Funcionamento'}));
+  fireEvent.click(screen.getByRole('button',{name:'Usar 42h como referência'}));
+  fireEvent.click(screen.getByRole('button',{name:'Salvar horários e setores'}));
+  await waitFor(()=>expect(saved).toHaveBeenCalledOnce());
+  const payload=JSON.parse(String(api.mock.calls.find(([,i])=>i?.method==='POST')![1]?.body));
+  expect(payload.answers).toMatchObject({daily_minutes:504,weekly_minutes:2520,employees_config:specific.answers.employees_config,shifts:specific.answers.shifts});
+});

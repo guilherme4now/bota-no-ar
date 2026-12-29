@@ -811,6 +811,12 @@ export function rebalanceShiftsForWorkload(
   return { shifts: updated, adjustedCount };
 }
 
+/** Increasing a unit reference does not silently expand existing shifts.
+ * Expansion requires an explicit suggestion and review. */
+export function rebalanceShiftsForUnitWorkload(shifts:SetupAnswers['shifts'],previousDaily:number,nextDaily:number):RebalanceShiftsResult {
+  return nextDaily>=previousDaily?{shifts,adjustedCount:0}:rebalanceShiftsForWorkload(shifts,previousDaily,nextDaily);
+}
+
 export interface TeamSizeEstimate {
   weeklyOperatingMinutes: number;
   openDaysCount: number;
@@ -1266,6 +1272,7 @@ export function generateShiftsFromSchedule(
 
   return { shifts, coverage };
 }
+
 
 
 

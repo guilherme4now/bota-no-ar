@@ -282,7 +282,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
     const createdIds: Array<string | null> = [];
     const defaultSector = answers.sectors[0] || 'Geral';
     const defaultJob = answers.jobs[0] || 'Colaborador';
-    const regimeKey = answers.weekly_minutes <= 2400 ? '5x2_8h' : answers.weekly_minutes <= 2520 ? '5x2_8h24' : '5x2_8h48';
+    const regimeKey = defaultRegimeFor(answers);
     for (const displayName of names) {
       try {
       const res = await apiFetch('/scale/crm', {
@@ -905,8 +905,8 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                   [newId]: {
                     sector: chosenSector,
                     regime: chosenRegimeKey,
-                    daily_hours: regimePreset?.dailyHours ?? 8.8,
-                    weekly_hours: regimePreset?.weeklyHours ?? 44,
+                    daily_hours: regimePreset?.dailyHours ?? 8.4,
+                    weekly_hours: regimePreset?.weeklyHours ?? 42,
                   },
                 };
                 const primaryShift = defaultPrimaryShiftId(

@@ -231,10 +231,10 @@ export function buildEmployeeScheduleSheets(
   return activeEmps.map((emp) => {
     const cfg = context.answers.employees_config?.[emp.id];
     const sector = cfg?.sector || context.answers.sectors[0] || 'Geral';
-    const regimeKey = cfg?.regime || (context.answers.model === '5x2' ? '5x2_8h24' : context.answers.model);
+    const regimeKey = cfg?.regime || context.answers.model;
     const regimeLabel =
       REGIME_LABELS[regimeKey] ??
-      `${context.answers.model} · ${formatHM(cfg ? Math.round(cfg.weekly_hours * 60) : context.answers.weekly_minutes)}/sem`;
+      `${context.answers.model} · ${formatHM(cfg ? Math.round(cfg.weekly_hours * 60) : context.rules.weekly)}/sem`;
     const weeklyLimitMinutes = cfg && cfg.weekly_hours > 0
       ? Math.round(cfg.weekly_hours * 60)
       : context.rules.weekly;
