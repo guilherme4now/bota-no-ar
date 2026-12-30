@@ -119,3 +119,21 @@ it('aumenta somente a referência da unidade para 42h sem modificar um contrato 
   const payload=JSON.parse(String(api.mock.calls.find(([,i])=>i?.method==='POST')![1]?.body));
   expect(payload.answers).toMatchObject({daily_minutes:504,weekly_minutes:2520,employees_config:specific.answers.employees_config,shifts:specific.answers.shifts});
 });
+
+
+it('permite optar por 40h explicitamente no planejamento sem modificar os contratos nem turnos',async()=>{
+  const emp=c.employees[0]!;
+  const specific={...setup,answers:{...setup.answers,daily_minutes:504,weekly_minutes:2520,employees_config:{[emp.id]:{sector:'Atendimento',regime:'5x2_8h24' as const,daily_hours:8.4,weekly_hours:42}}}};
+  const saved=vi.fn();
+  api.mockImplementation(async (_url,init)=>Response.json({data:init?.method==='POST'?{...specific,version:8}:specific}));
+  render(<QueryClientProvider client={client()}><ScaleOperationEditor companyId="company" unitId="unit" initialPage="hours" onClose={vi.fn()} onSaved={saved}/></QueryClientProvider>);
+  const option=await screen.findByRole('button',{name:'Optar por 40h'});
+  expect(option).toHaveAttribute('aria-pressed','false');
+  fireEvent.click(option);
+  expect(option).toHaveAttribute('aria-pressed','true');
+  expect(api.mock.calls.some(([,i])=>i?.method==='POST')).toBe(false);
+  fireEvent.click(screen.getByRole('button',{name:'Salvar horários e setores'}));
+  await waitFor(()=>expect(saved).toHaveBeenCalledOnce());
+  const payload=JSON.parse(String(api.mock.calls.find(([,i])=>i?.method==='POST')![1]?.body));
+  expect(payload.answers).toMatchObject({daily_minutes:480,weekly_minutes:2400,employees_config:specific.answers.employees_config,shifts:specific.answers.shifts});
+});

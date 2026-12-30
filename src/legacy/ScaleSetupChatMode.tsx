@@ -5,7 +5,7 @@ import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { completionIssues, defaultPrimaryShiftId, WEEK_DAYS, type DayOperatingSchedule, type SetupAnswers } from '@/lib/scale-setup';
 import { defaultIntervalsFromLegacy, rebalanceShiftsForUnitWorkload } from '@/lib/scale-operating-engine';
-import { interpretTinaMessage, type TinaExtraction } from '@/lib/scale-tina-nlu';
+import { isExplicit40HourChoice, interpretTinaMessage, type TinaExtraction } from '@/lib/scale-tina-nlu';
 import { defaultRegimeFor, syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
 
 interface ChatMessage {
@@ -647,8 +647,10 @@ export default function ScaleSetupChatMode({
     if (stage === 'workload') {
       const q = raw.toLowerCase();
       const rest: SetupAnswers['rest_mode'] = q.includes('fixa') ? 'fixed' : q.includes('misto') ? 'mixed' : 'suggest';
-      if (q.includes('40')) {
+      if (isExplicit40HourChoice(raw)) {
         await applyWorkload(raw, 2400, 480, rest);
+      } else if (/\b40\b/.test(q)) {
+        pushMessages(raw, 'Você deseja optar por 40h ou manter a referência de 42h? Confirme pelo botão. Nenhuma alteração feita.');
       } else if (q.includes('44') && (q.includes('compens') || q.includes('9h'))) {
         await applyWorkload(raw, 2640, 540, rest);
       } else if (q.includes('44')) {
@@ -862,10 +864,10 @@ export default function ScaleSetupChatMode({
             <Button variant="outline"
               type="button"
               disabled={saving}
-              onClick={() => void applyWorkload('40h/sem (8h/dia) · 5x2 etapa final', 2400, 480, 'suggest')}
+              onClick={() => void applyWorkload('40h/sem (8h/dia) · opção da empresa', 2400, 480, 'suggest')}
               className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary"
             >
-              40h/sem · 8h/dia (Etapa final / antecipada)
+              40h/sem · 8h/dia (opção da empresa)
             </Button>
             <Button variant="outline"
               type="button"
@@ -998,4 +1000,5 @@ export default function ScaleSetupChatMode({
     </div>
   );
 }
+
 

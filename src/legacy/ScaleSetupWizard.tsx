@@ -37,6 +37,7 @@ import ScaleSetupChatMode, { formatMinutesLabel } from './ScaleSetupChatMode';
 
 export interface ScaleSetupWizardProps {
   companyId: string;
+  userId?: string | undefined;
   unitId: string;
   companyName: string;
   initialMode?: 'visual' | 'chat';
@@ -134,12 +135,12 @@ interface SetupSessionProps extends ScaleSetupWizardProps {
   employees: SetupEmployee[];
 }
 
-function buildInitialAnswers(initial: SetupConfig | null): SetupAnswers {
+function buildInitialAnswers(initial: SetupConfig | null, companyId: string, userId?: string): SetupAnswers {
   // Se já existe rascunho/configuração salva para ESTA empresa/unidade, carrega exatamente ela.
   if (initial?.answers) return setupAnswersSchema.parse(initial.answers);
 
-  // Para uma unidade nova, reaproveita segmento e jornada (40h/42h/44h) escolhidos no Onboarding da Aline, se houver.
-  const seed = readLatestScaleOnboardingSeed();
+  // Para uma unidade nova, reaproveita segmento e jornada escolhidos no onboarding concluído do mesmo usuário e empresa.
+  const seed = readLatestScaleOnboardingSeed(companyId, userId);
   if (seed) {
     const preset = getSegmentPreset(seed.segmentId);
     const baseDaily = Math.round(preset.cctGuidelines.dailyHours * 60);
@@ -192,10 +193,10 @@ function buildInitialAnswers(initial: SetupConfig | null): SetupAnswers {
   return setupAnswersSchema.parse({});
 }
 
-function SetupSession({ companyId, unitId, companyName, initialMode, onClose, onComplete, initial, employees }: SetupSessionProps) {
+function SetupSession({ companyId, userId, unitId, companyName, initialMode, onClose, onComplete, initial, employees }: SetupSessionProps) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<'visual' | 'chat'>(() => initialMode ?? 'visual');
-  const [answers, setAnswers] = useState(() => buildInitialAnswers(initial));
+  const [answers, setAnswers] = useState(() => buildInitialAnswers(initial, companyId, userId));
   const [step, setStep] = useState(() => Math.max(0, Math.min(initial?.step ?? 0, 4)));
   const [version, setVersion] = useState(initial?.version || 0);
   const versionRef = useRef(initial?.version || 0);
@@ -937,3 +938,4 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
     </>
   );
 }
+

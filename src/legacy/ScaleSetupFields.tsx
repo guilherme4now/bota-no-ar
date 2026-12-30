@@ -1887,12 +1887,12 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
           <div className="pt-2 space-y-2.5">
             <span className="text-xs font-semibold text-foreground block">
               Jornada contratual padrão da equipe:
-              <HelpTip text="Carga horária semanal contratual padrão da equipe (ex.: 40h, 42h ou 44h por semana). Ao alterar, turnos acima do limite são reajustados automaticamente. Não precisa ser igual ao horário de funcionamento da empresa." />
+              <HelpTip text="Jornada de referência da unidade: 42h na transição atual, 40h por opção explícita. Ao alterar, turnos acima do limite são reajustados automaticamente. Não precisa ser igual ao horário de funcionamento da empresa." />
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[
                 { label: '42h/sem · 8h 24min/dia', sub: 'Regra vigente 16/12/2026 (EC 141/2026)', weekly: 2520, daily: 504 },
-                { label: '40h/sem · 8h/dia', sub: '5x2 etapa final (ou antecipada)', weekly: 2400, daily: 480 },
+                { label: '40h/sem · 8h/dia', sub: 'Opção da empresa · adoção antecipada', weekly: 2400, daily: 480 },
                 ...(a.weekly_minutes === 2640
                   ? [{ label: '44h/sem · 8h 48min/dia', sub: 'Cadastro anterior / exceção em CCT', weekly: 2640, daily: 528 }]
                   : []),

@@ -97,7 +97,7 @@ function answerInstantQuestion(question: string): { text: string; action?: { lab
   }
   if (q.includes('escala') || q.includes('5x2') || q.includes('turno') || q.includes('folga') || q.includes('44') || q.includes('42') || q.includes('40')) {
     return {
-      text: 'Na Escala 5x2, você pode configurar tudo clicando nos cards OU conversando comigo no modo Chat — eu pergunto passo a passo e já salvo setores, turnos, jornada (44h/42h/40h) e equipe automaticamente!',
+      text: 'Na Escala 5x2, você pode configurar tudo clicando nos cards OU conversando comigo no modo Chat — eu pergunto passo a passo e já salvo setores, turnos, jornada (42h como referência atual, 40h por opção da empresa) e equipe automaticamente!',
       action: { label: 'Abrir Escala 5x2', view: 'scale', section: 'planning' },
     };
   }
@@ -309,3 +309,4 @@ export function FloatingSupportCopilot({
     </div>
   );
 }
+

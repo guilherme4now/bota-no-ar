@@ -1127,7 +1127,7 @@ function buildShiftSpecsForIntervals(
     .filter((x) => Number.isFinite(x.startMin) && x.dur > 0);
   if (valid.length === 0) return [];
 
-  const targetDaily = Math.max(240, Math.min(720, Math.round(dailyMinutes || 480)));
+  const targetDaily = Math.max(240, Math.min(720, Math.round(dailyMinutes || 504)));
   const first = valid[0]!;
   const last = valid[valid.length - 1]!;
   const totalOpenMin = valid.reduce((acc, x) => acc + x.dur, 0);
@@ -1272,6 +1272,7 @@ export function generateShiftsFromSchedule(
 
   return { shifts, coverage };
 }
+
 
 
 

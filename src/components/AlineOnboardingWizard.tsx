@@ -27,6 +27,7 @@ import {
 
 export interface AlineOnboardingWizardProps {
   userId: string;
+  companyId?: string;
   moduleKey: OnboardingModuleKey;
   defaultUserName?: string;
   defaultCompanyName?: string;
@@ -39,6 +40,7 @@ const TOTAL_STEPS = 7; // 0..6
 
 export function AlineOnboardingWizard({
   userId,
+  companyId,
   moduleKey,
   defaultUserName = '',
   defaultCompanyName = '',
@@ -51,6 +53,7 @@ export function AlineOnboardingWizard({
     loadOnboardingProgress(userId, moduleKey, {
       userName: defaultUserName,
       companyName: defaultCompanyName,
+      companyId,
     }),
   );
   const [open, setOpen] = useState(false);
@@ -62,6 +65,7 @@ export function AlineOnboardingWizard({
     const loaded = loadOnboardingProgress(userId, moduleKey, {
       userName: defaultUserName,
       companyName: defaultCompanyName,
+      companyId,
     });
     setState(loaded);
     if (autoOpen && !loaded.completed && !loaded.paused) {
@@ -72,7 +76,7 @@ export function AlineOnboardingWizard({
       setOpen(false);
       onOpenChange?.(false);
     }
-  }, [userId, moduleKey, autoOpen, defaultUserName, defaultCompanyName, onOpenChange]);
+  }, [userId, companyId, moduleKey, autoOpen, defaultUserName, defaultCompanyName, onOpenChange]);
 
   const setOpenSafe = (nextOpen: boolean) => {
     setOpen(nextOpen);
@@ -82,7 +86,7 @@ export function AlineOnboardingWizard({
   const updateState = (patch: Partial<OnboardingProgressState>) => {
     setState((prev) => {
       const next = { ...prev, ...patch };
-      saveOnboardingProgress(userId, next);
+      saveOnboardingProgress(userId, next, companyId);
       return next;
     });
   };
@@ -91,7 +95,7 @@ export function AlineOnboardingWizard({
     setFieldError('');
     setState((prev) => {
       const next = { ...prev, answers: { ...prev.answers, ...patch } };
-      saveOnboardingProgress(userId, next);
+      saveOnboardingProgress(userId, next, companyId);
       return next;
     });
   };
@@ -406,7 +410,7 @@ export function AlineOnboardingWizard({
                         <button
                           key={opt.value}
                           type="button"
-                          onClick={() => updateAnswers({ essentialChoice: opt.value })}
+                          onClick={() => updateAnswers({ essentialChoice: opt.value, essentialChoiceExplicit: true })}
                           className={cn(
                             'flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left text-xs transition',
                             state.answers.essentialChoice === opt.value
@@ -648,3 +652,4 @@ export function AlineOnboardingWizard({
     </>
   );
 }
+

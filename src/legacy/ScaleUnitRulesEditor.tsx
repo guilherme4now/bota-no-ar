@@ -207,8 +207,8 @@ export default function ScaleUnitRulesEditor({ answers: a, employees, onChange }
           <div key={i} className="flex flex-wrap gap-2 items-center py-2 border-b border-border text-sm">
             <label>de <input type="date" aria-label="Início da jornada" className={field} value={p.valid_from} onChange={(e) => save({ work_periods: rules.work_periods.map((x, k) => (k === i ? { ...x, valid_from: e.target.value } : x)) })} /></label>
             <label>até <input type="date" aria-label="Fim da jornada" className={field} value={p.valid_until || ''} onChange={(e) => save({ work_periods: rules.work_periods.map((x, k) => (k === i ? { ...x, valid_until: e.target.value || undefined } : x)) })} /></label>
-            <label>diária (min) <input type="number" min={60} max={720} aria-label="Jornada diária em minutos" className={cn(field, 'w-20')} value={p.daily_minutes} onChange={(e) => save({ work_periods: rules.work_periods.map((x, k) => (k === i ? { ...x, daily_minutes: Number(e.target.value) || 480 } : x)) })} /></label>
-            <label>semanal (min) <input type="number" min={60} max={3600} aria-label="Jornada semanal em minutos" className={cn(field, 'w-20')} value={p.weekly_minutes} onChange={(e) => save({ work_periods: rules.work_periods.map((x, k) => (k === i ? { ...x, weekly_minutes: Number(e.target.value) || 2400 } : x)) })} /></label>
+            <label>diária (min) <input type="number" min={60} max={720} aria-label="Jornada diária em minutos" className={cn(field, 'w-20')} value={p.daily_minutes} onChange={(e) => save({ work_periods: rules.work_periods.map((x, k) => (k === i ? { ...x, daily_minutes: Number(e.target.value) || p.daily_minutes } : x)) })} /></label>
+            <label>semanal (min) <input type="number" min={60} max={3600} aria-label="Jornada semanal em minutos" className={cn(field, 'w-20')} value={p.weekly_minutes} onChange={(e) => save({ work_periods: rules.work_periods.map((x, k) => (k === i ? { ...x, weekly_minutes: Number(e.target.value) || p.weekly_minutes } : x)) })} /></label>
             <Button type="button" variant="ghost" size="sm" aria-label="Remover período" onClick={() => remove('work_periods', i)}><Trash2 className="h-4 w-4" /></Button>
           </div>
         ))}
@@ -218,3 +218,4 @@ export default function ScaleUnitRulesEditor({ answers: a, employees, onChange }
     </details>
   );
 }
+

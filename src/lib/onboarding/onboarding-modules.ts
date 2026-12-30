@@ -163,8 +163,7 @@ export const ONBOARDING_MODULES: Record<OnboardingModuleKey, OnboardingModuleCon
     ],
     essentialPromptLabel: 'Qual carga horária semanal você quer usar como referência inicial?',
     essentialOptions: [
-      { value: '5x2_8h48', label: '44h semanais (8h48/dia · Referência até 15/12/2026)', tag: 'Recomendado', hint: 'Referência geral anterior à 1ª etapa da transição' },
-      { value: '5x2_8h24', label: '42h semanais (8h24/dia · Etapa 16/12/2026 a 15/12/2027)', tag: 'Opcional', hint: 'Planejamento da etapa intermediária da transição' },
+      { value: '5x2_8h24', label: '42h semanais (8h24/dia · Etapa 16/12/2026 a 15/12/2027)', tag: 'Recomendado', hint: 'Referência padrão da transição atual' },
       { value: '5x2_8h', label: '40h semanais (8h/dia · Etapa final / adoção antecipada)', tag: 'Opcional', hint: 'Referência final a partir de 16/12/2027 ou condição mais favorável' },
     ],
     legalOrPrivacyNote: 'Aviso importante: 5x2 significa 5 dias de trabalho e 2 de descanso. A carga semanal (44h, 42h ou 40h) e regras de domingos/feriados devem ser sempre validadas com seu contador, RH ou Convenção Coletiva.',
@@ -249,6 +248,7 @@ export interface OnboardingProgressState {
     customSegment: string;
     teamSize: string;
     essentialChoice: string;
+    essentialChoiceExplicit?: boolean;
     privacyConsent: boolean;
   };
   updatedAt: string;
@@ -256,14 +256,14 @@ export interface OnboardingProgressState {
 
 const STORAGE_VERSION = 2;
 
-export function onboardingStorageKey(userId: string, moduleKey: OnboardingModuleKey): string {
-  return `atentai:onboarding:v${STORAGE_VERSION}:${userId || 'guest'}:${moduleKey}`;
+export function onboardingStorageKey(userId: string, moduleKey: OnboardingModuleKey, companyId?: string): string {
+  return `atentai:onboarding:v${STORAGE_VERSION}:${userId || 'guest'}:${moduleKey}${moduleKey === 'scale' && companyId ? ':' + companyId : ''}`;
 }
 
 export function loadOnboardingProgress(
   userId: string,
   moduleKey: OnboardingModuleKey,
-  defaults?: { userName?: string; companyName?: string },
+  defaults?: { userName?: string; companyName?: string; companyId?: string | undefined },
 ): OnboardingProgressState {
   const cfg = ONBOARDING_MODULES[moduleKey];
   const fallback: OnboardingProgressState = {
@@ -287,24 +287,24 @@ export function loadOnboardingProgress(
   };
 
   try {
-    const raw = localStorage.getItem(onboardingStorageKey(userId, moduleKey));
+    const raw = localStorage.getItem(onboardingStorageKey(userId, moduleKey, defaults?.companyId));
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<OnboardingProgressState>;
     if (parsed.version !== STORAGE_VERSION) return fallback;
     return {
       ...fallback,
       ...parsed,
-      answers: { ...fallback.answers, ...(parsed.answers || {}) },
+      answers: { ...fallback.answers, ...(parsed.answers || {}), ...(moduleKey === 'scale' && (!parsed.answers?.essentialChoiceExplicit || !cfg.essentialOptions.some(o => o.value === parsed.answers?.essentialChoice)) ? { essentialChoice: fallback.answers.essentialChoice, essentialChoiceExplicit: false } : {}) },
     };
   } catch {
     return fallback;
   }
 }
 
-export function saveOnboardingProgress(userId: string, state: OnboardingProgressState): void {
+export function saveOnboardingProgress(userId: string, state: OnboardingProgressState, companyId?: string): void {
   try {
     const next = { ...state, updatedAt: new Date().toISOString() };
-    localStorage.setItem(onboardingStorageKey(userId, state.moduleKey), JSON.stringify(next));
+    localStorage.setItem(onboardingStorageKey(userId, state.moduleKey, companyId), JSON.stringify(next));
   } catch {
     // ignore quota errors
   }
@@ -330,23 +330,17 @@ export function trackOnboardingEvent(
   }
 }
 
-export function readLatestScaleOnboardingSeed(): {
+export function readLatestScaleOnboardingSeed(companyId?: string, userId?: string): {
   segmentId: string;
   dailyMinutes: number;
   weeklyMinutes: number;
 } | null {
   try {
-    const prefix = `atentai:onboarding:v${STORAGE_VERSION}:`;
-    let latest: OnboardingProgressState | null = null;
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const k = localStorage.key(i);
-      if (!k || !k.startsWith(prefix) || !k.endsWith(':scale')) continue;
-      const parsed = JSON.parse(localStorage.getItem(k) || 'null') as OnboardingProgressState | null;
-      if (parsed && (!latest || parsed.updatedAt > latest.updatedAt)) {
-        latest = parsed;
-      }
-    }
-    if (!latest) return null;
+    if (!companyId || !userId) return null;
+    const raw = localStorage.getItem(onboardingStorageKey(userId, 'scale', companyId));
+    if (!raw) return null;
+    const latest = JSON.parse(raw) as OnboardingProgressState;
+    if (latest.version !== STORAGE_VERSION || !latest.completed || latest.moduleKey !== 'scale') return null;
     const segMap: Record<string, string> = {
       padaria: 'padaria',
       restaurante: 'restaurante',
@@ -354,11 +348,10 @@ export function readLatestScaleOnboardingSeed(): {
       servicos: 'geral',
     };
     const hoursMap: Record<string, { dailyMinutes: number; weeklyMinutes: number }> = {
-      '5x2_8h48': { dailyMinutes: 528, weeklyMinutes: 2640 },
       '5x2_8h24': { dailyMinutes: 504, weeklyMinutes: 2520 },
       '5x2_8h': { dailyMinutes: 480, weeklyMinutes: 2400 },
     };
-    const h = hoursMap[latest.answers.essentialChoice] ?? hoursMap['5x2_8h48']!;
+    const h = (latest.answers.essentialChoiceExplicit ? hoursMap[latest.answers.essentialChoice] : undefined) ?? hoursMap['5x2_8h24']!;
     return {
       segmentId: segMap[latest.answers.segmentId] || 'geral',
       dailyMinutes: h.dailyMinutes,
@@ -368,3 +361,4 @@ export function readLatestScaleOnboardingSeed(): {
     return null;
   }
 }
+

@@ -17,6 +17,7 @@ interface Props {
   companyId: string;
   unitId: string;
   suggestion?: HourSuggestion | null;
+  initialPage?: 'shifts' | 'hours' | 'coverage';
   onClose: () => void;
   onSaved: () => void | Promise<void>;
 }
@@ -45,10 +46,10 @@ export default function ScaleOperationEditor(props: Props) {
     : <OperationSession {...props} initial={query.data}/>;
 }
 
-function OperationSession({ initial, companyId, unitId, suggestion, onClose, onSaved }: Props & {initial: SetupConfig}) {
+function OperationSession({ initial, companyId, unitId, suggestion, initialPage, onClose, onSaved }: Props & {initial: SetupConfig}) {
   const validSuggestion=Boolean(suggestion&&suggestion.setupVersion===initial.version&&initial.answers.shifts.some(s=>s.id===suggestion.original.id&&s.start===suggestion.original.start&&s.end===suggestion.original.end&&s.pause===suggestion.original.pause&&s.sector===suggestion.original.sector));
   const [answers, setAnswers] = useState(()=>validSuggestion&&suggestion?{...initial.answers,shifts:initial.answers.shifts.map(s=>s.id===suggestion.original.id?{...s,start:suggestion.proposed.start,end:suggestion.proposed.end,pause:suggestion.proposed.pause}:s)}:initial.answers);
-  const [page,setPage] = useState<'shifts'|'hours'|'coverage'>('shifts');
+  const [page,setPage] = useState<'shifts'|'hours'|'coverage'>(initialPage ?? 'shifts');
   const [sector,setSector] = useState('');
   const [saving,setSaving] = useState(false);
   const [error,setError] = useState('');
@@ -130,9 +131,9 @@ function OperationSession({ initial, companyId, unitId, suggestion, onClose, onS
         {page==='hours' && <>
           {answers.model==='5x2'&&<section className="rounded-xl border bg-card p-3 space-y-2" aria-label="Jornada de referência da unidade">
             <div className="flex flex-wrap items-center justify-between gap-2"><div><strong className="text-sm">Jornada de referência da unidade</strong><p className="text-lg font-semibold">{formatMinutesHM(answers.weekly_minutes)}/sem · {formatMinutesHM(answers.daily_minutes)}/dia</p></div>
-              {(answers.weekly_minutes!==2520||answers.daily_minutes!==504)&&<Button type="button" variant="outline" size="sm" onClick={()=>update({...answers,weekly_minutes:2520,daily_minutes:504})}>Usar 42h como referência</Button>}
+              <div className="flex flex-wrap gap-2"><Button type="button" aria-pressed={answers.weekly_minutes===2520&&answers.daily_minutes===504} variant={answers.weekly_minutes===2520?'default':'outline'} size="sm" onClick={()=>update({...answers,weekly_minutes:2520,daily_minutes:504})}>Usar 42h como referência</Button><Button type="button" aria-pressed={answers.weekly_minutes===2400&&answers.daily_minutes===480} variant={answers.weekly_minutes===2400?'default':'outline'} size="sm" onClick={()=>update({...answers,weekly_minutes:2400,daily_minutes:480})}>Optar por 40h</Button></div>
             </div>
-            <p className="text-xs text-muted-foreground">A referência de 42h não modifica os contratos individuais existentes nem os horários dos turnos. Quem não tem regime individual definido herda a referência da unidade. Regras mais restritas continuam válidas.</p>
+            <p className="text-xs text-muted-foreground">42h é a referência da transição atual. 40h é uma opção explícita da empresa. A mudança não modifica contratos individuais existentes nem horários dos turnos. Regras vigentes mais restritas continuam válidas; revise a jornada efetiva após salvar e recalcular.</p>
           </section>}
           <label className="block text-sm font-medium">Segmento da empresa
             <select aria-label="Segmento da empresa" value={answers.segment} onChange={e=>update({...answers,segment:e.target.value,segment_custom:e.target.value==='geral'?answers.segment_custom:''})}>
@@ -190,3 +191,4 @@ function OperationSession({ initial, companyId, unitId, suggestion, onClose, onS
     </DialogContent>
   </Dialog>;
 }
+

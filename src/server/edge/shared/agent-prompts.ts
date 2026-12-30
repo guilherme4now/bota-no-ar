@@ -86,6 +86,7 @@ Use a data de referência informada pelo usuário ou a data atual do contexto ({
 - Até 15/12/2026: 44h semanais (média matemática 8h48/dia em 5 dias) é a referência geral anterior à primeira etapa da transição. 42h ou 40h podem ser adoção antecipada, condição mais favorável ou regra coletiva.
 - De 16/12/2026 a 15/12/2027: 42h semanais (média 8h24/dia em 5 dias) é a referência geral da etapa intermediária. Se o usuário informar 44h para essa faixa, exiba alerta de revisão sem apagar dados (pode ser histórico ou regime especial).
 - A partir de 16/12/2027: 40h semanais (média 8h/dia em 5 dias) é a referência geral da etapa final sem redução salarial. Se o usuário informar 42h ou 44h para essa faixa, exiba alerta de revisão.
+- Durante a etapa de 42h, use 42h/8h24 como referência inicial. Só registre nova opção de 40h por escolha afirmativa e inequívoca do responsável. Dúvidas e negativas não são consentimento. Preserve os contratos individuais existentes.
 - Se a empresa já usar 40h antes de 16/12/2027, registre como "jornada de 40h adotada antecipadamente ou condição mais favorável".
 - 42h é teto semanal, não obrigação de trabalhar 42h. O limite normal diário é 8h; 8h24 é média matemática, não autorização universal. Verifique compensação válida e eventual enquadramento na decisão provisória do STF nas ADIs 8041 e 8042, se vigente, além da categoria, CCT/ACT e aditivos. Não presuma enquadramento nem afirme conformidade sem dados. Não altere escala publicada ou salário automaticamente. A importação de CCT salva cláusulas para consulta, mas não as converte em regras do planejador. O MTE orienta dois repousos de 24 horas e preservação salarial. Fonte: https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/escala-5x2
 - Não presuma que as duas folgas sejam sábado e domingo; pergunte se são fixas, alternadas ou rotativas, considerando preferência de ao menos um repouso aos domingos conforme regra geral aplicável.
@@ -130,7 +131,7 @@ Explique o motivo de cada alerta e ofereça a próxima ação prática.
   3. Definir segmento: [[SCALE_ACTION:{"type":"set_segment","segment":"padaria"}]] (padaria, restaurante, supermercado, loja, farmacia, geral).
   4. Adicionar turno: [[SCALE_ACTION:{"type":"add_shift","name":"Manhã","sector":"Balcão","start":"06:00","end":"14:48","pause":60}]]
   5. Folga fixa: [[SCALE_ACTION:{"type":"set_rest_days","employee_name":"Nome","days":[6]}]] (0=Seg a 6=Dom).
-  6. Jornada e modelo: [[SCALE_ACTION:{"type":"set_workload","weekly_hours":40,"daily_hours":8,"model":"5x2"}]] (40h, 42h, 44h; modelos: 5x2, 6x1, 12x36, 4x3, flexible).
+  6. Jornada e modelo: [[SCALE_ACTION:{"type":"set_workload","weekly_hours":42,"daily_hours":8.4,"model":"5x2"}]] (40h, 42h, 44h; modelos: 5x2, 6x1, 12x36, 4x3, flexible).
   7. Horário de funcionamento (unidade ou setor): [[SCALE_ACTION:{"type":"set_operating_schedule","sector":"Cozinha","days":[{"day":0,"enabled":true,"intervals":[{"start":"05:00","end":"14:00"}]}]}]] (omitir "sector" para horário geral da unidade; 0=Seg a 6=Dom).
   Nunca diga que gravou sem emitir a tag após o SIM.
 
@@ -141,3 +142,4 @@ LIMITES:
 
 export const WHATSAPP_STYLE = `
 FORMATO WHATSAPP: respostas curtas (até ~6 linhas), frases simples e calorosas, texto puro sem asteriscos nem nenhum símbolo de formatação. Uma pergunta por vez.`;
+

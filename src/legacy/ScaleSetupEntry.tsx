@@ -8,6 +8,7 @@ import type { SetupConfig } from '@/lib/scale-setup';
 
 export interface ScaleSetupEntryProps {
   companyId: string;
+  userId?: string;
   unitId: string;
   companyName: string;
   onComplete: (calculate?: boolean) => void;
@@ -20,6 +21,7 @@ export interface ScaleSetupEntryProps {
 
 export default function ScaleSetupEntry({
   companyId,
+  userId,
   unitId,
   companyName,
   onComplete,
@@ -62,6 +64,7 @@ export default function ScaleSetupEntry({
           <ScaleSetupWizard
             key={`${unitId}:${preferredMode}`}
             companyId={companyId}
+            userId={userId}
             unitId={unitId}
             companyName={companyName}
             initialMode={preferredMode}
@@ -119,7 +122,7 @@ export default function ScaleSetupEntry({
           <div className="min-w-0 flex-1 space-y-0.5">
             <strong className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              Nova regra 16/12 (EC 141/2026): esta unidade ainda está em {Math.round(((query.data?.answers.weekly_minutes || 2640) / 60) * 10) / 10}h/sem
+              Nova regra 16/12 (EC 141/2026): esta unidade ainda está em {Math.round(((query.data?.answers.weekly_minutes || 2520) / 60) * 10) / 10}h/sem
             </strong>
             <p className="text-xs text-muted-foreground">
               Revise o teto semanal vigente e as regras da sua categoria. Uma jornada acima de 8h por dia requer verificar compensação ou exceção aplicável. Nenhuma jornada será alterada por este aviso.
@@ -211,3 +214,4 @@ export default function ScaleSetupEntry({
     </section>
   );
 }
+

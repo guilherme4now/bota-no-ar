@@ -276,7 +276,8 @@ export default function ScaleOnboarding({ activeOrg, onComplete, onSkip }) {
         {step === 'rules' && (
           <div className="onboarding-body">
             <h2>Regras da jornada</h2>
-            <p className="onboarding-desc">O padrão é 5x2: 8 horas por dia, 40 horas por semana e folga no sábado e no domingo. Você pode ajustar depois na aba Jornada.</p>
+            <p className="onboarding-desc">A referência atual é 42h por semana (8h24 por dia), com cinco dias de trabalho e dois de descanso. A empresa pode optar por 40h, preservando as condições contratuais.</p>
+            <div className="flex flex-wrap gap-2"><button type="button" className="setup-skip" aria-pressed={weeklyMax === 2520} onClick={() => { setWeeklyMax(2520); setDailyMax(504); }}>42h · padrão</button><button type="button" className="setup-skip" aria-pressed={weeklyMax === 2400} onClick={() => { setWeeklyMax(2400); setDailyMax(480); }}>40h · opção da empresa</button></div>
             <label className="auth-form-label">Jornada diária máxima (minutos)<input type="number" value={dailyMax} onChange={(e) => setDailyMax(parseInt(e.target.value) || 0)} /></label>
             <label className="auth-form-label">Jornada semanal máxima (minutos)<input type="number" value={weeklyMax} onChange={(e) => setWeeklyMax(parseInt(e.target.value) || 0)} /></label>
             <label className="auth-form-label">Folga semanal
@@ -306,3 +307,4 @@ export default function ScaleOnboarding({ activeOrg, onComplete, onSkip }) {
     </div>
   );
 }
+

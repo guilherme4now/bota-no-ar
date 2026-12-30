@@ -99,6 +99,13 @@ export function matchTinaFaq(text: string): string | null {
  * Interpreta uma mensagem em linguagem natural (português do Brasil) e extrai
  * todos os dados de configuração presentes na frase, sem chamar API externa.
  */
+export function isExplicit40HourChoice(raw: string): boolean {
+  const q = raw.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (/[?]/.test(q) || /\b(?:nao|sem|evitar|em vez|antes|antigo|historico|ou|duvida)\b/.test(q)) return false;
+  return /^40\s*(?:h(?:oras)?(?:\s*\/\s*sem(?:ana)?)?|horas(?:\s+semanais)?)?\s*[.!]?$/.test(q)
+    || /\b(?:quero|escolho|opto por|adotar|adote|usar|use|definir|defina|jornada(?: de)?|alterar para|mudar para|confirmo)\s+(?:a jornada de\s+)?40\s*(?:h|horas)\b/.test(q);
+}
+
 export function interpretTinaMessage(
   rawText: string,
   stage: 'segment' | 'schedule' | 'workload' | 'period' | 'team' | 'done',
@@ -260,6 +267,7 @@ export function interpretTinaMessage(
     weeklyHours = 42;
     dailyMinutes = 504;
   } else if (/\b(?:40\s*h|40\s*horas)\b/i.test(q)) {
+    if (!isExplicit40HourChoice(text)) return { summaryItems: [], clarification: '40h é uma opção da empresa. Deseja realmente selecionar 40h ou manter a referência atual de 42h? Não alterei sua jornada.' };
     weeklyHours = 40;
     dailyMinutes = 480;
   } else if (/\b(?:36\s*h|36\s*horas|7h12)\b/i.test(q)) {
@@ -335,3 +343,4 @@ export function interpretTinaMessage(
     summaryItems,
   };
 }
+
