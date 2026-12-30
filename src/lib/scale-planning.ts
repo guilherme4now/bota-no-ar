@@ -83,7 +83,10 @@ export function employeeEffectiveLimits(employeeId:string,dates:string[],c:Plann
  // Apply the date-dependent general cap only to ordinary 5x2 regimes, never rewrite historic configuration.
  // Weeks spanning a change use the stricter reference as a conservative planning constraint.
  if(!alternating && (cfg?.regime.startsWith('5x2_') || (!cfg && a.model==='5x2')) && dates.length){
-  maxDailyMinutes=Math.min(maxDailyMinutes,c.rules.daily);
+  // Preserve explicit shorter contracts and historic compensated 44h regimes.
+  const contractedDaily=regimeWeekly!==null&&regimeWeekly<=2400?regimeDaily??Infinity:Infinity;
+  const finalStageDaily=dates.some(date=>getTransitionRuleForDate(date).reference_weekly_hours===40)?480:Infinity;
+  maxDailyMinutes=Math.min(maxDailyMinutes,c.rules.daily,contractedDaily,finalStageDaily);
   maxWeeklyMinutes=Math.min(maxWeeklyMinutes,c.rules.weekly,...dates.map(date=>getTransitionRuleForDate(date).reference_weekly_hours*60));
   const excusedDays=openDays.filter(day=>{const date=dates[day];return !!date&&!vacationOnDate(c.vacations||[],employeeId,date)&&!fixedRestDays(a,employeeId).includes(day)&&!((c.rules.restDay==='sabado_domingo'&&(day===5||day===6))||(c.rules.restDay==='domingo'&&day===6)||(c.rules.restDay==='segunda'&&day===0))&&approvedFullDayOff(c,employeeId,date);}).length;
   requiredWorkdays=Math.min(available-excusedDays,Math.max(0,requiredWorkdays-excusedDays));
@@ -211,3 +214,4 @@ export function minimumCoveragePercent(coverage: PlanResult['coverage']): number
  const filled=coverage.reduce((n,r)=>n+Math.min(r.actual,r.minimum),0);
  return !minimum||filled>=minimum?100:Math.min(99,Math.round(100*filled/minimum));
 }
+

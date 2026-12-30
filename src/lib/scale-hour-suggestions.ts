@@ -1,9 +1,10 @@
 import { addDays, format, parseISO, startOfWeek } from 'date-fns';
-import { analyzePlan, assignmentAllowed, employeeEffectiveLimits, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanningContext } from './scale-planning';
+import { analyzePlan, assignmentAllowed, configuredHolidayDates, employeeEffectiveLimits, makeAssignment, netMinutes, publicationPauseInsufficient, weekDates, type PlanAssignment, type PlanningContext } from './scale-planning';
 import { formatTimeMinutes, parseTimeMinutes, resolveSectorOperatingSchedule, shiftFitsDayOperatingHours } from './scale-operating-engine';
-import { shiftMinutes, type SetupAnswers } from './scale-setup';
-import { fromZonedTime } from 'date-fns-tz';
-import { workRuleOn } from './scale-unit-rules';
+import { shiftMinutes, shiftDurationDetails, type SetupAnswers } from './scale-setup';
+import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
+import { unitRuleFindings, workRuleOn } from './scale-unit-rules';
+import { createHourCoverageModel, type HourChange } from './scale-hour-coverage';
 import { isPlanningDate } from './scale-planning-period';
 
 type Shift=SetupAnswers['shifts'][number];
@@ -13,6 +14,8 @@ export interface HourSuggestion {
   proposed:Shift;
   setupVersion:number;
   addedMinutesPerDay:number;
+  estimatedCoverageGain:number;
+  nightReview:boolean;
   people:{name:string;week:string;currentMinutes:number;recommendedMinutes:number;limitMinutes:number}[];
 }
 const weekOf=(date:string)=>format(startOfWeek(parseISO(date),{weekStartsOn:1}),'yyyy-MM-dd');
@@ -22,15 +25,18 @@ const weekOf=(date:string)=>format(startOfWeek(parseISO(date),{weekStartsOn:1}),
  * contract, add days, reduce minimum staffing or write a schedule. Only
  * complete calculable weeks participate in validation.
  */
-export function suggestShiftHourExtensions(c:PlanningContext, assignments:PlanAssignment[], dates:string[]):HourSuggestion[]{
+export function suggestShiftHourExtensions(c:PlanningContext, assignments:PlanAssignment[], dates:string[],sector?:string):HourSuggestion[]{
   if(c.answers.model!=='5x2'||c.answers.rest_mode==='alternating_6x1_4x3'||c.answers.weekly_minutes!==2520||c.rules.weekly<2520||c.rules.daily<504)return [];
   const scope=new Set(dates);
   const weeks=[...new Set(dates.map(weekOf))].filter(w=>weekDates(w).filter(d=>isPlanningDate(d,c.planningStart)).every(d=>scope.has(d)));
   const active=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
   const byWeek=weeks.map(w=>({week:w,dates:weekDates(w),rows:assignments.filter(a=>weekOf(a.date)===w)}));
   const candidates:HourSuggestion[]=[];
+  const model=createHourCoverageModel(c,assignments,dates);
+  const baselines=new Map(byWeek.map(w=>[w.week,analyzePlan(w.rows,w.week,c)]));
   let shiftsSuggested=0;
   for(const original of c.answers.shifts){
+    if(sector&&original.sector!==sector)continue;
     const oldNet=shiftMinutes(original.start,original.end,original.pause);
     if(oldNet<=0||oldNet>=504)continue;
     const affected=active.filter(e=>c.answers.employee_shifts[e.id]?.includes(original.id));
@@ -41,6 +47,14 @@ export function suggestShiftHourExtensions(c:PlanningContext, assignments:PlanAs
       const cfg=c.answers.employees_config[e.id];
       return cfg&&(cfg.regime!=='5x2_8h24'||Math.round(cfg.weekly_hours*60)!==2520||Math.round(cfg.daily_hours*60)!==504);
     }))continue;
+    // A template suggestion cannot safely reinterpret manually altered
+    // timestamps or stand-alone shifts that are not part of this draft.
+    if(assignments.some(a=>{
+      if(a.shift_id!==original.id)return false;
+      const expected=makeAssignment(a.employee_id,original,a.date,c.timezone);
+      return a.starts_at!==expected.starts_at||a.ends_at!==expected.ends_at||a.break_minutes!==expected.break_minutes;
+    }))continue;
+    if(c.existing.some(a=>a.status!=='cancelled'&&affected.some(e=>e.id===a.employee_id)&&scope.has(formatInTimeZone(a.starts_at,c.timezone,'yyyy-MM-dd'))))continue;
     let cap=504-oldNet;
     const rowsByPerson:{name:string;week:string;currentMinutes:number;limitMinutes:number;count:number}[]=[];
     for(const w of byWeek){
@@ -56,18 +70,25 @@ export function suggestShiftHourExtensions(c:PlanningContext, assignments:PlanAs
     }
     if(!rowsByPerson.length||cap<=0)continue;
     const sectorSchedule=resolveSectorOperatingSchedule(c.answers,original.sector).schedule;
-    // Only inspect a small bounded set of gains so this remains a fast, user-triggered diagnostic.
-    const gains=[...new Set([cap,Math.min(cap,Math.max(0,original.pause-Math.max(60,c.rules.pause))),Math.min(cap,120),Math.min(cap,60),Math.min(cap,24),Math.min(cap,15)])].filter(n=>n>0).sort((a,b)=>b-a);
+    // Try every minute of the allowable balance, not just 15/24/60 minute presets.
+    const gains=Array.from({length:Math.floor(cap)},(_,i)=>Math.floor(cap)-i);
     const found=new Map<HourSuggestion['method'],HourSuggestion>();
     const start=parseTimeMinutes(original.start,false),end=parseTimeMinutes(original.end,false);
+    const targetMethods=original.pause>Math.max(60,c.rules.pause)?4:3;
+    // Candidate splits include actual operating/availability boundaries,
+    // not only equal halves. Avoid quadratic minute-by-minute split enumeration.
+    const startBounds=[...sectorSchedule.flatMap(d=>d.intervals.map(x=>parseTimeMinutes(x.start,false))),...c.availability.filter(x=>affected.some(e=>e.id===x.employee_id)).map(x=>parseTimeMinutes(x.start_time.slice(0,5),false))];
+    const endBounds=[...sectorSchedule.flatMap(d=>d.intervals.map(x=>parseTimeMinutes(x.end,true))),...c.availability.filter(x=>affected.some(e=>e.id===x.employee_id)).map(x=>parseTimeMinutes(x.end_time.slice(0,5),true))];
     for(const gain of gains){
       const floor=Math.max(60,c.rules.pause);
       const keepPause=Math.max(original.pause,floor);
       const reduction=Math.min(gain,Math.max(0,original.pause-floor));
+      const fullSpan=gain+keepPause-original.pause;
+      const splitCandidates=[...new Set([Math.floor(fullSpan/2),Math.round(fullSpan/4),Math.round(3*fullSpan/4),...startBounds.map(min=>start-min),...endBounds.flatMap(min=>[end+fullSpan-min,end+fullSpan-min-1440])])].filter(before=>before>0&&before<fullSpan);
       const options:{method:HourSuggestion['method'];pause:number;before:number;span:number}[]=[
         {method:'later',pause:keepPause,before:0,span:gain+keepPause-original.pause},
         {method:'earlier',pause:keepPause,before:gain+keepPause-original.pause,span:gain+keepPause-original.pause},
-        {method:'combined',pause:keepPause,before:Math.floor((gain+keepPause-original.pause)/2),span:gain+keepPause-original.pause},
+        ...splitCandidates.map(before=>({method:'combined' as const,pause:keepPause,before,span:fullSpan})),
       ];
       if(reduction===gain)options.push({method:'break',pause:original.pause-reduction,before:0,span:0});
       else if(reduction>0)options.push({method:'combined',pause:original.pause-reduction,before:0,span:gain-reduction},{method:'combined',pause:original.pause-reduction,before:gain-reduction,span:gain-reduction});
@@ -79,6 +100,10 @@ export function suggestShiftHourExtensions(c:PlanningContext, assignments:PlanAs
         const openDays=c.answers.coverage.filter(r=>r.shift_id===original.id&&(r.minimum>0||r.ideal>0)).map(r=>r.day);
         if(!openDays.length||openDays.some(day=>!shiftFitsDayOperatingHours(proposed,day,sectorSchedule).fits))continue;
         if(assignments.some(a=>a.shift_id===original.id&&c.answers.special_dates.some(d=>d.date===a.date&&d.employee_overrides?.some(o=>o.employee_id===a.employee_id&&o.mode!=='default'))))continue;
+        const changes=assignments.filter(a=>a.shift_id===original.id).map(old=>({old,next:makeAssignment(old.employee_id,proposed,old.date,c.timezone)}));
+        if(changes.some(x=>publicationPauseInsufficient(x.next,c.rules)||!assignmentAllowed(x.next,c)))continue;
+        const impact=model.score(changes);
+        if(impact.loss>0)continue;
         const ctx={...c,answers:{...c.answers,shifts:c.answers.shifts.map(s=>s.id===original.id?proposed:s)}};
         const crossWeekSafe=affected.every(e=>{
           const oldRows=assignments.filter(a=>a.employee_id===e.id).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
@@ -99,23 +124,23 @@ export function suggestShiftHourExtensions(c:PlanningContext, assignments:PlanAs
         if(!crossWeekSafe)continue;
         const safe=byWeek.every(w=>{
           if(!w.rows.some(a=>a.shift_id===original.id))return true;
-          const baseline=analyzePlan(w.rows,w.week,c);
+          const baseline=baselines.get(w.week)!;
           const updated=w.rows.map(a=>a.shift_id===original.id?makeAssignment(a.employee_id,proposed,a.date,c.timezone):a);
           const review=analyzePlan(updated,w.week,ctx);
           // A suggestion is not a promise of coverage. Reject any new block,
           // any new issue, and any regression in minimum coverage.
-          const existingIssues=new Set(baseline.issues);
-          return review.coverage_percent>=baseline.coverage_percent&&review.issues.every(i=>existingIssues.has(i))&&!(review.warnings??[]).some(w=>w.severity==='block');
+          const existingIssues=new Set(baseline.issues.filter(i=>!baseline.coverage_issues?.includes(i)));
+          return review.coverage_percent>=baseline.coverage_percent&&review.issues.filter(i=>!review.coverage_issues?.includes(i)).every(i=>existingIssues.has(i))&&!(review.warnings??[]).some(w=>w.severity==='block');
         });
         if(!safe)continue;
-        found.set(method,{method,original,proposed,setupVersion:c.setup_version,addedMinutesPerDay:gain,people:rowsByPerson.map(p=>({name:p.name,week:p.week,currentMinutes:p.currentMinutes,recommendedMinutes:p.currentMinutes+p.count*gain,limitMinutes:p.limitMinutes}))});
+        found.set(method,{method,original,proposed,setupVersion:c.setup_version,addedMinutesPerDay:gain,estimatedCoverageGain:impact.gain,nightReview:shiftDurationDetails(proposed.start,proposed.end,proposed.pause).isNight,people:rowsByPerson.map(p=>({name:p.name,week:p.week,currentMinutes:p.currentMinutes,recommendedMinutes:p.currentMinutes+p.count*gain,limitMinutes:p.limitMinutes}))});
       }
-      if(found.size===4)break;
+      if(found.size===targetMethods)break;
     }
     if(found.size){candidates.push(...found.values());shiftsSuggested++;}
     if(shiftsSuggested>=6)break;
   }
-  return candidates.sort((a,b)=>b.addedMinutesPerDay-a.addedMinutesPerDay);
+  return candidates.sort((a,b)=>b.estimatedCoverageGain-a.estimatedCoverageGain||b.addedMinutesPerDay-a.addedMinutesPerDay);
 }
 
 
@@ -134,9 +159,28 @@ export interface CollectiveSimulation {
   employee:string;
   currentMinutes:number;
   proposedMinutes:number;
+  estimatedCoverageGain:number;
+  nightReview:boolean;
   days:{date:string;original:Shift;proposed:Shift;minutes:number;shortage:boolean}[];
 }
 const validDate=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+
+/** Time changes stay on the same calendar start date and preserve the meal minimum. */
+function variants(original:Shift,gain:number,pauseFloor:number):Shift[]{
+  const start=parseTimeMinutes(original.start,false),end=parseTimeMinutes(original.end,false);
+  const keep=Math.max(original.pause,pauseFloor);
+  const pauses=gain>0?[Math.max(pauseFloor,original.pause-gain),keep]:[keep];
+  const result:Shift[]=[];
+  for(const pause of new Set(pauses)){
+    const span=gain+pause-original.pause;
+    for(const before of new Set([0,span,Math.floor(span/2),Math.round(span/4),Math.round(3*span/4)])){
+      if(start-before<0||start-before>=1440)continue;
+      const proposed={...original,start:formatTimeMinutes(start-before),end:formatTimeMinutes((end+span-before+1440)%1440),pause};
+      if(shiftMinutes(proposed.start,proposed.end,pause)===shiftMinutes(original.start,original.end,original.pause)+gain&&shiftMinutes(proposed.start,proposed.end,pause)>0)result.push(proposed);
+    }
+  }
+  return result;
+}
 
 export function simulateCollectiveCompensation(c:PlanningContext,assignments:PlanAssignment[],dates:string[],input:CollectiveSimulationInput):CollectiveSimulation[]{
   if(!input.confirmed||!input.instrument.trim()||!validDate(input.validFrom)||!validDate(input.validUntil)||input.validFrom>input.validUntil||
@@ -147,8 +191,10 @@ export function simulateCollectiveCompensation(c:PlanningContext,assignments:Pla
   const cfg=c.answers.employees_config[e.id];
   if(cfg&&(cfg.regime!=='5x2_8h24'||Math.round(cfg.weekly_hours*60)!==2520||Math.round(cfg.daily_hours*60)!==504))return [];
   const scope=new Set(dates);
+  const model=createHourCoverageModel(c,assignments,dates);
   const result:CollectiveSimulation[]=[];
-  for(const week of new Set(dates.map(weekOf))){
+  const accumulated:HourChange[]=[];
+  for(const week of [...new Set(dates.map(weekOf))].sort()){
     const wd=weekDates(week);
     if(wd.some(d=>!scope.has(d)||!isPlanningDate(d,c.planningStart)||d<input.validFrom||d>input.validUntil||(workRuleOn(c.answers.unit_rules,d)?.weekly_minutes??2520)<2520))continue;
     const limits=employeeEffectiveLimits(e.id,wd,c);
@@ -156,10 +202,14 @@ export function simulateCollectiveCompensation(c:PlanningContext,assignments:Pla
     const all=assignments.filter(a=>a.employee_id===e.id);
     const rows=all.filter(a=>wd.includes(a.date));
     if(rows.length!==5||new Set(rows.map(a=>a.date)).size!==5)continue;
-    const baseline=analyzePlan(assignments.filter(a=>wd.includes(a.date)),week,c);
+    const weekRows=assignments.filter(a=>wd.includes(a.date));
+    const baseline=analyzePlan(weekRows,week,c);
+    const names=new Map(c.employees.map(x=>[x.id,x.display_name]));
+    const blockers=(rs:PlanAssignment[])=>unitRuleFindings(rs,wd,c.answers.unit_rules,names,c.timezone,c.answers.operating_days,configuredHolidayDates(c,wd)).filter(f=>f.severity==='block').map(f=>f.message);
+    const originalBlocks=new Set(blockers(weekRows));
     if(baseline.issues.some(issue=>issue.startsWith(e.display_name+':')&&!baseline.coverage_issues?.includes(issue)))continue;
     const current=rows.reduce((n,a)=>n+netMinutes(a),0);
-    if(current>=2520)continue;
+    if(current>2520)continue;
     const days:CollectiveSimulation['days']=[];
     for(const a of rows){
       const original=c.answers.shifts.find(s=>s.id===a.shift_id);
@@ -167,65 +217,108 @@ export function simulateCollectiveCompensation(c:PlanningContext,assignments:Pla
          c.answers.special_dates.some(d=>d.date===a.date&&d.employee_overrides?.some(o=>o.employee_id===e.id&&o.mode!=='default')))break;
       const expected=makeAssignment(e.id,original,a.date,c.timezone);
       if(expected.starts_at!==a.starts_at||expected.ends_at!==a.ends_at||expected.break_minutes!==a.break_minutes)break;
-      const shortage=baseline.coverage.some(r=>r.date===a.date&&r.actual<r.minimum&&c.answers.shifts.some(s=>s.id===r.shift_id&&s.sector===original.sector));
-      days.push({date:a.date,original,proposed:original,minutes:netMinutes(a),shortage});
+      days.push({date:a.date,original,proposed:original,minutes:netMinutes(a),shortage:false});
     }
-    if(days.length!==5||!days.some(d=>d.shortage))continue;
-    let remaining=2520-current;
-    // Preserve all five dates, prioritize shortage days, then use ordinary
-    // daily capacity elsewhere. The hypothetical cap is never passed to a writer.
-    for(const d of [...days].sort((a,b)=>Number(b.shortage)-Number(a.shortage)||a.date.localeCompare(b.date))){
-      const old=d.minutes;
-      const period=workRuleOn(c.answers.unit_rules,d.date);
+    if(days.length!==5)continue;
+    const allChanges=(trial:Map<string,Shift>)=>[...accumulated,...rows.flatMap(old=>{
+      const s=trial.get(old.date);
+      return s?[{old,next:makeAssignment(e.id,s,old.date,c.timezone)}]:[];
+    })];
+    const allowed=(date:string,s:Shift)=>{
+      const a=makeAssignment(e.id,s,date,c.timezone);
+      if(formatInTimeZone(Date.parse(a.ends_at)-1,c.timezone,'yyyy-MM-dd')>input.validUntil)return false;
+      const day=wd.indexOf(date);
+      const period=workRuleOn(c.answers.unit_rules,date);
       const overtime=c.answers.unit_rules?.overtime;
       const unitCap=(period?.daily_minutes??504)+(overtime?.policy==='proibido'?0:overtime?.max_daily_extra_minutes??120);
-      const cap=Math.min(remaining,unitCap-old,(d.shortage?input.dailyMaxMinutes:504)-old);
-      if(cap<=0)continue;
-      const start=parseTimeMinutes(d.original.start,false),end=parseTimeMinutes(d.original.end,false);
-      const schedule=resolveSectorOperatingSchedule(c.answers,d.original.sector).schedule;
-      const day=wd.indexOf(d.date);
-      // Evaluate minute precision, preserving actual open intervals and availability.
-      outer:for(let gain=cap;gain>0;gain--){
-        const keep=Math.max(60,c.rules.pause,d.original.pause);
-        const reduced=Math.max(60,c.rules.pause,d.original.pause-gain);
-        for(const pause of new Set([reduced,keep])){
-          const span=gain+pause-d.original.pause;
-          for(const before of new Set([0,span,Math.floor(span/2)])){
-            if(span<0||start-before<0)continue;
-            const proposed={...d.original,start:formatTimeMinutes(start-before),end:formatTimeMinutes((end+span-before)%1440),pause};
-            if(shiftMinutes(proposed.start,proposed.end,pause)!==old+gain||!shiftFitsDayOperatingHours(proposed,day,schedule).fits)continue;
-            const a=makeAssignment(e.id,proposed,d.date,c.timezone);
-            if(!assignmentAllowed(a,c,{...limits,maxDailyMinutes:input.dailyMaxMinutes}))continue;
-            const other=all.filter(r=>r.date!==d.date).map(r=>{
-              const changed=days.find(x=>x.date===r.date);
-              return changed?makeAssignment(e.id,changed.proposed,r.date,c.timezone):r;
-            });
-            const safe=other.every(r=>{
-              const gap=Date.parse(a.starts_at)>=Date.parse(r.starts_at)?(Date.parse(a.starts_at)-Date.parse(r.ends_at))/60000:(Date.parse(r.starts_at)-Date.parse(a.ends_at))/60000;
-              const distance=Math.abs(Date.parse(a.date+'T12:00:00Z')-Date.parse(r.date+'T12:00:00Z'))/86400000;
-              return gap>=(distance>=2?Math.max(2100,limits.minRestMinutes):limits.minRestMinutes);
-            });
-            if(!safe)continue;
-            const weekly=[a,...other.filter(r=>wd.includes(r.date))].sort((x,y)=>x.starts_at.localeCompare(y.starts_at));
-            const boundary=+fromZonedTime(week+'T00:00:00',c.timezone);
-            const endBoundary=+fromZonedTime(format(addDays(parseISO(week),7),'yyyy-MM-dd')+'T00:00:00',c.timezone);
-            const gaps=[(Date.parse(weekly[0]!.starts_at)-boundary)/60000,...weekly.slice(1).map((r,i)=>(Date.parse(r.starts_at)-Date.parse(weekly[i]!.ends_at))/60000),(endBoundary-Date.parse(weekly.at(-1)!.ends_at))/60000];
-            if(Math.max(...gaps)<c.rules.weeklyRest)continue;
-            // Existing shifts are checked by assignmentAllowed; preserve the
-            // 35-hour rest requirement after a day off against published history too.
-            const safeHistory=c.existing.filter(r=>r.employee_id===e.id&&r.status!=='cancelled').every(r=>{
-              const gap=Math.max(Date.parse(a.starts_at)-Date.parse(r.ends_at),Date.parse(r.starts_at)-Date.parse(a.ends_at))/60000;
-              const priorGap=Math.max(Date.parse(makeAssignment(e.id,d.original,d.date,c.timezone).starts_at)-Date.parse(r.ends_at),Date.parse(r.starts_at)-Date.parse(makeAssignment(e.id,d.original,d.date,c.timezone).ends_at))/60000;
-              return gap>=2100||gap>=priorGap;
-            });
-            if(!safeHistory)continue;
-            d.proposed=proposed;d.minutes=old+gain;remaining-=gain;
-            break outer;
+      return netMinutes(a)<=Math.min(unitCap,input.dailyMaxMinutes)&&!publicationPauseInsufficient(a,c.rules)&&
+        shiftFitsDayOperatingHours(s,day,resolveSectorOperatingSchedule(c.answers,s.sector).schedule).fits&&
+        assignmentAllowed(a,c,{...limits,maxDailyMinutes:input.dailyMaxMinutes});
+    };
+    const safe=(trial:Map<string,Shift>)=>{
+      const changes=allChanges(trial);
+      const altered=new Map(changes.map(x=>[x.old.date,x.next]));
+      const people=all.map(r=>altered.get(r.date)??r);
+      const weekly=people.filter(a=>wd.includes(a.date)).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
+      if(weekly.reduce((n,a)=>n+netMinutes(a),0)>2520)return false;
+      const revised=weekRows.map(r=>r.employee_id===e.id?altered.get(r.date)??r:r);
+      if(blockers(revised).some(x=>!originalBlocks.has(x)))return false;
+      const history=[...people,...c.existing.filter(r=>r.employee_id===e.id&&r.status!=='cancelled').map(r=>({...r,date:formatInTimeZone(r.starts_at,c.timezone,'yyyy-MM-dd')}))].sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
+      for(let i=1;i<history.length;i++){
+        const prev=history[i-1]!,next=history[i]!;
+        if(!wd.includes(prev.date)&&!wd.includes(next.date))continue;
+        const distance=Math.abs(Date.parse(next.date+'T12:00:00Z')-Date.parse(prev.date+'T12:00:00Z'))/86400000;
+        if((Date.parse(next.starts_at)-Date.parse(prev.ends_at))/60000<(distance>=2?Math.max(2100,limits.minRestMinutes):limits.minRestMinutes))return false;
+      }
+      const boundary=+fromZonedTime(week+'T00:00:00',c.timezone);
+      const endBoundary=+fromZonedTime(format(addDays(parseISO(week),7),'yyyy-MM-dd')+'T00:00:00',c.timezone);
+      const gaps=[(Date.parse(weekly[0]!.starts_at)-boundary)/60000,...weekly.slice(1).map((r,i)=>(Date.parse(r.starts_at)-Date.parse(weekly[i]!.ends_at))/60000),(endBoundary-Date.parse(weekly.at(-1)!.ends_at))/60000];
+      return Math.max(...gaps)>=c.rules.weeklyRest;
+    };
+    // Search extensions that actually reduce a dated staffing deficit. If
+    // weekly slack is exhausted, a shorter day may donate time only when no
+    // new deficit is created. Never alter dates or the underlying plan.
+    let trial=new Map<string,Shift>();
+    const startingGain=model.score(accumulated).gain;
+    let balance=2520-current;
+    for(let pass=0;pass<5;pass++){
+      let best:{trial:Map<string,Shift>;gain:number;balance:number;recipient:string}|undefined;
+      const originalGain=model.score(allChanges(trial)).gain;
+      for(const d of days.filter(d=>!trial.has(d.date))){
+        const cap=input.dailyMaxMinutes-d.minutes;
+        for(let gain=cap;gain>0;gain--){
+          if(d.minutes+gain<=504)break;
+          for(const proposed of variants(d.original,gain,Math.max(60,c.rules.pause))){
+            if(!allowed(d.date,proposed))continue;
+            const extended=new Map(trial).set(d.date,proposed);
+            const impact=model.score(allChanges(extended));
+            if(impact.gain<=originalGain||impact.loss>0)continue;
+            const need=Math.max(0,gain-balance);
+            const choices:Map<string,Shift>[]=[];
+            if(!need)choices.push(extended);
+            else for(const donor of days.filter(x=>x.date!==d.date&&!trial.has(x.date)&&x.minutes>need)){
+              for(const shorter of variants(donor.original,-need,Math.max(60,c.rules.pause))){
+                if(!allowed(donor.date,shorter))continue;
+                choices.push(new Map(extended).set(donor.date,shorter));
+              }
+            }
+            for(const choice of choices){
+              const score=model.score(allChanges(choice));
+              if(score.loss>0||score.gain<=originalGain||!safe(choice))continue;
+              // Prefer minutes of actual deficit repaired, then more of
+              // the available contractual balance.
+              const nextBalance=Math.max(0,balance-gain);
+              if(!best||score.gain>best.gain||(score.gain===best.gain&&nextBalance<best.balance))best={trial:choice,gain:score.gain,balance:nextBalance,recipient:d.date};
+            }
           }
+          // This date cannot gain more coverage with a smaller extension
+          // once all candidate orientations at the largest feasible gain
+          // were tested; continue only if no feasible candidate yet.
+          if(best?.recipient===d.date)break;
+        }
+      }
+      if(!best)break;
+      trial=best.trial;balance=best.balance;
+      const recipient=days.find(d=>d.date===best!.recipient);if(recipient)recipient.shortage=true;
+    }
+    if(!trial.size)continue;
+    // Use remaining slack on ordinary days without undoing coverage gains.
+    for(const d of days.filter(d=>!trial.has(d.date))){
+      outer:for(let gain=Math.min(balance,504-d.minutes);gain>0;gain--){
+        for(const proposed of variants(d.original,gain,Math.max(60,c.rules.pause))){
+          if(!allowed(d.date,proposed))continue;
+          const next=new Map(trial).set(d.date,proposed);
+          if(model.score(allChanges(next)).loss>0||!safe(next))continue;
+          trial=next;balance-=gain;break outer;
         }
       }
     }
-    if(days.some(d=>d.minutes>504)&&remaining<2520-current)result.push({week,employee:e.display_name,currentMinutes:current,proposedMinutes:2520-remaining,days:days.sort((a,b)=>a.date.localeCompare(b.date))});
+    const finalChanges=allChanges(trial),score=model.score(finalChanges);
+    for(const d of days){d.proposed=trial.get(d.date)??d.original;d.minutes=shiftMinutes(d.proposed.start,d.proposed.end,d.proposed.pause);}
+    if(days.some(d=>d.minutes>504)&&score.gain>startingGain){
+      result.push({week,employee:e.display_name,currentMinutes:current,proposedMinutes:days.reduce((n,d)=>n+d.minutes,0),estimatedCoverageGain:score.gain-startingGain,nightReview:days.some(d=>shiftDurationDetails(d.proposed.start,d.proposed.end,d.proposed.pause).isNight),days:days.sort((a,b)=>a.date.localeCompare(b.date))});
+      accumulated.splice(0,accumulated.length,...finalChanges);
+    }
   }
   return result;
 }

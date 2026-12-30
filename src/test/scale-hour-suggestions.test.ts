@@ -1,8 +1,9 @@
 import { describe,it,expect } from 'vitest';
 import { createScaleDemoContext } from '@/lib/scale-demo';
 import { setupAnswersSchema } from '@/lib/scale-setup';
-import { makeAssignment,weekDates } from '@/lib/scale-planning';
+import { assignmentAllowed, employeeEffectiveLimits, makeAssignment,weekDates } from '@/lib/scale-planning';
 import { suggestShiftHourExtensions, simulateCollectiveCompensation } from '@/lib/scale-hour-suggestions';
+import { createHourCoverageModel } from '@/lib/scale-hour-coverage';
 import { rebalanceShiftsForUnitWorkload } from '@/lib/scale-operating-engine';
 
 const monday='2027-01-04';
@@ -42,6 +43,7 @@ describe('Jornada padrão e sugestões de ampliação',()=>{
     const suggestion=suggestShiftHourExtensions(c,rows,dates)[0];
     expect(suggestion?.people[0]).toMatchObject({currentMinutes:1620,recommendedMinutes:2520,limitMinutes:2520});
     expect(suggestion?.addedMinutesPerDay).toBe(180);
+    expect(suggestion?.nightReview).toBe(true);
   });
   it('não ampliará turno compartilhado por um contrato de 40h',()=>{
     const {c,emp,rows}=fixture();
@@ -79,7 +81,7 @@ describe('Alternativas para completar 42h em cinco dias',()=>{
   });
   function collectiveFixture(){
     const {c,emp,shift,rows}=fixture();
-    c.answers={...c.answers,operating_schedule:[0,1,2,3,4].map(day=>({day,enabled:true,intervals:[{start:'06:00',end:'21:00'}]})),coverage:c.answers.coverage.map(r=>r.day===2?{...r,minimum:2,ideal:2}:r)};
+    c.answers={...c.answers,operating_schedule:[0,1,2,3,4].map(day=>({day,enabled:true,intervals:[{start:'06:00',end:'21:00'}]})),period_demands:[{day:2,start:'17:00',end:'19:00',minimum:1,sector:'Atendimento'}]};
     const agreement={employeeId:emp.id,instrument:'ACT exemplo',validFrom:dates[0]!,validUntil:dates[6]!,dailyMaxMinutes:600,confirmed:true};
     return {c,emp,shift,rows,agreement};
   }
@@ -88,7 +90,7 @@ describe('Alternativas para completar 42h em cinco dias',()=>{
     const frozen=JSON.stringify({c,rows});
     const result=simulateCollectiveCompensation(c,rows,dates,agreement);
     expect(result).toHaveLength(1);
-    expect(result[0]).toMatchObject({currentMinutes:2400,proposedMinutes:2520});
+    expect(result[0]).toMatchObject({currentMinutes:2400,proposedMinutes:2520,estimatedCoverageGain:120});
     expect(result[0]?.days.map(d=>d.minutes)).toEqual([480,480,600,480,480]);
     expect(result[0]?.days[2]).toMatchObject({shortage:true,proposed:{start:shift.start,end:'19:00',pause:60}});
     expect(JSON.stringify({c,rows})).toBe(frozen);
@@ -116,5 +118,80 @@ describe('Alternativas para completar 42h em cinco dias',()=>{
     delete c.planningStart;
     c.answers.employees_config[emp.id]={sector:'Atendimento',regime:'5x2_8h',daily_hours:8,weekly_hours:40};
     expect(simulateCollectiveCompensation(c,rows,dates,agreement)).toEqual([]);
+  });
+});
+
+
+describe('Auditoria de cobertura horária e contratos',()=>{
+  it('encontra margem de 23 minutos e prioriza a janela realmente descoberta',()=>{
+    const {c,emp,rows}=fixture();
+    c.answers.operating_schedule=[0,1,2,3,4].map(day=>({day,enabled:true,intervals:[{start:'06:00',end:'17:23'}]}));
+    c.answers.period_demands=[{day:2,start:'17:00',end:'17:23',minimum:1,sector:'Atendimento'}];
+    const result=suggestShiftHourExtensions(c,rows,dates);
+    expect(result[0]).toMatchObject({method:'later',addedMinutesPerDay:23,estimatedCoverageGain:23,proposed:{end:'17:23'}});
+    c.availability=[{employee_id:emp.id,day_of_week:3,start_time:'08:00',end_time:'17:00',is_available:true}];
+    expect(suggestShiftHourExtensions(c,rows,dates).every(x=>x.estimatedCoverageGain===0)).toBe(true);
+  });
+  it('combina uma entrada oito minutos antes e saída dezesseis depois quando as margens são assimétricas',()=>{
+    const {c,rows}=fixture();
+    c.answers.operating_schedule=[0,1,2,3,4].map(day=>({day,enabled:true,intervals:[{start:'07:52',end:'17:16'}]}));
+    expect(suggestShiftHourExtensions(c,rows,dates).find(x=>x.method==='combined')).toMatchObject({addedMinutesPerDay:24,proposed:{start:'07:52',end:'17:16'}});
+  });
+  it('não confunde falta de uma pessoa simultânea com uma extensão fora da janela',()=>{
+    const {c,emp,rows}=fixture();
+    c.answers.operating_schedule=[0,1,2,3,4].map(day=>({day,enabled:true,intervals:[{start:'06:00',end:'21:00'}]}));
+    c.answers.coverage=c.answers.coverage.map(r=>r.day===2?{...r,minimum:2,ideal:2}:r);
+    const agreement={employeeId:emp.id,instrument:'ACT exemplo',validFrom:dates[0]!,validUntil:dates[6]!,dailyMaxMinutes:600,confirmed:true};
+    expect(simulateCollectiveCompensation(c,rows,dates,agreement)).toEqual([]);
+  });
+  it('redistribui 42h já completas somente quando a redução do outro dia não cria falta',()=>{
+    const {c,emp,shift}=fixture();
+    const original={...shift,end:'17:24'};
+    c.answers.shifts=[original];
+    c.answers.operating_schedule=[0,1,2,3,4].map(day=>({day,enabled:true,intervals:[{start:'06:00',end:'21:00'}]}));
+    c.answers.period_demands=[{day:2,start:'17:24',end:'19:00',minimum:1,sector:'Atendimento'}];
+    const rows=dates.slice(0,5).map(d=>makeAssignment(emp.id,original,d,c.timezone));
+    const agreement={employeeId:emp.id,instrument:'ACT exemplo',validFrom:dates[0]!,validUntil:dates[6]!,dailyMaxMinutes:600,confirmed:true};
+    expect(simulateCollectiveCompensation(c,rows,dates,agreement)).toEqual([]);
+    c.answers.coverage=c.answers.coverage.map(r=>r.day===0?{...r,minimum:0,ideal:0}:r);
+    const result=simulateCollectiveCompensation(c,rows,dates,agreement);
+    expect(result[0]).toMatchObject({currentMinutes:2520,proposedMinutes:2520,estimatedCoverageGain:96});
+    expect(result[0]?.days.map(d=>d.minutes)).toEqual([408,504,600,504,504]);
+    expect(rows.every(r=>r.break_minutes===60)).toBe(true);
+  });
+  it('mede a lacuna real depois da meia-noite, sem envolvê-la no dia errado',()=>{
+    const {c,emp,shift}=fixture();
+    const night={...shift,start:'22:00',end:'04:00',pause:60};
+    c.answers.shifts=[night];
+    c.answers.operating_days=[0,1,2,3,4,5,6];
+    c.answers.operating_schedule=c.answers.operating_days.map(day=>({day,enabled:true,intervals:[{start:'00:00',end:'24:00'}]}));
+    c.answers.coverage=c.answers.operating_days.map(day=>({day,shift_id:night.id,minimum:0,ideal:0}));
+    c.answers.period_demands=[{day:1,start:'04:00',end:'05:00',minimum:1,sector:'Atendimento'}];
+    const old=makeAssignment(emp.id,night,dates[0]!,c.timezone);
+    const next=makeAssignment(emp.id,{...night,end:'05:00'},dates[0]!,c.timezone);
+    const wrong=makeAssignment(emp.id,{...night,end:'05:00'},dates[1]!,c.timezone);
+    const model=createHourCoverageModel(c,[old],dates);
+    expect(model.score([{old,next}])).toEqual({gain:60,loss:0});
+    expect(model.score([{old,next:wrong}]).gain).toBe(0);
+  });
+  it('não calcula saldo artificial quando a prévia diverge do turno ou existe turno avulso na semana',()=>{
+    const {c,rows,emp,shift}=fixture();
+    const edited=[...rows];edited[0]=makeAssignment(emp.id,{...shift,end:'17:10'},dates[0]!,c.timezone);
+    expect(suggestShiftHourExtensions(c,edited,dates)).toEqual([]);
+    c.existing=[{...makeAssignment(emp.id,shift,dates[5]!,c.timezone),status:'published'}];
+    expect(suggestShiftHourExtensions(c,rows,dates)).toEqual([]);
+  });
+  it('restringe a busca de horários ao setor escolhido',()=>{
+    const {c,rows}=fixture();
+    expect(suggestShiftHourExtensions(c,rows,dates,'Portaria')).toEqual([]);
+    expect(suggestShiftHourExtensions(c,rows,dates,'Atendimento').length).toBeGreaterThan(0);
+  });
+  it('mantém o limite diário individual de 8h em unidade de 42h e a etapa final de 40h',()=>{
+    const {c,emp,shift}=fixture();
+    c.answers.employees_config[emp.id]={sector:'Atendimento',regime:'5x2_8h',daily_hours:8,weekly_hours:40};
+    expect(employeeEffectiveLimits(emp.id,dates,c)).toMatchObject({maxDailyMinutes:480,maxWeeklyMinutes:2400});
+    expect(assignmentAllowed(makeAssignment(emp.id,{...shift,end:'17:24'},dates[0]!,c.timezone),c)).toBe(false);
+    delete c.answers.employees_config[emp.id];
+    expect(employeeEffectiveLimits(emp.id,weekDates('2027-12-20'),c)).toMatchObject({maxDailyMinutes:480,maxWeeklyMinutes:2400});
   });
 });

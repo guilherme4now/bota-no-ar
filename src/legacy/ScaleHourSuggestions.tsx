@@ -3,9 +3,11 @@ import { Clock, Sparkles, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { suggestShiftHourExtensions, simulateCollectiveCompensation, type HourSuggestion, type CollectiveSimulation, type CollectiveSimulationInput } from '@/lib/scale-hour-suggestions';
 import type { PlanAssignment, PlanningContext } from '@/lib/scale-planning';
+import { shiftDurationDetails } from '@/lib/scale-setup';
 import { formatMinutesHM } from '@/lib/scale-5x2-rules';
 
 export default function ScaleHourSuggestions({context,assignments,dates,onReview}:{context:PlanningContext;assignments:PlanAssignment[];dates:string[];onReview:(s:HourSuggestion)=>void}){
+  const [sector,setSector]=useState('');
   const [suggestions,setSuggestions]=useState<HourSuggestion[]|null>(null);
   const [showCollective,setShowCollective]=useState(false);
   const [agreement,setAgreement]=useState<CollectiveSimulationInput>({employeeId:'',instrument:'',validFrom:'',validUntil:'',dailyMaxMinutes:600,confirmed:false});
@@ -20,19 +22,21 @@ export default function ScaleHourSuggestions({context,assignments,dates,onReview
     <div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">
       <h3 className="flex items-center gap-2 font-semibold"><Sparkles className="size-4 text-primary"/> Aproveitar horas disponíveis</h3>
       <p className="text-xs text-muted-foreground mt-1">Compare entradas, saídas e intervalos para completar 42h em cinco dias. Contratos de 40h não são alterados. Semanas de transição calculadas também participam da revisão.</p>
-    </div><Button size="sm" variant="outline" onClick={()=>setSuggestions(suggestShiftHourExtensions(context,assignments,dates))}><Clock className="size-4"/> Buscar sugestões de horários</Button></div>
+    </div><div className="flex flex-wrap items-end gap-2"><label className="grid gap-1 text-xs font-medium">Setor<select className="rounded-md border bg-background px-2 py-1.5 text-sm" value={sector} onChange={e=>{setSector(e.target.value);setSuggestions(null);}}><option value="">Todos</option>{[...new Set(context.answers.shifts.map(s=>s.sector).filter(Boolean))].map(s=><option key={s} value={s}>{s}</option>)}</select></label><Button size="sm" variant="outline" onClick={()=>setSuggestions(suggestShiftHourExtensions(context,assignments,dates,sector))}><Clock className="size-4"/> Buscar sugestões de horários</Button></div></div>
     {suggestions?.length===0&&<p role="status" className="text-sm text-muted-foreground">Nenhuma ampliação foi validada nas semanas calculáveis. Confira jornada individual, funcionamento dos setores, vínculos e descanso. Nem toda falta de cobertura é resolvida com mais horas.</p>}
     {suggestions&&suggestions.length>0&&<div className="grid gap-2 sm:grid-cols-2">
       {suggestions.map(s=><article key={s.original.id+'-'+s.method} className="rounded-lg border bg-background p-3 space-y-2">
         <div className="flex flex-wrap justify-between gap-1"><strong className="text-sm">{s.original.sector} · {s.original.name}</strong><span className="text-sm text-primary font-semibold">+{formatMinutesHM(s.addedMinutesPerDay)}/dia</span></div>
         <p className="text-xs font-medium text-primary">{methods[s.method]}</p>
+        <p className="text-xs text-muted-foreground">{s.estimatedCoverageGain>0?formatMinutesHM(s.estimatedCoverageGain)+' de déficit de presença reduzido (estimativa)':'Aumenta a jornada, sem redução estimada de déficit de presença.'}</p>
+        {s.nightReview&&<p className="text-xs text-amber-700 dark:text-amber-400">Turno noturno: {formatMinutesHM(shiftDurationDetails(s.proposed.start,s.proposed.end,s.proposed.pause).cltEquivalentMinutes)} equivalentes estimados por turno (pausa centralizada); conferir adicional e CCT com RH.</p>}
         <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-muted-foreground">{s.original.start}–{s.original.end}</span><ArrowRight className="size-4"/><strong>{s.proposed.start}–{s.proposed.end}</strong><span className="text-xs text-muted-foreground">Intervalo {s.original.pause!==s.proposed.pause?`${s.original.pause} → ${s.proposed.pause}`:s.proposed.pause} min</span></div>
         {s.people.slice(0,4).map((p,i)=><p key={p.name+p.week+i} className="text-xs">{p.name} · semana {p.week.split('-').reverse().join('/')}<br className="hidden sm:block"/><span className="text-muted-foreground"> {formatMinutesHM(p.currentMinutes)} → {formatMinutesHM(p.recommendedMinutes)} de {formatMinutesHM(p.limitMinutes)}</span></p>)}
         {s.people.length>4&&<details className="text-xs"><summary>Ver outras semanas e pessoas</summary>{s.people.slice(4).map((p,i)=><p key={p.name+p.week+i}>{p.name} · {p.week.split('-').reverse().join('/')} · {formatMinutesHM(p.currentMinutes)} → {formatMinutesHM(p.recommendedMinutes)}</p>)}</details>}
         <Button size="sm" variant="outline" onClick={()=>onReview(s)}>Revisar sugestão</Button>
       </article>)}
     </div>}
-    {Boolean(suggestions?.length)&&<p className="text-xs text-muted-foreground">Simulação de horas de relógio. Revise eventuais efeitos noturnos e a cobertura; não é garantia de preencher postos descobertos. Ao confirmar, recalcule a escala inteira.</p>}
+    {Boolean(suggestions?.length)&&<p className="text-xs text-muted-foreground">Estimativa por horários reais de presença bruta; a posição do intervalo é desconhecida. A cobertura mínima por posto e as regras de publicação continuam exigidas. Ao confirmar, recalcule a escala inteira.</p>}
     <div className="border-t pt-3 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div><h4 className="text-sm font-semibold">Compensação em dias de maior necessidade</h4><p className="text-xs text-muted-foreground">Cenário de até 10h por dia com ACT/CCT aplicável. Somente simulação, sem alterar a escala.</p></div>
@@ -49,14 +53,17 @@ export default function ScaleHourSuggestions({context,assignments,dates,onReview
         </div>
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={agreement.confirmed} onChange={e=>updateAgreement({confirmed:e.target.checked})}/> Declaro ter conferido a vigência, o limite e a abrangência do instrumento para este colaborador. Entendo que esta é apenas uma simulação.</label>
         <Button size="sm" disabled={!agreement.confirmed||!agreement.employeeId||!agreement.instrument.trim()||!agreement.validFrom||!agreement.validUntil||agreement.validFrom>agreement.validUntil||!Number.isInteger(agreement.dailyMaxMinutes)||agreement.dailyMaxMinutes<=504||agreement.dailyMaxMinutes>600} onClick={()=>setSimulation(simulateCollectiveCompensation(context,assignments,dates,agreement))}>Calcular cenário semanal</Button>
-        {simulation?.length===0&&<p role="status" className="text-sm text-muted-foreground">Nenhuma compensação acima de 8h24 foi encontrada nas semanas completas amparadas pela vigência. Confira a disponibilidade, as folgas, o funcionamento e a falta de cobertura no setor.</p>}
+        {simulation?.length===0&&<p role="status" className="text-sm text-muted-foreground">Nenhum cenário acima de 8h24 reduziu uma falta de presença sem criar outra nas semanas amparadas pela vigência. Confira horários de demanda, disponibilidade e folgas.</p>}
         {simulation?.map(s=><article key={s.week} className="rounded-lg border p-3 space-y-2">
           <div className="flex flex-wrap justify-between gap-1"><strong className="text-sm">{s.employee} · semana {s.week.split('-').reverse().join('/')}</strong><span className="text-sm font-semibold text-primary">{formatMinutesHM(s.currentMinutes)} → {formatMinutesHM(s.proposedMinutes)} / 42h</span></div>
-          <div className="grid gap-2">{s.days.map(d=><div key={d.date} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs"><div><strong>{d.date.split('-').reverse().join('/')} · {d.original.name}</strong>{d.shortage&&<span className="block text-muted-foreground">Falta de cobertura no setor</span>}</div><div>{d.original.start}–{d.original.end} → <strong>{d.proposed.start}–{d.proposed.end}</strong><span className="block text-muted-foreground">Intervalo {d.proposed.pause} min · {formatMinutesHM(d.minutes)} líquidas</span></div></div>)}</div>
-          <p className="text-xs text-muted-foreground">Saldo restante: {formatMinutesHM(2520-s.proposedMinutes)}. As duas folgas permanecem. Horas de relógio, sem promessa de cobertura ou validação de hora noturna. Não aplicável automaticamente à proposta.</p>
+          <div className="grid gap-2">{s.days.map(d=><div key={d.date} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs"><div><strong>{d.date.split('-').reverse().join('/')} · {d.original.name}</strong>{d.shortage&&<span className="block text-muted-foreground">Ampliação para cobrir janela descoberta</span>}</div><div>{d.original.start}–{d.original.end} → <strong>{d.proposed.start}–{d.proposed.end}</strong><span className="block text-muted-foreground">Intervalo {d.proposed.pause} min · {formatMinutesHM(d.minutes)} líquidas</span></div></div>)}</div>
+          <p className="text-xs font-medium text-primary">{formatMinutesHM(s.estimatedCoverageGain)} de déficit de presença reduzido (estimativa).</p>
+          {s.nightReview&&<p className="text-xs text-amber-700 dark:text-amber-400">Horas noturnas: {formatMinutesHM(s.days.reduce((n,d)=>n+shiftDurationDetails(d.proposed.start,d.proposed.end,d.proposed.pause).cltEquivalentMinutes,0))} equivalentes semanais estimadas (pausa centralizada). Validar equivalência e adicionais com RH antes de qualquer aplicação.</p>}
+          <p className="text-xs text-muted-foreground">Saldo restante: {formatMinutesHM(2520-s.proposedMinutes)}. As duas folgas permanecem. Estimativa de presença bruta, sem localização da pausa. A cobertura por posto e a hora noturna ainda exigem validação. Não aplicável automaticamente à proposta.</p>
         </article>)}
       </div>}
     </div>
   </section>;
 }
+
 
