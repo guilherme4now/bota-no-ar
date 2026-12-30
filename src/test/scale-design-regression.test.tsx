@@ -121,3 +121,32 @@ it('não transforma uma semana que falhou em folga no calendário ou no PDF',()=
   expect(within(grid).getByLabelText('Pessoa teste em 2026-12-18')).not.toBeDisabled();
   expect(screen.getByTestId('scale-print-report')).toHaveTextContent('Sem cálculo');
 });
+
+
+it('alinha turnos na cobertura, distingue registros ausentes e mantém a ação de sugerir solução',()=>{
+  const dates=['2026-12-21','2026-12-22','2026-12-23'];
+  const other='33333333-3333-4333-8333-333333333333';
+  const c:PlanningContext={...ctx,answers:{...ctx.answers,shifts:[...ctx.answers.shifts,{...ctx.answers.shifts[0]!,id:other,name:'Portaria da noite',start:'17:00',end:'00:00'}]}};
+  const summary={...analyzePlan([],dates[0]!,c),coverage:[
+    {date:dates[0]!,shift_id:shift,minimum:2,ideal:2,actual:1},
+    {date:dates[1]!,shift_id:other,minimum:1,ideal:1,actual:1},
+    {date:dates[2]!,shift_id:shift,minimum:0,ideal:0,actual:0},
+  ]};
+  const onChange=vi.fn();
+  const {rerender}=render(<ScalePlanPreview summary={summary} context={c} monday={dates[0]!} datesOverride={dates} locked={false} published={false} onChange={onChange}/>);
+  const footer=screen.getByLabelText('Cobertura por dia e turno');
+  const row=within(footer).getByRole('rowheader',{name:/Posto teste/}).closest('tr')!;
+  const cells=within(row).getAllByRole('cell');
+  expect(cells).toHaveLength(3);
+  expect(cells[0]).toHaveTextContent('Faltam 1');
+  expect(cells[1]).toHaveTextContent('Sem registro');
+  expect(cells[2]).toHaveTextContent('Sem mínimo');
+  expect(within(footer).getByRole('rowheader',{name:/Portaria da noite/})).toHaveTextContent('17:00–00:00');
+  fireEvent.click(within(cells[0]!).getByRole('button',{name:'Sugerir cobertura para Posto teste em 2026-12-21'}));
+  expect(screen.getByRole('dialog',{name:'Tina · Sugestões de cobertura'})).toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Close'}));
+  rerender(<ScalePlanPreview summary={summary} context={c} monday={dates[0]!} datesOverride={dates} unknownDates={[dates[2]!]} locked={false} published={true} onChange={onChange}/>);
+  expect(within(footer).queryByRole('button',{name:/Sugerir cobertura/})).not.toBeInTheDocument();
+  expect(within(row).getAllByRole('cell')[2]).toHaveTextContent('Sem cálculo');
+});

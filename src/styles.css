@@ -742,30 +742,51 @@
 .scale-results-grid thead th[data-weekend='saturday'] { background-color:color-mix(in srgb, var(--card) 90%, #f59e0b); }
 .scale-results-grid tbody td:first-child,.scale-results-grid tfoot th:first-child { background:var(--card); box-shadow:1px 0 0 var(--border); }
 .scale-results-grid tbody td:first-child { vertical-align:middle; }
-.scale-results-grid .scale-calendar-day-cell { min-width:154px; padding:5px; }
-.scale-calendar-coverage-label { display:block; font-size:10px; font-weight:600; white-space:normal; line-height:1.35; margin-top:3px; }
-.scale-calendar-employee-stats { display:flex; flex-wrap:wrap; gap:3px 7px; max-width:195px; font-size:10px; line-height:1.4; color:var(--muted-foreground); margin-top:5px; font-variant-numeric:tabular-nums; }
+.scale-results-grid .scale-calendar-day-cell { min-width:170px; padding:6px; }
+.scale-calendar-coverage-label { display:block; font-size:12px; font-weight:600; white-space:normal; line-height:1.35; margin-top:3px; }
+.scale-calendar-employee-stats { display:flex; flex-wrap:wrap; gap:3px 7px; max-width:195px; font-size:12px; line-height:1.4; color:var(--muted-foreground); margin-top:5px; font-variant-numeric:tabular-nums; }
 .scale-calendar-employee-stats > span { white-space:nowrap; }
 .scale-calendar-cell-wrap { min-width:0; }
 .scale-calendar-cell { position:relative; display:flex; align-items:center; width:100%; min-height:64px; border-width:1px; border-style:solid; border-radius:8px; padding:7px 9px; text-align:left; }
 .scale-calendar-card-content { display:flex; flex-direction:column; gap:2px; width:100%; min-width:0; }
 .scale-calendar-editable .scale-calendar-card-content { padding-right:13px; }
-.scale-calendar-card-heading { display:flex; align-items:center; gap:5px; font-size:12px; line-height:1.25; font-variant-numeric:tabular-nums; }
+.scale-calendar-card-heading { display:flex; align-items:center; gap:5px; font-size:14px; line-height:1.35; font-variant-numeric:tabular-nums; }
 .scale-calendar-card-heading strong { font-weight:650; overflow-wrap:anywhere; }
 .scale-calendar-dot { width:7px; height:7px; flex:none; border-radius:50%; }
-.scale-calendar-card-name { font-size:11px; font-weight:550; line-height:1.3; overflow-wrap:anywhere; }
-.scale-calendar-card-meta { font-size:10px; font-weight:400; line-height:1.3; opacity:.86; }
+.scale-calendar-card-name { font-size:13px; font-weight:550; line-height:1.3; overflow-wrap:anywhere; }
+.scale-calendar-card-meta { font-size:12px; font-weight:400; line-height:1.3; opacity:.86; }
 .scale-calendar-off { background:var(--muted); color:var(--muted-foreground); border-color:var(--border); border-style:dashed; }
 .scale-calendar-unavailable { color:var(--foreground); background:color-mix(in srgb,var(--card) 82%,#f59e0b); border-color:color-mix(in srgb,var(--border) 60%,#f59e0b); }
 .scale-calendar-conflict { outline:2px solid var(--destructive); outline-offset:-2px; }
-.scale-calendar-conflict-text { display:block; color:var(--destructive); font-size:10px; font-weight:600; padding:3px 2px; }
+.scale-calendar-conflict-text { display:block; color:var(--destructive); font-size:12px; font-weight:600; padding:3px 2px; }
 .scale-calendar-chevron { position:absolute; right:7px; top:9px; width:12px; height:12px; pointer-events:none; opacity:.65; }
 .scale-calendar-editable:hover { outline:1px solid var(--primary); outline-offset:0; }
 .scale-calendar-cell:focus-within { outline:2px solid var(--primary); outline-offset:2px; }
 .scale-calendar-cell select.scale-calendar-native-select { position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0; padding:0; cursor:pointer; font-size:16px; }
 .scale-calendar-cell select.scale-calendar-native-select:disabled { pointer-events:none; }
 .scale-calendar-cell select.scale-calendar-native-select option { color:var(--foreground); background:var(--card); }
-@media (max-width:639px) { .scale-calendar-cell { min-height:52px; } .scale-calendar-card-heading { font-size:14px; } .scale-calendar-card-name { font-size:12px; } }
+@media (max-width:639px) { .scale-calendar-cell { min-height:56px; } .scale-calendar-card-heading { font-size:15px; } .scale-calendar-card-name { font-size:14px; } }
+.scale-results-grid .scale-coverage-matrix th, .scale-results-grid .scale-coverage-matrix td { padding:8px; vertical-align:middle; }
+.scale-results-grid .scale-coverage-heading th, .scale-results-grid .scale-coverage-heading td { border-top:2px solid var(--border); background:var(--muted); }
+.scale-results-grid .scale-coverage-heading td, .scale-results-grid .scale-coverage-total td { text-align:center; }
+.scale-results-grid .scale-coverage-shift { text-align:left; min-width:180px; }
+.scale-results-grid .scale-coverage-value { min-width:170px; }
+.scale-coverage-status { display:flex; width:100%; min-height:58px; flex-direction:column; align-items:center; justify-content:center; gap:3px; border:1px solid transparent; border-radius:8px; padding:7px 6px; text-align:center; font-family:inherit; line-height:1.25; }
+.scale-coverage-ratio { font-size:18px; font-weight:700; font-variant-numeric:tabular-nums; }
+.scale-coverage-slash { font-weight:400; opacity:.8; }
+.scale-coverage-status-label { display:flex; align-items:center; justify-content:center; gap:5px; font-size:13px; font-weight:600; }
+.scale-coverage-met { color:var(--foreground); background:color-mix(in srgb,var(--card) 88%,#10b981); border-color:color-mix(in srgb,var(--border) 70%,#10b981); }
+.scale-coverage-met .scale-coverage-status-label { color:#166534; }
+.dark .scale-coverage-met .scale-coverage-status-label { color:#86efac; }
+.scale-coverage-deficit { color:var(--destructive); background:color-mix(in srgb,var(--card) 90%,#ef4444); border-color:color-mix(in srgb,var(--border) 45%,#ef4444); }
+.scale-coverage-neutral { color:var(--muted-foreground); background:var(--muted); border-color:var(--border); }
+.scale-coverage-empty { display:block; text-align:center; font-size:13px; color:var(--muted-foreground); }
+.scale-coverage-action { cursor:pointer; }
+.scale-coverage-action .scale-coverage-status-label { text-decoration:underline; text-underline-offset:3px; }
+.scale-coverage-action:hover, .scale-coverage-action:focus-visible { outline:2px solid var(--destructive); outline-offset:2px; }
+.scale-results-grid .scale-coverage-total th, .scale-results-grid .scale-coverage-total td { background:var(--muted); padding-block:12px; }
+
 
 
 .scale-results-overview h3 { font-size: 16px; margin: 0; line-height: 1.4; }
+

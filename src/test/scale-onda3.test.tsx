@@ -149,9 +149,11 @@ describe('Onda 3 — Shift x Weekday coverage matrix & manager-grade schedule gr
 
     // Coverage footer shows both met (1/1) and shortfall (0/1)
     const tfoot = screen.getByLabelText('Cobertura por dia e turno');
-    expect(within(tfoot).getAllByText(/Manhã 1\/1/).length).toBe(4);
-    expect(within(tfoot).getAllByText(/Portaria Noite 0\/1/).length).toBe(4);
-    expect(within(tfoot).getByText(/Portaria Noite 1\/1/)).toBeInTheDocument();
+    const morningRow = within(tfoot).getByRole('rowheader', { name: /Manhã/ }).closest('tr')!;
+    const nightRow = within(tfoot).getByRole('rowheader', { name: /Portaria Noite/ }).closest('tr')!;
+    expect(within(morningRow).getAllByLabelText(/1 escalado\(s\), mínimo 1/).length).toBe(4);
+    expect(within(nightRow).getAllByRole('button', {name:/Sugerir cobertura para Portaria Noite/}).length).toBe(4);
+    expect(within(nightRow).getByLabelText(/1 escalado\(s\), mínimo 1/)).toBeInTheDocument();
 
     // Night shift cell uses indigo night styling
     const fridaySelect = screen.getByLabelText('Carlos Porteiro em 2026-11-27');
@@ -188,3 +190,4 @@ describe('Onda 3 — Shift x Weekday coverage matrix & manager-grade schedule gr
 
   });
 });
+

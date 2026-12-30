@@ -150,6 +150,29 @@ export default function ScalePlanPreview({
     return { missing, label: missing > 0 ? `Faltam ${missing}` : rows.length > 0 ? 'Atendido' : isClosedDay(date) ? 'Fechado' : 'Sem dados neste filtro' };
   };
 
+  // Keep a stable row for each shift across the visible week. Absence of a
+  // coverage record is not equivalent to a fulfilled or missing allocation.
+  const gridCoverage = new Map(gridDates.map(date => [
+    date, new Map(dayCoverage(date).map(row => [row.shift_id, row])),
+  ]));
+  const coveredShiftIds = new Set(gridDates.flatMap(date => [...(gridCoverage.get(date)?.keys() ?? [])]));
+  const gridCoverageShiftIds = [
+    ...c.answers.shifts.filter(shift => coveredShiftIds.has(shift.id)).map(shift => shift.id),
+    ...[...coveredShiftIds].filter(id => !c.answers.shifts.some(shift => shift.id === id)),
+  ];
+
+  function renderCoverageStatus(row: PlanResult['coverage'][number], date: string, interactive = false) {
+    const shift = c.answers.shifts.find(s => s.id === row.shift_id);
+    const missing = Math.max(0, row.minimum - row.actual);
+    const label = missing ? `Faltam ${missing}` : row.minimum === 0 ? 'Sem mínimo' : 'Atendido';
+    const status = <><span className="scale-coverage-ratio">{row.actual}<span className="scale-coverage-slash"> / </span>{row.minimum}</span><span className="scale-coverage-status-label">{missing ? <AlertTriangle aria-hidden="true" className="size-4 shrink-0"/> : row.minimum > 0 ? <CheckCircle2 aria-hidden="true" className="size-4 shrink-0"/> : null}{label}</span></>;
+    const className = cn('scale-coverage-status', missing ? 'scale-coverage-deficit' : row.minimum > 0 ? 'scale-coverage-met' : 'scale-coverage-neutral');
+    const name = `${shift?.name || 'Turno'}, ${format(parseISO(date), 'dd/MM/yyyy')}: ${row.actual} escalado(s), mínimo ${row.minimum}. ${label}.`;
+    return missing && interactive && !batchLocked && !published
+      ? <button type="button" className={cn(className, 'scale-coverage-action')} aria-label={`Sugerir cobertura para ${shift?.name || 'Turno'} em ${date}`} aria-description={name} title={name} onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>{status}</button>
+      : <div className={className} aria-label={name}>{status}</div>;
+  }
+
   // Colaboradores da configuração
   const allEmployees = c.employees.filter((e) => e.active && c.answers.employee_ids.includes(e.id));
 
@@ -1045,25 +1068,18 @@ export default function ScalePlanPreview({
           const dayCoverageRows = dayCoverage(activeDay);
           return (
             <div className="space-y-2">
-              {dayCoverageRows.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 rounded-lg border border-border bg-muted/30 p-2 text-[11px]">
-                  {dayCoverageRows.map((row) => {
-                    const actual = row.actual;
-                    const shiftName = c.answers.shifts.find((s) => s.id === row.shift_id)?.name || 'Turno';
-                    const ok = actual >= row.minimum;
-                    return (
-                      <span
-                        key={row.shift_id}
-                        className={cn(
-                          'rounded-full px-2 py-0.5 font-semibold',
-                          ok ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' : 'bg-destructive/15 text-destructive',
-                        )}
-                      >
-                        {shiftName}: {actual}/{row.minimum}
-                      </span>
-                    );
+              {unknownDates.includes(activeDay) ? <p className="text-sm text-muted-foreground rounded-lg border p-3">Cobertura sem cálculo para este dia.</p> : dayCoverageRows.length > 0 && (
+                <section className="scale-coverage-mobile rounded-xl border border-border bg-card p-3 space-y-2" aria-label="Cobertura do dia">
+                  <h3 className="text-base font-semibold">Cobertura do dia</h3>
+                  <p className="text-sm text-muted-foreground">Pessoas escaladas / mínimo necessário</p>
+                  {dayCoverageRows.map(row => {
+                    const shift = c.answers.shifts.find(s => s.id === row.shift_id);
+                    return <div key={row.shift_id} className="flex items-center gap-3 border-t border-border pt-2">
+                      <div className="flex-1 min-w-0"><strong className="block text-sm font-semibold break-words">{shift?.name || 'Turno'}</strong>{shift && <span className="block text-sm text-muted-foreground tabular-nums">{shift.start}–{shift.end}</span>}</div>
+                      <div className="w-28 shrink-0">{renderCoverageStatus(row, activeDay, true)}</div>
+                    </div>;
                   })}
-                </div>
+                </section>
               )}
               {employees.map((e) => {
                 const stats = getEmployeeStats(e.id);
@@ -1110,7 +1126,7 @@ export default function ScalePlanPreview({
           <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
               <th className="sticky left-0 bg-muted/90 backdrop-blur z-10 min-w-36 sm:min-w-52 px-3 py-2 text-left font-semibold">
-                <span className="block text-foreground">Colaborador / Resumo</span><small className="block text-[10px] font-normal">Período completo</small>
+                <span className="block text-foreground">Colaborador / Resumo</span><small className="block text-xs font-normal">Período completo</small>
               </th>
               {gridDates.map((d) => {
                 const dayIndex = (new Date(d + 'T12:00:00').getDay() + 6) % 7;
@@ -1131,7 +1147,7 @@ export default function ScalePlanPreview({
                   >
                     <span className="block text-xs font-semibold uppercase">{WEEK_DAYS[dayIndex]?.slice(0, 3)}</span>
                     <strong className="block text-base tabular-nums text-foreground">{d.slice(8)}/{d.slice(5, 7)}</strong>
-                    <span className={cn('scale-calendar-coverage-label', coverage.missing > 0 ? 'text-destructive' : hasMinimum ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>{rows.length > 0 && !hasMinimum ? 'Sem mínimo' : coverage.label}</span>
+                    <span className={cn('scale-calendar-coverage-label', unknownDates.includes(d) ? 'text-muted-foreground' : coverage.missing > 0 ? 'text-destructive' : hasMinimum ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>{unknownDates.includes(d) ? 'Sem cálculo' : rows.length > 0 && !hasMinimum ? 'Sem mínimo' : coverage.label}</span>
                   </th>
                 );
               })}
@@ -1147,7 +1163,7 @@ export default function ScalePlanPreview({
                     <div className="flex items-start justify-between gap-1.5">
                       <div className="min-w-0">
                         <strong className="block font-semibold break-words">{e.display_name}</strong>
-                        <span className="block text-[11px] text-muted-foreground">{sector}</span>
+                        <span className="block text-xs text-muted-foreground">{sector}</span>
                         <span className="scale-calendar-employee-stats">
                           <span>{stats.workedDays} dias</span><span>{stats.offDays} folgas</span><span>{stats.workedHours} h</span>
                           {stats.vacationDays > 0 && <span>{stats.vacationDays} férias</span>}
@@ -1175,54 +1191,42 @@ export default function ScalePlanPreview({
               );
             })}
           </tbody>
-          <tfoot aria-label="Cobertura por dia e turno">
-            <tr className="bg-muted/40 border-t-2 border-border">
-              <th className="sticky left-0 bg-muted/95 backdrop-blur z-10 px-3 py-2 text-left text-xs font-semibold">
-                Cobertura (real / mín.)
+          <tfoot aria-label="Cobertura por dia e turno" className="scale-coverage-matrix">
+            <tr className="scale-coverage-heading">
+              <th scope="row" className="sticky left-0 z-10 text-left">
+                <strong className="block text-base text-foreground">Cobertura por turno</strong>
+                <span className="block text-sm font-normal text-muted-foreground">Escalados / mínimo</span>
               </th>
-              {gridDates.map((date) => {
-                const covRows = dayCoverage(date);
-                const dayTotalPeople = new Set(
-                  summary.assignments.filter((a) => a.date === date).map((a) => a.employee_id),
-                ).size;
-                return (
-                  <td key={date} className="px-1.5 py-1.5 align-top">
-                    {covRows.length === 0 ? (
-                      <span className="block text-center text-[10px] text-muted-foreground">{coverageLabel(date, covRows).label}</span>
-                    ) : (
-                      <div className="space-y-1">
-                        {covRows.map((row) => {
-                          const actual = row.actual;
-                          const sh = c.answers.shifts.find((s) => s.id === row.shift_id);
-                          const shortName = sh?.name || 'Turno';
-                          const met = actual >= row.minimum;
-                          return (
-                            <div
-                              key={row.shift_id}
-                              title={`${sh?.name || 'Turno'} (${sh ? `${sh.start}–${sh.end}` : ''}): ${actual} escalado(s) / mínimo ${row.minimum}`}
-                              className={cn(
-                                'rounded px-1.5 py-0.5 text-[10px] font-mono text-center leading-tight',
-                                met
-                                  ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
-                                  : 'bg-destructive/15 text-destructive font-bold',
-                              )}
-                            >
-                              {!met && !batchLocked && !published ? <button type="button" className="w-full cursor-pointer underline underline-offset-2" aria-label={`Sugerir cobertura para ${sh?.name || 'Turno'} em ${date}`} onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>{shortName} {actual}/{row.minimum}</button> : <span className="block break-words">{shortName} {actual}/{row.minimum}</span>}
-                              {sh && (
-                                <span className="block text-[9px] opacity-80 tabular-nums">
-                                  {sh.start}–{sh.end}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })}
-                        <span className="block text-center text-[9px] text-muted-foreground font-medium pt-0.5 tabular-nums">
-                          {dayTotalPeople} pessoa{dayTotalPeople === 1 ? '' : 's'} no dia
-                        </span>
-                      </div>
-                    )}
-                  </td>
-                );
+              {gridDates.map(date => {
+                const rows = dayCoverage(date);
+                const coverage = coverageLabel(date, rows);
+                const hasMinimum = rows.some(row => row.minimum > 0);
+                const label = unknownDates.includes(date) ? 'Sem cálculo' : rows.length > 0 && !hasMinimum ? 'Sem mínimo' : coverage.label;
+                const tone = unknownDates.includes(date) ? 'text-muted-foreground' : coverage.missing > 0 ? 'text-destructive' : hasMinimum ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground';
+                return <td key={date} className="text-center"><strong className="block text-base tabular-nums">{format(parseISO(date),'dd/MM')}</strong><span className={cn('block text-sm font-semibold', tone)}>{label}</span></td>;
+              })}
+            </tr>
+            {gridCoverageShiftIds.map(shiftId => {
+              const shift = c.answers.shifts.find(s => s.id === shiftId);
+              return <tr key={shiftId} className="scale-coverage-row">
+                <th scope="row" className="sticky left-0 z-10 scale-coverage-shift">
+                  <strong className="block text-sm font-semibold text-foreground break-words">{shift?.name || 'Turno'}</strong>
+                  {shift && <span className="block text-sm font-normal text-muted-foreground tabular-nums">{shift.start}–{shift.end}</span>}
+                </th>
+                {gridDates.map(date => {
+                  const row = gridCoverage.get(date)?.get(shiftId);
+                  const missingLabel = unknownDates.includes(date) ? 'Sem cálculo' : isClosedDay(date) ? 'Fechado' : 'Sem registro';
+                  return <td key={date} className="scale-coverage-value" data-coverage-date={date}>
+                    {row && !unknownDates.includes(date) ? renderCoverageStatus(row,date,true) : <span className="scale-coverage-empty">{missingLabel}</span>}
+                  </td>;
+                })}
+              </tr>;
+            })}
+            <tr className="scale-coverage-total">
+              <th scope="row" className="sticky left-0 z-10"><strong className="block text-sm text-foreground">Total de pessoas no dia</strong><span className="block text-xs font-normal text-muted-foreground">Equipe inteira · sem filtros</span></th>
+              {gridDates.map(date => {
+                const count = new Set(summary.assignments.filter(a => a.date === date).map(a => a.employee_id)).size;
+                return <td key={date} className="text-center">{unknownDates.includes(date) ? <span className="text-sm text-muted-foreground">Sem cálculo</span> : <strong className="text-sm tabular-nums">{count} pessoa{count === 1 ? '' : 's'} no dia</strong>}</td>;
               })}
             </tr>
           </tfoot>
@@ -1529,3 +1533,4 @@ export default function ScalePlanPreview({
     </div>
   );
 }
+
