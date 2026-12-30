@@ -56,9 +56,9 @@ const number=(n:number)=>n.toLocaleString('pt-BR',{maximumFractionDigits:1});
 interface Props {
   summary:PlanResult;context:PlanningContext;dates:string[];unknownDates?:string[];historicalDates?:string[];label:string;published:boolean;locked:boolean;
   activeDay:string;teamCount:number;overtimeHours:number;overtime50:number;overtime100:number;reviewRequired:boolean;
-  auditOpen:boolean;onToggleAudit:()=>void;onDay:(date:string)=>void;onGap:(row:CoverageRow)=>void;exportActions?:ReactNode;
+  auditOpen:boolean;onToggleAudit:()=>void;onDay:(date:string)=>void;onGaps?:()=>void;onGap:(row:CoverageRow)=>void;exportActions?:ReactNode;
 }
-export default function ScaleResultsOverview({summary,context:c,dates,unknownDates=[],historicalDates=[],label,published,locked,activeDay,teamCount,overtimeHours,overtime50,overtime100,reviewRequired,auditOpen,onToggleAudit,onDay,onGap,exportActions}:Props){
+export default function ScaleResultsOverview({summary,context:c,dates,unknownDates=[],historicalDates=[],label,published,locked,activeDay,teamCount,overtimeHours,overtime50,overtime100,reviewRequired,auditOpen,onToggleAudit,onDay,onGaps,onGap,exportActions}:Props){
   const data=buildResultsCoverage(summary,c,dates,unknownDates,published?dates:historicalDates);
   const first=data.days[0]?.date,last=data.days[data.days.length-1]?.date;
   const padding=first?(parseISO(first).getDay()+6)%7:0;
@@ -72,11 +72,11 @@ export default function ScaleResultsOverview({summary,context:c,dates,unknownDat
     <div className="flex items-start gap-3">
       <div className="rounded-lg bg-muted/60 px-2.5 py-2 text-center shrink-0">
         <span className="block text-base font-semibold tabular-nums">{format(parseISO(r.date),'dd/MM')}</span>
-        <span className="text-[10px] text-muted-foreground">{['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][parseISO(r.date).getDay()]}</span>
+        <span className="text-sm text-muted-foreground">{['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][parseISO(r.date).getDay()]}</span>
       </div>
-      <div className="min-w-0 flex-1"><strong className="text-sm break-words block">{gapLabel(r)}</strong><span className="text-xs text-muted-foreground">{r.actual} de {r.minimum} pessoas</span><p className="text-xs font-semibold text-destructive mt-1">Faltam {r.minimum-r.actual} pessoa(s)</p></div>
+      <div className="min-w-0 flex-1"><strong className="text-sm break-words block">{gapLabel(r)}</strong><span className="text-sm text-muted-foreground">{r.actual} de {r.minimum} pessoas</span><p className="text-xs font-semibold text-destructive mt-1">Faltam {r.minimum-r.actual} pessoa(s)</p></div>
     </div>
-    <Button size="sm" variant="outline" className="w-full justify-between text-xs mt-auto" onClick={()=>locked||published?onDay(r.date):onGap(r)}>{locked||published?'Ver dia':'Buscar solução'}<ArrowRight className="size-3.5"/></Button>
+    <Button size="sm" variant="outline" className="w-full min-h-10 justify-between text-sm mt-auto" onClick={()=>locked||published?onDay(r.date):onGap(r)}>{locked||published?'Ver dia':'Buscar solução'}<ArrowRight className="size-3.5"/></Button>
   </article>;
   return <section className="scale-results-overview space-y-4 no-print" aria-label="Resumo de resultados da escala">
     <header className="flex flex-wrap justify-between items-start gap-3">
@@ -88,52 +88,52 @@ export default function ScaleResultsOverview({summary,context:c,dates,unknownDat
     </header>
     <div className="grid grid-cols-2 min-[480px]:grid-cols-3 xl:grid-cols-5 gap-2.5">
       <article className="col-span-2 min-[480px]:col-span-3 xl:col-span-2 rounded-2xl border border-border bg-card p-4 sm:p-5 min-w-0">
-        <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-muted-foreground">Cobertura mínima de postos</span><span className="text-xs text-muted-foreground">Meta 100%</span></div>
-        <div className="flex flex-wrap items-baseline gap-2 mt-2"><strong className={cn('text-4xl sm:text-5xl font-semibold tracking-tight tabular-nums',data.percent===100?'text-primary':data.percent===null?'text-muted-foreground':'text-amber-700 dark:text-amber-300')}>{data.percent===null?'—':data.percent+'%'}</strong><span className="text-xs text-muted-foreground">{data.minimum>0?number(data.minimum-data.missing)+' / '+number(data.minimum)+' alocações':'Sem demanda mínima registrada'}</span></div>
+        <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-muted-foreground">Cobertura mínima de postos</span><span className="text-sm text-muted-foreground">Meta 100%</span></div>
+        <div className="flex flex-wrap items-baseline gap-2 mt-2"><strong className={cn('text-4xl sm:text-5xl font-semibold tracking-tight tabular-nums',data.percent===100?'text-primary':data.percent===null?'text-muted-foreground':'text-amber-700 dark:text-amber-300')}>{data.percent===null?'—':data.percent+'%'}</strong><span className="text-sm text-muted-foreground">{data.minimum>0?number(data.minimum-data.missing)+' / '+number(data.minimum)+' alocações':'Sem demanda mínima registrada'}</span></div>
         {data.percent!==null&&<div className="h-2 rounded-full bg-muted mt-3 overflow-hidden" role="progressbar" aria-label="Cobertura mínima de postos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={data.percent}><div className={cn('h-full rounded-full',data.percent===100?'bg-primary':'bg-amber-500')} style={{width:data.percent+'%'}}/></div>}
-        <p className="text-xs text-muted-foreground mt-2">{data.incomplete?'Há dias sem dados completos de cobertura. Totais parciais.':data.missing?missingDays+' dia(s) com postos descobertos.':'Alocações mínimas do período; consulte as demais regras.'}</p>
+        <p className="text-sm text-muted-foreground mt-2">{data.incomplete?'Há dias sem dados completos de cobertura. Totais parciais.':data.missing?missingDays+' dia(s) com postos descobertos.':'Alocações mínimas do período; consulte as demais regras.'}</p>
       </article>
       <article className="rounded-2xl border border-border bg-card p-3.5 sm:p-4 min-w-0">
         <span className="text-xs font-medium text-muted-foreground">Alocações descobertas</span>
         <strong className={cn('block text-3xl font-semibold tabular-nums mt-2',data.missing?'text-destructive':'text-primary')}>{data.missing}</strong>
-        <p className="text-xs text-muted-foreground mt-1">{data.gaps.length} turno(s)/dia</p>
+        <p className="text-sm text-muted-foreground mt-1">{data.gaps.length} turno(s)/dia</p>
       </article>
       <article className="rounded-2xl border border-border bg-card p-3.5 sm:p-4 min-w-0">
         <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground"><Clock className="size-3.5 shrink-0"/> Horas previstas</span>
         <strong className="block text-3xl font-semibold tabular-nums mt-2">{number(data.clockMinutes/60)}h</strong>
-        <p className="text-xs text-muted-foreground mt-1">Horas de relógio</p>
+        <p className="text-sm text-muted-foreground mt-1">Horas de relógio</p>
       </article>
       <article className="col-span-2 min-[480px]:col-span-1 rounded-2xl border border-border bg-card p-3.5 sm:p-4 min-w-0">
         <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground"><Users className="size-3.5 shrink-0"/> Equipe</span>
         <strong className="block text-3xl font-semibold tabular-nums mt-2">{teamCount}</strong>
-        <p className="text-xs text-muted-foreground mt-1">Colaboradores ativos</p>
+        <p className="text-sm text-muted-foreground mt-1">Colaboradores ativos</p>
       </article>
     </div>
     <div className="rounded-xl border border-border bg-card p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-start gap-2 min-w-0 flex-1">
         {needsReview?<AlertTriangle className="size-5 shrink-0 text-amber-600 dark:text-amber-300 mt-0.5"/>:<CheckCircle2 className="size-5 shrink-0 text-primary mt-0.5"/>}
-        <div><p className="text-sm font-semibold">{needsReview?'Revisão necessária':'Sem alertas detectados'}</p><p className="text-xs text-muted-foreground">Horas extras estimadas: {number(overtimeHours)}h · {number(overtime50)}h (50%) · {number(overtime100)}h (100%). Não certifica conformidade trabalhista.</p></div>
+        <div><p className="text-sm font-semibold">{needsReview?'Revisão necessária':'Sem alertas detectados'}</p><p className="text-sm text-muted-foreground">Horas extras estimadas: {number(overtimeHours)}h · {number(overtime50)}h (50%) · {number(overtime100)}h (100%). Não certifica conformidade trabalhista.</p></div>
       </div>
       <Button size="sm" variant="outline" aria-expanded={auditOpen} onClick={onToggleAudit}>{auditOpen?'Ocultar auditoria':'Ver auditoria e memória'}</Button>
     </div>
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-3">
       <section className="rounded-2xl border border-border bg-card p-3 sm:p-5 space-y-3 min-w-0" aria-label="Mapa de cobertura diária">
-        <div><h3 className="text-base font-semibold">Cobertura por dia</h3><p className="text-xs text-muted-foreground mt-1">Alocações mínimas atendidas. Selecione um dia para analisar os turnos.</p></div>
+        <div><h3 className="text-base font-semibold">Cobertura por dia</h3><p className="text-sm text-muted-foreground mt-1">Alocações mínimas atendidas. Selecione um dia para analisar os turnos.</p></div>
         <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-          {['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].map(day=><span key={day} className="text-center text-[10px] text-muted-foreground font-medium">{day}</span>)}
+          {['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].map(day=><span key={day} className="text-center text-sm text-muted-foreground font-medium">{day}</span>)}
           {Array.from({length:padding},(_,i)=><div key={'empty-'+i} aria-hidden="true"/>)}
-          {calendarDays.map((d,index)=>d?<button key={d.date} type="button" aria-label={format(parseISO(d.date),'dd/MM/yyyy')+' · '+dayStatus(d)+' · '+d.fulfilled+' de '+d.minimum+' alocações · '+d.people+' pessoas'} aria-pressed={activeDay===d.date} onClick={()=>onDay(d.date)} className={cn('min-w-0 border rounded-lg text-center py-1.5 px-0.5 sm:p-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',dayStyle[d.state],activeDay===d.date&&'ring-2 ring-primary ring-offset-1 ring-offset-background')}>
-            <span className="block text-xs sm:text-sm font-semibold tabular-nums">{format(parseISO(d.date),'dd')}</span>
-            <span className="block text-[10px] sm:text-xs tabular-nums font-medium">{d.state==='unknown'?'?':d.state==='closed'?'—':d.state==='no-minimum'?'0 mín.':d.fulfilled+'/'+d.minimum}</span>
-            {d.state==='gap'&&<span className="hidden sm:block text-[10px]">-{d.missing}</span>}
+          {calendarDays.map((d,index)=>d?<button key={d.date} type="button" aria-label={format(parseISO(d.date),'dd/MM/yyyy')+' · '+dayStatus(d)+' · '+d.fulfilled+' de '+d.minimum+' alocações · '+d.people+' pessoas'} aria-pressed={activeDay===d.date} onClick={()=>onDay(d.date)} className={cn('min-w-0 min-h-12 border rounded-lg text-center py-2 px-0.5 sm:p-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',dayStyle[d.state],activeDay===d.date&&'ring-2 ring-primary ring-offset-1 ring-offset-background')}>
+            <span className="block text-sm sm:text-base font-semibold tabular-nums">{format(parseISO(d.date),'dd')}</span>
+            <span className="block text-xs sm:text-sm tabular-nums font-medium">{d.state==='unknown'?'?':d.state==='closed'?'—':d.state==='no-minimum'?'0 mín.':d.fulfilled+'/'+d.minimum}</span>
+            {d.state==='gap'&&<span className="hidden sm:block text-xs">-{d.missing}</span>}
           </button>:<div key={'blank-'+index} aria-hidden="true"/>)}
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span className="flex items-center gap-1"><i className="size-2 rounded-full bg-emerald-500"/>Atendido</span><span className="flex items-center gap-1"><i className="size-2 rounded-full bg-destructive"/>Descoberto</span><span className="flex items-center gap-1"><i className="size-2 rounded-full bg-amber-500"/>Sem dados</span><span className="flex items-center gap-1"><i className="size-2 rounded-full bg-muted-foreground/40"/>Fechado / sem mínimo</span>
         </div>
       </section>
       <section className="rounded-2xl border border-border bg-card p-3 sm:p-5 space-y-3 min-w-0" aria-label="Postos prioritários">
-        <div><h3 className="text-base font-semibold">Postos prioritários</h3><p className="text-xs text-muted-foreground mt-1">{data.gaps.length?data.gaps.length+' turno(s)/dia com cobertura mínima insuficiente.':'Nenhum posto descoberto nos dados disponíveis.'}</p></div>
+        <div className="flex flex-wrap justify-between items-start gap-2"><div><h3 className="text-base font-semibold">Postos prioritários</h3><p className="text-sm text-muted-foreground mt-1">{data.gaps.length?data.gaps.length+' turno(s)/dia com cobertura mínima insuficiente.':'Nenhum posto descoberto nos dados disponíveis.'}</p></div>{data.gaps.length>0&&onGaps&&<Button type="button" variant="outline" size="sm" onClick={onGaps}>Ver todas as faltas <ArrowRight className="size-4"/></Button>}</div>
         {data.gaps.length?<>
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">{data.gaps.slice(0,3).map(gapCard)}</div>
           {data.gaps.length>3&&<details><summary className="cursor-pointer text-sm font-medium text-primary py-1">Ver outros {data.gaps.length-3} postos</summary><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1 mt-2">{data.gaps.slice(3).map(gapCard)}</div></details>}

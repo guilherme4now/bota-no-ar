@@ -189,3 +189,47 @@ it('exibe o intervalo realmente gravado na alocação, não o intervalo do turno
   const card=within(screen.getByLabelText('Calendário de colaboradores')).getByLabelText('Pessoa teste em 2026-12-21').closest('[data-cell-state="shift"]');
   expect(card).toHaveTextContent('Intervalo 90 min');
 });
+
+it('mostra somente faltas de cobertura sem alterar os indicadores ou editar a escala',()=>{
+  const dates=['2026-12-21','2026-12-22','2026-12-23'];
+  const summary={...analyzePlan([],dates[0]!,ctx),coverage:[
+    {date:dates[0]!,shift_id:shift,minimum:1,ideal:1,actual:1},
+    {date:dates[1]!,shift_id:shift,minimum:1,ideal:1,actual:0},
+    {date:dates[2]!,shift_id:shift,minimum:1,ideal:1,actual:1},
+  ]};
+  const onChange=vi.fn();
+  render(<ScalePlanPreview summary={summary} context={ctx} monday={dates[0]!} datesOverride={dates} locked={false} published={false} onChange={onChange}/>);
+  const overview=screen.getByLabelText('Resumo de resultados da escala');
+  const before=within(overview).getByRole('progressbar').getAttribute('aria-valuenow');
+  fireEvent.click(within(overview).getByRole('button',{name:'Ver todas as faltas'}));
+  expect(screen.getByRole('button',{name:'Somente faltas de cobertura'})).toHaveAttribute('aria-pressed','true');
+  const board=screen.getByLabelText('Kanban de cobertura');
+  expect(within(board).getByRole('button',{name:/22\/12.*Faltam 1/})).toBeInTheDocument();
+  expect(within(board).queryByRole('button',{name:/21\/12.*Atendido/})).not.toBeInTheDocument();
+  expect(within(board).queryByText('Cobertura mínima atendida')).not.toBeInTheDocument();
+  expect(within(overview).getByRole('progressbar')).toHaveAttribute('aria-valuenow',before!);
+  fireEvent.click(screen.getByRole('button',{name:'Limpar filtros'}));
+  expect(within(board).getByRole('button',{name:/21\/12.*Atendido/})).toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Somente faltas de cobertura'})).toHaveAttribute('aria-pressed','false');
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('compara horários atuais e sugeridos sem aplicar a mudança automaticamente',async()=>{
+  const {createScaleDemoContext}=await import('../lib/scale-demo');
+  const {default:ScaleHourSuggestions}=await import('../legacy/ScaleHourSuggestions');
+  const c=createScaleDemoContext(),emp=c.employees[0]!;
+  const original={...c.answers.shifts[0]!,start:'08:00',end:'17:00',pause:60};
+  c.employees=[emp];
+  c.answers={...c.answers,employee_ids:[emp.id],employee_shifts:{[emp.id]:[original.id]},shifts:[original],coverage:c.answers.coverage.filter(r=>r.shift_id===original.id)};
+  const dates=['2027-01-04','2027-01-05','2027-01-06','2027-01-07','2027-01-08','2027-01-09','2027-01-10'];
+  const assignments=dates.slice(0,5).map(date=>makeAssignment(emp.id,original,date,c.timezone));
+  const onReview=vi.fn();
+  render(<ScaleHourSuggestions context={c} assignments={assignments} dates={dates} onReview={onReview}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Buscar sugestões de horários'}));
+  expect(screen.getByText('Horário atual').parentElement).toHaveTextContent('08:00–17:00');
+  expect(screen.getByText('Horário sugerido').parentElement).toHaveTextContent('08:00–17:24');
+  expect(onReview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Revisar sugestão'}));
+  expect(onReview).toHaveBeenCalledWith(expect.objectContaining({original,proposed:expect.objectContaining({end:'17:24'})}));
+  expect(c.answers.shifts[0]?.end).toBe('17:00');
+});

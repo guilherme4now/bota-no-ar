@@ -86,6 +86,7 @@ export default function ScalePlanPreview({
   const [selectedShiftId, setSelectedShiftId] = useState('all');
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
   const [scheduleView, setScheduleView] = useState<'grid' | 'employee' | 'kanban'>(defaultViewMode);
+  const [onlyGaps, setOnlyGaps] = useState(false);
   const [gapTarget, setGapTarget] = useState<{date:string;shiftId:string} | null>(null);
   const [showUnionAudit, setShowUnionAudit] = useState(false);
   const [mobileDate, setMobileDate] = useState<string>(() => rawDates[0] || '');
@@ -113,12 +114,19 @@ export default function ScalePlanPreview({
     ...(c.answers.special_dates || []).filter(d=>d.scope!=='empresa'&&d.scope!=='comemorativa').map(d => d.date),
     ...[...new Set(rawDates.map(date => Number(date.slice(0, 4))))].flatMap(year => getNationalHolidaysBR(year).map(h => h.date)),
   ]);
-  const dates = rawDates.filter((d) => {
+  const matchesCoverageFilter = (row:PlanResult['coverage'][number]) => {
+    if(unknownDates.includes(row.date)||(!published&&!lockedDates.includes(row.date)&&closedDate(c.answers,row.date)))return false;
+    const shift=c.answers.shifts.find(s=>s.id===row.shift_id);
+    return (selectedShiftId==='all'||row.shift_id===selectedShiftId)&&(selectedSector==='all'||shift?.sector.toLowerCase()===selectedSector.toLowerCase());
+  };
+  const filteredDates = rawDates.filter((d) => {
     if (dayView === 'sundays') return new Date(`${d}T12:00:00`).getDay() === 0;
     if (dayView === 'holidays') return specialDateSet.has(d);
     return true;
   });
-
+  const gapDates=new Set(summary.coverage.filter(row=>row.actual<row.minimum&&matchesCoverageFilter(row)).map(row=>row.date));
+  const gapFilterActive=onlyGaps&&scheduleView==='kanban';
+  const dates=gapFilterActive?filteredDates.filter(date=>gapDates.has(date)):filteredDates;
   const activeDay = dates.includes(mobileDate) ? mobileDate : dates[0] || '';
   const weekOf = (date: string) => format(startOfWeek(parseISO(date), { weekStartsOn: 1 }), 'yyyy-MM-dd');
   const visibleWeeks = [...new Set(dates.map(weekOf))];
@@ -127,9 +135,15 @@ export default function ScalePlanPreview({
   const gridAnchor = useRef<HTMLDivElement>(null);
   const viewAnchor = useRef<HTMLDivElement>(null);
   const inspectDay = (date:string) => {
-    setSelectedSector('all'); setSelectedShiftId('all'); setDayView('all'); setMobileDate(date); setScheduleView('kanban');
+    setSelectedSector('all'); setSelectedShiftId('all'); setDayView('all'); setOnlyGaps(false); setMobileDate(date); setScheduleView('kanban');
     viewAnchor.current?.scrollIntoView?.({block:'start',behavior:'smooth'});
   };
+  const openGapView=()=>{
+    // The overview shortcut applies to the entire period, not an already narrowed filter.
+    setSelectedSector('all');setSelectedShiftId('all');setDayView('all');setOnlyGaps(true);setScheduleView('kanban');
+    viewAnchor.current?.scrollIntoView?.({block:'start',behavior:'smooth'});
+  };
+  const resetViewFilters=()=>{setSelectedSector('all');setSelectedShiftId('all');setDayView('all');setOnlyGaps(false);};
   const jumpToGrid = useRef(false);
   useEffect(() => {
     if (scheduleView === 'grid' && jumpToGrid.current) {
@@ -139,12 +153,7 @@ export default function ScalePlanPreview({
   }, [scheduleView]);
   const isHistoricalDate = (date:string) => published||lockedDates.includes(date);
   const expectedDayCoverage = (date:string) => isHistoricalDate(date)?[]:expectedCoverageRows(c,date);
-  const dayCoverage = (date: string) => summary.coverage.filter(row => {
-    if (row.date !== date || unknownDates.includes(date) || (!isHistoricalDate(date)&&closedDate(c.answers, date))) return false;
-    const shift = c.answers.shifts.find(sh => sh.id === row.shift_id);
-    return (selectedShiftId === 'all' || row.shift_id === selectedShiftId)
-      && (selectedSector === 'all' || shift?.sector.toLowerCase() === selectedSector.toLowerCase());
-  });
+  const dayCoverage = (date: string) => summary.coverage.filter(row=>row.date===date&&matchesCoverageFilter(row));
   const isClosedDay = (date: string) => Boolean(closedDate(c.answers, date)) ||
     !c.answers.operating_days.includes((parseISO(date).getDay() + 6) % 7);
   const coverageLabel = (date: string, rows: PlanResult['coverage']) => {
@@ -468,7 +477,7 @@ export default function ScalePlanPreview({
       <ScaleResultsOverview summary={summary} context={c} dates={rawDates} unknownDates={unknownDates} historicalDates={lockedDates} label={isMonthly?(monthLabel||'Período mensal'):'Período semanal'} published={published} locked={batchLocked} activeDay={activeDay} teamCount={allEmployees.length}
         overtimeHours={unionAudit.totalOvertimeHours} overtime50={unionAudit.totalOvertime50Hours} overtime100={unionAudit.totalOvertime100Hours}
         reviewRequired={!unionAudit.isCompliant||displayIssues.length>0||(summary.warnings??[]).some(w=>w.severity==='block'||w.severity==='legal')}
-        auditOpen={showUnionAudit} onToggleAudit={()=>setShowUnionAudit(v=>!v)} onDay={inspectDay} onGap={row=>setGapTarget({date:row.date,shiftId:row.shift_id})} exportActions={exportActions}/>
+        auditOpen={showUnionAudit} onToggleAudit={()=>setShowUnionAudit(v=>!v)} onDay={inspectDay} onGaps={openGapView} onGap={row=>setGapTarget({date:row.date,shiftId:row.shift_id})} exportActions={exportActions}/>
 
       {/* Diagnóstico Operacional e Por que esta Distribuição é a Mais Adequada */}
       <details
@@ -716,14 +725,15 @@ export default function ScalePlanPreview({
       )}
 
       <div ref={viewAnchor} className="scroll-mt-20"/>
-      <div className="bg-card print:hidden flex flex-wrap items-center justify-between gap-2 border border-border rounded-xl p-3">
-        <span className="font-semibold text-sm">Visualização da escala</span>
-          <div className="flex flex-wrap max-w-full rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Formato de visualização da escala">
+      <div className="scale-view-controls no-print rounded-xl border border-border bg-card">
+      <div className="scale-view-top">
+        <span className="font-semibold text-base">Visualização da escala</span>
+          <div className="scale-view-switch" role="group" aria-label="Formato de visualização da escala">
             <button
               type="button"
-              aria-pressed={scheduleView === 'grid'} onClick={() => setScheduleView('grid')}
+              aria-pressed={scheduleView === 'grid'} onClick={() => {setOnlyGaps(false);setScheduleView('grid');}}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                'scale-view-option',
                 scheduleView === 'grid'
                   ? 'bg-background text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
@@ -732,12 +742,12 @@ export default function ScalePlanPreview({
               <Table2 className="size-3.5" />
               Grade por Dia
             </button>
-            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => setScheduleView('kanban')} className={cn('rounded-md px-3 py-2 text-xs font-medium', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
+            <button type="button" aria-pressed={scheduleView === 'kanban'} onClick={() => {setOnlyGaps(false);setScheduleView('kanban');}} className={cn('scale-view-option', scheduleView === 'kanban' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground')}>Kanban</button>
             <button
               type="button"
-              aria-pressed={scheduleView === 'employee'} onClick={() => setScheduleView('employee')}
+              aria-pressed={scheduleView === 'employee'} onClick={() => {setOnlyGaps(false);setScheduleView('employee');}}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                'scale-view-option',
                 scheduleView === 'employee'
                   ? 'bg-background text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
@@ -749,13 +759,12 @@ export default function ScalePlanPreview({
           </div>
       </div>
       {/* Barra de Filtros: Setor, Turno, Domingos e Feriados */}
-      <div className="rounded-xl border border-border bg-card p-3 sm:p-4 space-y-3 no-print">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
-          <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground sm:col-span-2">
-          <Filter className="size-4 text-muted-foreground" /> Filtrar visualização</span>
+      <div className="scale-view-filters space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+          <div className="flex items-center justify-between gap-2 sm:col-span-2"><span className="flex items-center gap-1.5 text-sm font-medium"><Filter className="size-4 text-muted-foreground" /> Filtrar visualização</span>{(selectedSector!=='all'||selectedShiftId!=='all'||dayView!=='all'||gapFilterActive)&&<Button variant="ghost" size="sm" onClick={resetViewFilters}>Limpar filtros</Button>}</div>
           <select
             aria-label="Filtrar por setor"
-            className="admin-select text-xs"
+            className="admin-select text-sm"
             value={selectedSector}
             onChange={(e) => setSelectedSector(e.target.value)}
           >
@@ -768,7 +777,7 @@ export default function ScalePlanPreview({
           </select>
           <select
             aria-label="Filtrar por turno"
-            className="admin-select text-xs"
+            className="admin-select text-sm"
             value={selectedShiftId}
             onChange={(e) => setSelectedShiftId(e.target.value)}
           >
@@ -787,12 +796,13 @@ export default function ScalePlanPreview({
                 key={key}
                 type="button"
                 aria-pressed={dayView===key}
-                className={`bolso-pill text-xs ${dayView === key ? 'selected' : ''}`}
+                className={`bolso-pill scale-filter-pill ${dayView === key ? 'selected' : ''}`}
                 onClick={() => setDayView(key)}
               >
                 {label}
               </button>
             ))}
+            <button type="button" aria-pressed={gapFilterActive} className={cn('scale-gap-filter',gapFilterActive&&'is-active')} onClick={()=>{if(gapFilterActive){setOnlyGaps(false);}else{setOnlyGaps(true);setScheduleView('kanban');}}}><AlertTriangle className="size-4 shrink-0" aria-hidden="true"/> Somente faltas de cobertura</button>
           </div>
         </div>
 
@@ -828,10 +838,10 @@ export default function ScalePlanPreview({
         </div>
       </div>
 
+      </div>
       {/* Legenda de Cores por Turno (com intervalo intrajornada) */}
-      {c.answers.shifts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-[11px]" aria-label="Legenda de turnos">
-          <span className="font-semibold text-muted-foreground">Turnos:</span>
+      {c.answers.shifts.length > 0 && scheduleView==='grid' && (
+        <details className="rounded-lg border border-border bg-card px-3 py-2 no-print"><summary className="text-sm font-medium cursor-pointer">Legenda de turnos ({c.answers.shifts.length})</summary><div className="flex flex-wrap items-center gap-2 text-xs mt-2" aria-label="Legenda de turnos">
           {c.answers.shifts.map((sh) => {
             const vis = shiftVisualMap.get(sh.id);
             return (
@@ -853,7 +863,7 @@ export default function ScalePlanPreview({
           <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-muted-foreground">
             Folga
           </span>
-        </div>
+        </div></details>
       )}
 
       {/* As semanas limitam a visualização, não a validação nem os totais. */}
@@ -863,13 +873,13 @@ export default function ScalePlanPreview({
           {visibleWeeks.map(week => {
             const days = rawDates.filter(date => weekOf(date) === week);
             const first = dates.find(date => weekOf(date) === week) || week;
-            return <button key={week} type="button" aria-pressed={week === activeWeek} onClick={() => setMobileDate(first)} className={cn('rounded-lg border px-3 py-2 text-xs font-medium tabular-nums transition', week === activeWeek ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-border hover:border-primary')}>{format(parseISO(days[0] || first), 'dd/MM')} – {format(parseISO(days[days.length - 1] || first), 'dd/MM')}</button>;
+            return <button key={week} type="button" aria-pressed={week === activeWeek} onClick={() => setMobileDate(first)} className={cn('rounded-lg border px-3 py-2 text-sm font-medium tabular-nums min-h-11 transition', week === activeWeek ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-border hover:border-primary')}>{format(parseISO(days[0] || first), 'dd/MM')} – {format(parseISO(days[days.length - 1] || first), 'dd/MM')}</button>;
           })}
-        </div> : <p className="text-sm text-muted-foreground">Nenhuma data para este filtro.</p>}
+        </div> : <p className="text-sm text-muted-foreground">{gapFilterActive?'Nenhuma falta de cobertura nos filtros selecionados.':'Nenhuma data para este filtro.'}</p>}
       </div>}
 
       {scheduleView === 'kanban' && <section className="space-y-3 print:hidden rounded-xl border border-border bg-card p-3 sm:p-4" aria-label="Kanban de cobertura">
-        <h3 className="text-base font-semibold">Cobertura por dia</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-base font-semibold">Cobertura por dia</h3>{gapFilterActive&&<span className="text-sm font-medium text-destructive">{dates.length} dia(s) com faltas no filtro</span>}</div>
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-1.5" role="group" aria-label="Selecionar dia da cobertura">
           {gridDates.map(date => {
             const rows = dayCoverage(date);
@@ -883,10 +893,10 @@ export default function ScalePlanPreview({
         </div>
         {(() => {
           const date = activeDay;
-          if (!date) return <p className="text-sm text-muted-foreground">Nenhuma data neste filtro.</p>;
+          if (!date) return <p className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">{gapFilterActive?'Nenhuma falta de cobertura encontrada nos filtros selecionados. A auditoria completa permanece disponível.':'Nenhuma data neste filtro.'}</p>;
           const rows = dayCoverage(date);
           const { missing, label, incomplete } = coverageLabel(date, rows);
-          const cards = rows.map(row => ({row, shift: c.answers.shifts.find(sh => sh.id === row.shift_id), actual: row.actual}));
+          const cards = (gapFilterActive?rows.filter(row=>row.actual<row.minimum):rows).map(row => ({row, shift: c.answers.shifts.find(sh => sh.id === row.shift_id), actual: row.actual}));
           if (!rows.length) return <p className="rounded-lg border p-3 text-sm text-muted-foreground">{label} · {format(parseISO(date), 'dd/MM/yyyy')}</p>;
           return <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-sm">{format(parseISO(date),'dd/MM/yyyy')} · {rows.length} turno(s)</h4><span className={cn('text-xs font-medium', incomplete || !rows.some(row=>row.minimum>0) ? 'text-muted-foreground' : missing ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{incomplete ? 'Dados incompletos' : missing ? `${missing} alocação(ões) em aberto` : rows.some(row=>row.minimum>0) ? rows.every(row=>row.minimum>0) ? 'Todos os turnos exibidos atendidos' : 'Todos os turnos com mínimo atendidos' : 'Sem mínimo definido'}</span></div>
@@ -903,7 +913,7 @@ export default function ScalePlanPreview({
                       <p className={cn('text-sm font-medium',lane.neutral ? 'text-muted-foreground' : lane.deficit ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{actual} de {row.minimum} pessoas · {lane.neutral ? 'Sem mínimo' : lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
                       {!batchLocked && !published && <div className="flex flex-wrap gap-1.5">
                         {lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca com a Tina</Button>}
-                        <Button size="sm" variant="outline" onClick={() => { setMobileDate(date); jumpToGrid.current = true; setScheduleView('grid'); }}>Editar na grade</Button>
+                        <Button size="sm" variant="outline" onClick={() => { setMobileDate(date); setOnlyGaps(false); jumpToGrid.current = true; setScheduleView('grid'); }}>Editar na grade</Button>
                       </div>}
                     </div>)}
                   </div>
@@ -1065,13 +1075,13 @@ export default function ScalePlanPreview({
                 aria-selected={isSelected}
                 onClick={() => setMobileDate(d)}
                 className={cn(
-                  'shrink-0 rounded-lg border px-2.5 py-1.5 text-center text-xs transition',
+                  'shrink-0 min-h-11 min-w-12 rounded-lg border px-2.5 py-1.5 text-center text-sm transition',
                   isSelected
                     ? 'border-primary bg-primary text-primary-foreground font-semibold'
                     : 'border-border bg-card text-foreground',
                 )}
               >
-                <span className="block uppercase text-[10px]">{WEEK_DAYS[dayIndex]?.slice(0, 3)}</span>
+                <span className="block uppercase text-xs">{WEEK_DAYS[dayIndex]?.slice(0, 3)}</span>
                 <span>{d.slice(8)}/{d.slice(5, 7)}</span>
               </button>
             );

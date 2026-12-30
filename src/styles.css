@@ -790,3 +790,46 @@
 
 .scale-results-overview h3 { font-size: 16px; margin: 0; line-height: 1.4; }
 
+
+/* Scale review workspace: persistent actions without a floating overlay. */
+.scale-review-actions { position:sticky; top:8px; z-index:4; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:12px 16px; border:1px solid var(--border); border-radius:14px; background:var(--card); box-shadow:0 4px 16px rgb(0 0 0 / .06); }
+.scale-review-status { display:flex; flex:1 1 290px; min-width:0; align-items:center; gap:10px; }
+.scale-review-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.scale-review-buttons > button { min-height:44px; min-width:0; }
+.scale-review-pending-link { margin-left:auto; min-height:40px; }
+.scale-view-controls { overflow:visible; }
+.scale-view-top { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:12px 16px; border-bottom:1px solid var(--border); }
+.scale-view-switch { display:flex; flex-wrap:wrap; gap:3px; max-width:100%; padding:3px; border:1px solid var(--border); border-radius:10px; background:var(--muted); }
+.scale-view-option { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:40px; padding:6px 10px; border-radius:7px; font-size:13px; font-weight:600; text-align:center; }
+.scale-view-option:focus-visible, .scale-gap-filter:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.scale-view-filters { padding:14px 16px; }
+.scale-view-filters select.admin-select { min-height:44px; font-size:14px; }
+.scale-view-filters .scale-filter-pill { min-height:40px; font-size:13px; }
+.scale-gap-filter { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--border); border-radius:999px; padding:8px 12px; min-height:40px; color:var(--foreground); font-size:13px; font-weight:600; }
+.scale-gap-filter.is-active { border-color:var(--destructive); background:color-mix(in srgb,var(--card) 90%,var(--destructive)); color:var(--destructive); }
+.scale-planning-workspace .scroll-mt-20, .scale-planning-workspace .scroll-mt-24 { scroll-margin-top:108px; }
+@media (max-width:700px) {
+  .scale-review-actions { top:calc(var(--scale-review-nav-height,0px) + 6px); padding:9px; gap:8px; }
+  .scale-review-status { flex-basis:100%; gap:6px; }
+  .scale-review-buttons { display:grid; grid-template-columns:1fr 1fr; width:100%; }
+  .scale-review-buttons > button { white-space:normal; height:auto; padding:8px 6px; font-size:13px; line-height:1.2; }
+  .scale-review-buttons > button svg { flex:none; width:15px; height:15px; }
+  .scale-review-pending-link { font-size:12px; padding-inline:5px; }
+  .scale-view-top,.scale-view-filters { padding:12px; }
+  .scale-view-switch { width:100%; display:grid; grid-template-columns:1fr .75fr 1.15fr; }
+  .scale-view-option { padding:5px 4px; min-height:44px; font-size:12px; line-height:1.2; white-space:normal; }
+  .scale-view-option svg { display:none; }
+  .scale-planning-workspace .scroll-mt-20, .scale-planning-workspace .scroll-mt-24 { scroll-margin-top:calc(var(--scale-review-nav-height,0px) + 155px); }
+}
+@media (max-height:570px) { .scale-review-actions { position:relative; top:auto; } }
+@media print { .scale-review-actions,.scale-view-controls { display:none!important; } }
+
+.scale-suggestions-controls { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; }
+.scale-suggestions-controls label { min-width:132px; flex:1 1 120px; }
+.scale-suggestions-controls select,.scale-suggestions-controls button { min-height:44px; }
+.scale-suggestion-compare { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:8px; align-items:center; }
+.scale-suggestion-compare > div { min-width:0; }
+.scale-suggestion-compare strong { overflow-wrap:anywhere; }
+.legacy-app .app-shell .scale-crm .scale-results-overview h3,.legacy-app .app-shell .scale-crm .scale-calendar-toolbar h3 { font-size:16px; line-height:1.4; margin:0; }
+.scale-results-overview button span { overflow-wrap:anywhere; }
+@media(max-width:480px) { .scale-suggestions-controls { width:100%; } .scale-suggestions-controls button { flex:1 1 100%; } .scale-suggestion-compare { gap:5px; } .scale-suggestion-compare strong { font-size:14px; } }

@@ -195,6 +195,13 @@ describe('Geração mensal e teste sem publicação', () => {
     expect(await screen.findByText('Proposta com cobertura pendente.')).toBeTruthy();
     expect((screen.getByRole('button', {name: 'Salvar Proposta'}) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole('button', {name: 'Publicar Escala'}) as HTMLButtonElement).disabled).toBe(true);
+    const actions=screen.getByRole('region',{name:'Ações da proposta'});
+    expect(actions).toHaveTextContent('Publicação bloqueada');
+    expect(actions.querySelectorAll('button').length).toBeGreaterThanOrEqual(2);
+    const quickLink=screen.getByRole('button',{name:'Ver pendências'});
+    fireEvent.click(quickLink);
+    expect(screen.getByText(/Ver \d+ pendência\(s\)/).closest('details')).toHaveAttribute('open');
+
     expect(published).not.toHaveBeenCalled();
     client.clear();
   }, 30_000);
@@ -250,3 +257,4 @@ describe('Geração mensal e teste sem publicação', () => {
     client.clear();
   });
 });
+

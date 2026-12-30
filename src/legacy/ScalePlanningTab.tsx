@@ -80,6 +80,22 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [completion, setCompletion] = useState<{ kind: 'save' | 'publish'; label: string } | null>(null);
   const reviewAnchor = useRef<HTMLDivElement>(null);
   const confirmationAnchor = useRef<HTMLDivElement>(null);
+  const planningRoot = useRef<HTMLElement>(null);
+  const blockersDetails = useRef<HTMLDetailsElement>(null);
+  // Keep the review actions below the existing mobile module navigation.
+  // The offset tracks wrapping at small widths and browser zoom.
+  useEffect(() => {
+    if (!active || !planningRoot.current) return;
+    const root=planningRoot.current;
+    const nav=root.closest('.module-shell')?.querySelector('nav[aria-label="Escala"]') ?? document.querySelector('nav[aria-label="Escala"]');
+    if (!nav) return;
+    const measure=()=>root.style.setProperty('--scale-review-nav-height', `${nav.getBoundingClientRect().height}px`);
+    measure();
+    const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(measure):null;
+    observer?.observe(nav);
+    window.addEventListener('resize',measure);
+    return ()=>{observer?.disconnect();window.removeEventListener('resize',measure);root.style.removeProperty('--scale-review-nav-height');};
+  },[active,Boolean(preview)]);
   const [busy, setBusy] = useState(false);
   const [monthlyProgress, setMonthlyProgress] = useState('');
   const [elapsed, setElapsed] = useState(0);
@@ -689,7 +705,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   void effectiveMonth;
 
   return (
-    <section className="scale-crm text-foreground space-y-5">
+    <section ref={planningRoot} className="scale-crm scale-planning-workspace text-foreground space-y-5">
       <header className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <h3 className="text-xl font-semibold tracking-tight">Planejar escala</h3>
@@ -715,7 +731,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       </header>
       {operationNotice && <p role="status" className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-primary">{operationNotice}</p>}
       {c.answers.model==='5x2' && <section aria-label="Referência de jornada" className="rounded-xl border border-border bg-card px-4 py-3 space-y-1">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"><strong>Jornada da unidade: {formatMinutesHM(c.answers.weekly_minutes)}/sem · {formatMinutesHM(c.answers.daily_minutes)}/dia</strong><span className="text-muted-foreground">Limite efetivo: {formatMinutesHM(c.rules.weekly)}/sem · {formatMinutesHM(c.rules.daily)}/dia</span>{c.employees.some(e=>e.active&&c.answers.employee_ids.includes(e.id)&&c.answers.employees_config[e.id]?.weekly_hours===40)&&<span className="text-muted-foreground">{c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id)&&c.answers.employees_config[e.id]?.weekly_hours===40).length} contrato(s) individual(is) de 40h preservado(s)</span>}<Button type="button" variant="outline" size="sm" disabled={busy || applyingStrategy || notifyingTeam} onClick={()=>{setOperationNotice('');setHourSuggestion(null);setOperationPage('hours');setOperationEditor(true);}}>Revisar jornada da unidade</Button>{c.rules.weekly<c.answers.weekly_minutes&&<span className="text-amber-700 dark:text-amber-400">Uma regra vigente limita a jornada abaixo da referência configurada. Revise a vigência da regra antes de publicar.</span>}</div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"><strong>Jornada da unidade: {formatMinutesHM(c.answers.weekly_minutes)}/sem · {formatMinutesHM(c.answers.daily_minutes)}/dia</strong><span className="text-muted-foreground">Limite efetivo: {formatMinutesHM(c.rules.weekly)}/sem · {formatMinutesHM(c.rules.daily)}/dia</span>{c.employees.some(e=>e.active&&c.answers.employee_ids.includes(e.id)&&c.answers.employees_config[e.id]?.weekly_hours===40)&&<span className="text-muted-foreground">{c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id)&&c.answers.employees_config[e.id]?.weekly_hours===40).length} contrato(s) individual(is) de 40h preservado(s)</span>}<Button type="button" variant="outline" size="sm" disabled={busy || applyingStrategy || notifyingTeam} onClick={()=>{setOperationNotice('');setHourSuggestion(null);setOperationPage('hours');setOperationEditor(true);}}>Revisar jornada da unidade</Button></div>
         {c.rules.weekly<c.answers.weekly_minutes||c.rules.daily<c.answers.daily_minutes?<p className="text-sm text-amber-700 dark:text-amber-300">Uma regra da unidade limita a jornada abaixo da configuração. Revise Planejamento → Opções avançadas → Regras antes de aumentar os horários.</p>:<p className="text-xs text-muted-foreground">Novas unidades usam 42h · 8h24 por dia como padrão. Contratos existentes continuam respeitados.</p>}
       </section>}
       {/* O gerador continua acessível sem apagar uma proposta ao navegar. */}
@@ -894,18 +910,26 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         return (
         <>
           <div ref={previewAnchor} className="scroll-mt-24" />
+          {!publishedView && <div className="scale-review-actions no-print" role="region" aria-label="Ações da proposta">
+            <div className="scale-review-status">
+              {canPublish?<CheckCircle2 className="size-5 shrink-0 text-primary" aria-hidden="true"/>:<AlertTriangle className="size-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true"/>}
+              <div className="min-w-0">
+                <strong className="block text-sm">{busy?'Processando escala…':canPublish?'Pronta para revisão final':stalePreview?'Recalcule a escala':strategyNeedsApply?'Confirme a reorganização':'Publicação bloqueada'}</strong>
+                <p id="scale-review-action-status" className="text-xs text-muted-foreground">{missingDates.length>0?'Há dias sem cálculo':blockerCount>0?`${blockerCount} pendência(s) a resolver`:hasCriticalWarning?'Há regras a revisar':canPublish?'Salve ou publique após conferir':'Revise a proposta antes de concluir'}</p>
+              </div>
+              {blockerCount>0&&<Button type="button" size="sm" variant="ghost" className="scale-review-pending-link" onClick={()=>{const el=blockersDetails.current;if(el){el.open=true;el.scrollIntoView?.({block:'center',behavior:'smooth'});el.querySelector('summary')?.focus();}}}>Ver pendências</Button>}
+            </div>
+            <div className="scale-review-buttons">
+              <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview || !preview.assignments.length || missingDates.length>0} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
+              <Button disabled={!canPublish} aria-describedby="scale-review-action-status" onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
+            </div>
+          </div>}
           {!publishedView && <section aria-label="Próximo passo da escala" className="rounded-xl border border-border bg-card p-3 sm:p-4 space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div><h4 className="font-semibold">{stalePreview ? 'Gere a escala novamente' : strategyNeedsApply ? 'Confirme a reorganização' : blockerCount || hasCriticalWarning ? 'Ajustes necessários antes de publicar' : 'Revise e conclua sua escala'}</h4>
-                <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
-              </div>
-              <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2 w-full sm:flex sm:w-auto">
-                <Button variant="outline" disabled={busy || strategyNeedsApply || stalePreview || !preview.assignments.length || missingDates.length>0} onClick={() => setConfirmation('save')}><Save className="size-4" /> Salvar Proposta</Button>
-                <Button disabled={!canPublish} onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
-              </div>
+            <div><h4 className="font-semibold">{stalePreview ? 'Gere a escala novamente' : strategyNeedsApply ? 'Confirme a reorganização' : blockerCount || hasCriticalWarning ? 'Ajustes necessários antes de publicar' : 'Revise e conclua sua escala'}</h4>
+              <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
             </div>
             {!publishedView && (missingCoverageSlots > 0 || (preview.coverage_issues?.length ?? 0) > 0) && <p role="status" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-foreground"><strong>Proposta com cobertura pendente.</strong> {missingCoverageSlots > 0 ? `${missingCoverageSlots} alocação(ões) mínima(s) em aberto. Confira os postos em vermelho.` : 'Confira as faixas horárias com cobertura insuficiente.'} Revise as pendências antes de publicar.</p>}
-            {blockerCount > 0 && <details className="rounded-lg border border-border text-sm">
+            {blockerCount > 0 && <details ref={blockersDetails} className="rounded-lg border border-border text-sm">
               <summary className="cursor-pointer px-3 py-3 font-medium text-destructive break-words">Ver {blockerCount} pendência(s)</summary>
               <div className="px-3 pb-3 space-y-3">
                 {[
