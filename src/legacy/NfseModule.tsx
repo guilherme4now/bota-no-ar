@@ -140,7 +140,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       text: 'Olá! Mande uma mensagem natural como no WhatsApp — não precisa falar o CNPJ do cliente. Só informe o nome, valor e serviço que eu busco no cadastro automaticamente e peço sua confirmação.',
     },
   ]);
-  const [simInvoices, setSimInvoices] = useState<NfseInvoiceRow[]>([]);
+  const [simInvoices, setSimInvoices] = useState<Array<Pick<NfseInvoiceRow, 'id' | 'nfse_number' | 'dps_number' | 'value_cents' | 'taker_name' | 'service_code' | 'description'>>>([]);
 
   // Fiscal config form state
   const [cfgForm, setCfgForm] = useState({
@@ -161,8 +161,9 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   const [pfxPassword, setPfxPassword] = useState('');
 
   // Issue invoice form state
+  const [serviceCodeManual, setServiceCodeManual] = useState(false);
   const [issueForm, setIssueForm] = useState({
-    service_code: '010701',
+    service_code: '',
     nbs_code: '',
     description: '',
     value_brl: '',
@@ -216,7 +217,6 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         if (c.default_service_code) {
           setIssueForm((prev) => ({
             ...prev,
-            service_code: prev.service_code || c.default_service_code || '010701',
             nbs_code: prev.nbs_code || c.default_nbs_code || '',
           }));
         }
@@ -295,6 +295,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   }
 
   function duplicateIntoForm(inv: NfseInvoiceRow) {
+    setServiceCodeManual(true);
     setIssueForm({
       service_code: inv.service_code,
       nbs_code: config?.default_nbs_code || '',
@@ -312,11 +313,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   function handleSimSubmit(rawText?: string) {
     const text = (rawText ?? simInput).trim();
     if (!text) return;
-    const directory = [
-      ...savedTakers.map((t) => ({ name: t.name, taxId: t.tax_id, email: t.email, phone: t.phone })),
-      { name: 'Clínica Central', taxId: '11222333000181', email: 'financeiro@clinicacentral.com.br' },
-      { name: 'Padaria Sol', taxId: '11222333000181', email: 'contato@padariasol.com.br' },
-    ];
+    const directory = savedTakers.map((t) => ({ name: t.name, taxId: t.tax_id, email: t.email, phone: t.phone }));
     const parsed = parseNfseWhatsappMessage(text, config?.default_service_code || cfgForm.default_service_code, directory);
 
     if (!parsed.readyToConfirm) {
@@ -349,27 +346,16 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   }
 
   function confirmSimIssue() {
-    if (!simPending || !simPending.valueCents) return;
+    if (!simPending?.readyToConfirm || !simPending.valueCents) return;
     const num = 202600042 + simInvoices.length;
-    const fakeKey = `3550308221234567800019000001${String(num).padStart(22, '0')}`;
-    const created: NfseInvoiceRow = {
+    const created = {
       id: `sim-${Date.now()}`,
-      environment: 'restricted',
-      dps_series: '1',
       dps_number: num,
-      access_key: fakeKey,
       nfse_number: String(num),
-      status: 'authorized',
-      competence: new Date().toISOString().slice(0, 10),
       service_code: simPending.suggestedService.code,
       description: simPending.description || 'Serviço prestado',
       value_cents: simPending.valueCents,
-      taker_tax_id: simPending.takerTaxId,
       taker_name: simPending.takerName || 'Cliente da Simulação',
-      error_message: null,
-      issued_at: new Date().toISOString(),
-      cancelled_at: null,
-      created_at: new Date().toISOString(),
     };
     setSimInvoices((prev) => [created, ...prev]);
     setSimMessages((prev) => [
@@ -378,22 +364,25 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       {
         id: prev.length + 2,
         sender: 'agent',
-        text: `[SIMULAÇÃO] NFS-e #${num} autorizada! Valor ${formatCentsBRL(created.value_cents)}. Use o botão ao lado para enviar o comprovante no WhatsApp do cliente.`,
+        text: `[SIMULAÇÃO — SEM VALOR FISCAL] Prévia #${num} concluída, valor ${formatCentsBRL(created.value_cents)}. Nenhuma nota fiscal foi emitida. Você pode compartilhar apenas esta prévia de teste.`,
       },
     ]);
     setSimPending(null);
   }
 
   function transferSimToRealForm(parsed: ParsedNfseMessage) {
+    setServiceCodeManual(false);
     setIssueForm((prev) => ({
       ...prev,
       service_code: parsed.suggestedService.code,
-      description: parsed.description || prev.description,
-      value_brl: parsed.valueCents ? (parsed.valueCents / 100).toFixed(2).replace('.', ',') : prev.value_brl,
-      taker_tax_id: parsed.takerTaxId || prev.taker_tax_id,
-      taker_name: parsed.takerName || prev.taker_name,
+      description: parsed.description || '',
+      value_brl: parsed.valueCents ? (parsed.valueCents / 100).toFixed(2).replace('.', ',') : '',
+      taker_tax_id: '',
+      taker_name: '',
+      taker_email: '',
     }));
     setTab('issue');
+    setNotice('Prévia copiada. Preencha os dados reais do cliente antes de emitir.');
   }
 
   async function saveConfig(e: React.FormEvent) {
@@ -454,6 +443,10 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
   async function issueInvoice(e: React.FormEvent) {
     e.preventDefault();
+    if (!/^\d{6}$/.test(issueForm.service_code)) {
+      setError('Confirme o código fiscal de seis dígitos do serviço antes de emitir.');
+      return;
+    }
     if (issueForm.taker_tax_id && !takerCheck?.valid) {
       setError('CPF ou CNPJ do tomador inválido. Corrija os dígitos antes de emitir.');
       return;
@@ -493,7 +486,8 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         throw new Error('A emissão ainda não foi autorizada. Consulte o histórico antes de tentar novamente.');
       }
       setNotice(`NFS-e autorizada! Chave: ${body.data?.access_key || '—'}`);
-      setIssueForm((prev) => ({ ...prev, description: '', value_brl: '' }));
+      setServiceCodeManual(false);
+      setIssueForm((prev) => ({ ...prev, service_code: '', description: '', value_brl: '', taker_tax_id: '', taker_name: '', taker_email: '' }));
       await loadAll();
       setTab('invoices');
     } catch (err) {
@@ -752,19 +746,19 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
           </div>
 
           <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <strong className="text-sm block">Notas geradas na simulação ({simInvoices.length})</strong>
+            <strong className="text-sm block">Prévias sem valor fiscal ({simInvoices.length})</strong>
             {simInvoices.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                Envie uma mensagem ao lado e confirme para ver a prévia da NFS-e Nacional pronta para envio no WhatsApp do cliente.
+                Envie uma mensagem e confirme para visualizar a prévia de teste. Nenhuma nota fiscal será emitida.
               </p>
             ) : (
               <div className="space-y-2.5">
                 {simInvoices.map((inv) => (
                   <div key={inv.id} className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <strong>NFS-e #{inv.nfse_number}</strong>
+                      <strong>Prévia #{inv.nfse_number}</strong>
                       <span className="rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-medium">
-                        Autorizada (simulação)
+                        Sem valor fiscal
                       </span>
                     </div>
                     <p className="text-muted-foreground m-0">
@@ -778,24 +772,14 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                           nfseNumber: inv.nfse_number || String(inv.dps_number),
                           valueCents: inv.value_cents,
                           takerName: inv.taker_name || undefined,
-                          accessKey: inv.access_key || undefined,
+                          environment: 'simulation',
                         })}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium hover:border-primary no-underline text-foreground"
                       >
-                        <Share2 className="h-3 w-3 text-primary" /> Enviar no WhatsApp
+                        <Share2 className="h-3 w-3 text-primary" /> Compartilhar prévia de teste
                       </a>
-                      {inv.access_key && (
-                        <button
-                          type="button"
-                          onClick={() => copyKey(inv.id, inv.access_key!)}
-                          className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
-                        >
-                          {copiedId === inv.id ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                          {copiedId === inv.id ? 'Copiada!' : 'Copiar chave'}
-                        </button>
-                      )}
                     </div>
                   </div>
                 ))}
@@ -846,13 +830,13 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               Tipo de serviço (Catálogo Nacional — preenche o código automaticamente)
               <select
                 className="admin-select w-full mt-1 text-xs"
-                value={COMMON_NFSE_SERVICES.some((s) => s.code === issueForm.service_code) ? issueForm.service_code : 'custom'}
+                value={!issueForm.service_code ? '' : COMMON_NFSE_SERVICES.some((s) => s.code === issueForm.service_code) ? issueForm.service_code : 'custom'}
                 onChange={(e) => {
-                  if (e.target.value !== 'custom') {
-                    setIssueForm({ ...issueForm, service_code: e.target.value });
-                  }
+                  setServiceCodeManual(Boolean(e.target.value));
+                  setIssueForm({ ...issueForm, service_code: e.target.value === 'custom' ? '' : e.target.value });
                 }}
               >
+                <option value="">Selecione ou descreva o serviço</option>
                 {COMMON_NFSE_SERVICES.map((s) => (
                   <option key={s.code} value={s.code}>
                     {s.code} — {s.label}
@@ -872,7 +856,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 placeholder="010701"
                 className="w-full mt-1 font-mono"
                 value={issueForm.service_code}
-                onChange={(e) => setIssueForm({ ...issueForm, service_code: onlyDigits(e.target.value) })}
+                onChange={(e) => { setServiceCodeManual(true); setIssueForm({ ...issueForm, service_code: onlyDigits(e.target.value) }); }}
               />
             </label>
             <label className="text-xs font-medium">
@@ -946,11 +930,11 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               value={issueForm.description}
               onChange={(e) => {
                 const desc = e.target.value;
-                const suggested = suggestServiceFromDescription(desc, issueForm.service_code);
+                const suggested = suggestServiceFromDescription(desc);
                 setIssueForm((prev) => ({
                   ...prev,
                   description: desc,
-                  service_code: prev.service_code || suggested.code,
+                  service_code: serviceCodeManual ? prev.service_code : suggested.code,
                 }));
               }}
             />
@@ -1036,7 +1020,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
           })()}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <Button type="submit" disabled={busy || !readyToIssue || evaluateIbsCbsCompliance({ simplesOption: config?.simples_option || cfgForm.simples_option, operationDate: issueForm.competence }).state === 'BLOQUEADO'}>
+            <Button type="submit" disabled={busy || !readyToIssue || !/^\d{6}$/.test(issueForm.service_code) || evaluateIbsCbsCompliance({ simplesOption: config?.simples_option || cfgForm.simples_option, operationDate: issueForm.competence }).state === 'BLOQUEADO'}>
               {busy ? 'Emitindo no Sistema Nacional…' : `Emitir NFS-e (${config?.environment === 'production' ? 'Produção' : 'Homologação'})`}
             </Button>
             {takerCheck?.valid && issueForm.taker_name.trim() && (
@@ -1118,12 +1102,13 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                             valueCents: inv.value_cents,
                             takerName: inv.taker_name || undefined,
                             accessKey: inv.access_key,
+                            environment: inv.environment,
                           })}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium hover:border-primary no-underline text-foreground"
                         >
-                          <Share2 className="h-3.5 w-3.5 text-primary" /> WhatsApp
+                          <Share2 className="h-3.5 w-3.5 text-primary" /> {inv.environment === 'production' ? 'WhatsApp' : 'Compartilhar teste'}
                         </a>
                         <Button type="button" size="sm" variant="outline" onClick={() => copyKey(inv.id, inv.access_key!)}>
                           {copiedId === inv.id ? <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 mr-1" />}

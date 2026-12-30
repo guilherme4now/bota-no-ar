@@ -255,7 +255,7 @@ export async function tryHandleNfseWhatsAppMessage(
       adminClient.from('companies').select('name').eq('id', companyId).maybeSingle(),
       adminClient
         .from('nfse_company_configs')
-        .select('cnpj,city_code,simples_option,dps_series,default_service_code,cert_encrypted,cert_cnpj,cert_valid_until,environment')
+        .select('cnpj,city_code,simples_option,dps_series,default_service_code,encrypted_cert_bundle,cert_cnpj,cert_valid_until,environment')
         .eq('company_id', companyId)
         .maybeSingle(),
       adminClient
@@ -266,6 +266,7 @@ export async function tryHandleNfseWhatsAppMessage(
         .limit(30),
     ]);
 
+    if (companyRes?.error || cfgRes?.error || invoicesRes?.error) throw new Error('Falha na consulta fiscal');
     const cfg = cfgRes?.data || null;
     const invoices = Array.isArray(invoicesRes?.data) ? invoicesRes.data : [];
 
@@ -300,7 +301,7 @@ export async function tryHandleNfseWhatsAppMessage(
           simplesOption: cfg.simples_option || null,
           dpsSeries: cfg.dps_series || null,
           environment: cfg.environment === 'production' ? 'production' : 'restricted',
-          hasCertificate: Boolean(cfg.cert_encrypted),
+          hasCertificate: Boolean(cfg.encrypted_cert_bundle),
           certCnpj: cfg.cert_cnpj || null,
           certValidUntil: cfg.cert_valid_until || null,
           integrationReady: liveEnabled,
@@ -324,6 +325,6 @@ export async function tryHandleNfseWhatsAppMessage(
       readyToConfirm: draft.readyToConfirm,
     };
   } catch {
-    return { handled: false };
+    return { handled: true, intent: detectNfseWhatsappIntent(text), readyToConfirm: false, reply: 'Não consegui consultar os dados fiscais agora. Nenhuma nota foi emitida. Tente novamente mais tarde.' };
   }
 }

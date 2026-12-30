@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import ModuleIntroduction from './ModuleIntroduction';
 import WorkspaceCheckIn from './WorkspaceCheckIn';
 import WorkspaceSnapshot from './WorkspaceSnapshot';
+import { formatCentsBRL, parseNfseWhatsappMessage } from '@/lib/nfse-whatsapp-parser';
 import { moduleAreas } from '@/lib/module-destinations';
 import { resolveIntroModule } from '@/lib/module-introduction';
 const AgentModule = lazy(() => import('./AgentModule'));
@@ -24,26 +25,21 @@ function HomeNfseWhatsappSim({ onOpenModule }) {
       text: 'Olá! Em breve você poderá emitir NFS-e Nacional direto pelo WhatsApp sem precisar falar o CNPJ do cliente — só dizer o nome, valor e serviço (simulação sem valor fiscal).',
     },
   ]);
-  const [count, setCount] = useState(0);
 
   function simulate(rawText) {
     const text = (rawText ?? input).trim();
     if (!text) return;
-    const valMatch = text.match(/R\$\s*([\d.,]+)/i) || text.match(/\b(\d+(?:[.,]\d{1,2})?)\b/);
-    const parsedVal = valMatch?.[1] ? Number(valMatch[1].replace(/\./g, '').replace(',', '.')) : 450;
-    const formatted = (Number.isFinite(parsedVal) && parsedVal > 0 ? parsedVal : 450).toLocaleString('pt-BR', {
-      style: 'currency',
-      currency: 'BRL',
-    });
-    const nextNum = 202600042 + count;
-    setCount((c) => c + 1);
+    const parsed = parseNfseWhatsappMessage(text);
+    const reply = parsed.readyToConfirm
+      ? `[PRÉVIA — SEM VALOR FISCAL] ${formatCentsBRL(parsed.valueCents)} · cód. ${parsed.suggestedService.code} (${parsed.suggestedService.label}). Nenhuma nota foi emitida. Abra o Atentaí Fácil para revisar e confirmar.`
+      : `Para revisar a prévia, informe: ${parsed.missingFields.join('; ')}. Nenhuma nota foi emitida.`;
     setMessages((prev) => [
       ...prev,
       { id: prev.length + 1, sender: 'user', text },
       {
         id: prev.length + 2,
         sender: 'agent',
-        text: `[SIMULAÇÃO] NFS-e #${nextNum} autorizada (${formatted} · cód. 010701). PDF DANFSe e XML prontos para envio ao cliente no WhatsApp.`,
+        text: reply,
       },
     ]);
     if (rawText === undefined) setInput('');

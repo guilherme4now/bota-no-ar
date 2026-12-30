@@ -28,12 +28,12 @@ describe('Atentaí Fácil', () => {
     expect(validateCpfOrCnpj(bad).valid).toBe(false);
     expect(nfseCompanyConfigSchema.safeParse({ company_id: companyId, city_code: '3550308', cnpj: bad }).success).toBe(false);
     expect(nfseCompanyConfigSchema.safeParse({ company_id: companyId, city_code: '3550308', cnpj: '12.ABC.345/01DE-35' }).success).toBe(false);
-    expect(nfseIssueSchema.safeParse({ company_id: companyId, idempotency_key: 'teste-123', service_code: '071001', description: 'Limpeza residencial', value_cents: 25000, taker: { tax_id: bad, name: 'Cliente' } }).success).toBe(false);
+    expect(nfseIssueSchema.safeParse({ company_id: companyId, idempotency_key: 'teste-123', service_code: '071002', description: 'Limpeza residencial', value_cents: 25000, taker: { tax_id: bad, name: 'Cliente' } }).success).toBe(false);
     expect(() => dpsId({ cnpj: bad, cityCode: '3550308', simplesNacionalOption: '3' }, '1', 1)).toThrow();
     const parsed = parseNfseWhatsappMessage('Emitir NF de R$ 250 para Cliente CNPJ 12.ABC.345/01DE-35 por faxina');
     expect(parsed.readyToConfirm).toBe(false);
     expect(parsed.takerTaxIdValid).toBe(false);
-    expect(parsed.suggestedService.code).toBe('071001');
+    expect(parsed.suggestedService.code).toBe('071002');
   });
 
   it('takes an autonomous worker to official services without requesting credentials', () => {

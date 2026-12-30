@@ -15,8 +15,15 @@ export const COMMON_NFSE_SERVICES: readonly NfseServiceCatalogItem[] = [
   { code: '170601', label: 'Marketing, publicidade e gestão de tráfego', keywords: ['marketing', 'trafego', 'anuncio', 'redes sociais', 'social media', 'publicidade', 'campanha'] },
   { code: '171901', label: 'Serviços de contabilidade e fiscal', keywords: ['contabilidade', 'contador', 'imposto', 'balanco', 'folha', 'fiscal'] },
   { code: '080201', label: 'Treinamento, cursos e capacitação', keywords: ['curso', 'treinamento', 'aula', 'palestra', 'workshop', 'capacitacao'] },
-  { code: '071001', label: 'Limpeza, conservação e higienização', keywords: ['limpeza', 'faxina', 'higienizacao', 'conservacao', 'zeladoria'] },
-  { code: '060101', label: 'Estética, barbearia e cuidados pessoais', keywords: ['estetica', 'cabelo', 'barbearia', 'manicure', 'depilacao', 'massagem'] },
+  { code: '071001', label: 'Limpeza de vias, parques e espaços públicos', keywords: ['limpeza de rua', 'limpeza de vias', 'limpeza de parque', 'limpeza de praca', 'faxina de praca', 'logradouros'] },
+  { code: '071002', label: 'Limpeza e conservação de imóveis', keywords: ['faxina', 'diarista', 'limpeza residencial', 'limpeza de imovel', 'limpeza de imoveis', 'limpeza de casa', 'limpeza de apartamento', 'limpeza de escritorio', 'limpeza predial', 'higienizacao residencial'] },
+  { code: '071102', label: 'Jardinagem e poda', keywords: ['jardinagem', 'poda'] },
+  { code: '070201', label: 'Execução de obra por administração', keywords: ['administracao de obra', 'obra por administracao'] },
+  { code: '070202', label: 'Execução de obra por empreitada ou subempreitada', keywords: ['empreitada', 'subempreitada'] },
+  { code: '070501', label: 'Reparação, conservação e reforma de imóveis', keywords: ['reforma de casa', 'reforma residencial', 'reforma de imovel', 'reforma predial', 'reparo de parede', 'reparo de imovel', 'reforma de apartamento', 'reforma de edificio'] },
+  { code: '060101', label: 'Cabeleireiro, barbearia e manicure', keywords: ['cabelo', 'barbearia', 'manicure', 'pedicure'] },
+  { code: '060201', label: 'Estética e depilação', keywords: ['estetica', 'depilacao'] },
+  { code: '060301', label: 'Massagens e atividades congêneres', keywords: ['massagem', 'massagens'] },
   { code: '040101', label: 'Serviços de saúde e clínica', keywords: ['consulta', 'clinica', 'saude', 'fisioterapia', 'psicologia', 'nutricao', 'odonto'] },
   { code: '171401', label: 'Serviços jurídicos e advocacia', keywords: ['juridico', 'advocacia', 'contrato', 'processo', 'parecer'] },
   { code: '170201', label: 'Design gráfico, identidade visual e criação', keywords: ['design', 'logo', 'identidade visual', 'arte', 'video', 'edicao', 'fotografia'] },
@@ -81,27 +88,35 @@ function normalizeForMatch(text: string): string {
     .toLowerCase();
 }
 
-export function suggestServiceFromDescription(description: string, fallbackCode?: string): NfseServiceCatalogItem {
+const UNCLASSIFIED_SERVICE: NfseServiceCatalogItem = {
+  code: '',
+  label: 'Classificação fiscal a confirmar',
+  keywords: [],
+};
+
+export function suggestServiceFromDescription(description: string, _fallbackCode?: string): NfseServiceCatalogItem {
   const norm = normalizeForMatch(description);
-  let best: { item: NfseServiceCatalogItem; score: number } | null = null;
-  for (const item of COMMON_NFSE_SERVICES) {
-    let score = 0;
-    for (const kw of item.keywords) {
-      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(norm)) {
-        score += kw.length >= 4 ? 2 : 1;
-      }
-    }
-    if (score > 0 && (!best || score > best.score)) {
-      best = { item, score };
-    }
+  const matches = (keyword: string) => {
+    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(norm);
+  };
+  const construction = COMMON_NFSE_SERVICES.filter((item) =>
+    ['070201', '070202', '070501'].includes(item.code) && item.keywords.some(matches),
+  );
+  if (construction.length > 0) return construction.length === 1 ? construction[0]! : UNCLASSIFIED_SERVICE;
+  // A trade alone does not identify the legal nature of a construction service.
+  if (['pedreiro', 'alvenaria', 'construcao civil', 'obra', 'obras', 'reforma', 'eletricista', 'encanador'].some(matches)) {
+    return UNCLASSIFIED_SERVICE;
   }
-  if (best) return best.item;
-  if (fallbackCode) {
-    const byCode = COMMON_NFSE_SERVICES.find((s) => s.code === onlyDigits(fallbackCode));
-    if (byCode) return byCode;
-  }
-  return COMMON_NFSE_SERVICES[0]!;
+  const publicCleaning = COMMON_NFSE_SERVICES.find((item) => item.code === '071001')!;
+  if (publicCleaning.keywords.some(matches)) return publicCleaning;
+  const ranked = COMMON_NFSE_SERVICES.map((item) => ({
+    item,
+    score: item.keywords.reduce((score, keyword) => score + (matches(keyword) ? (keyword.length >= 4 ? 2 : 1) : 0), 0),
+  })).filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score);
+  // No default code or arbitrary tie-breaker may turn an unknown service into a ready invoice.
+  if (!ranked[0] || ranked[0].score === ranked[1]?.score) return UNCLASSIFIED_SERVICE;
+  return ranked[0].item;
 }
 
 export interface SavedNfseClient {
@@ -142,15 +157,12 @@ function parseBrazilianAmount(raw: string): number | null {
   return Math.round(num * 100);
 }
 
-function findClientByName(name: string | null, knownClients?: readonly SavedNfseClient[]): SavedNfseClient | null {
-  if (!name || !knownClients?.length) return null;
+function findClientsByName(name: string | null, knownClients?: readonly SavedNfseClient[]): SavedNfseClient[] {
+  if (!name || !knownClients?.length) return [];
   const target = normalizeForMatch(name).trim();
-  if (!target) return null;
-  return (
-    knownClients.find((c) => normalizeForMatch(c.name) === target) ||
-    knownClients.find((c) => normalizeForMatch(c.name).includes(target) || target.includes(normalizeForMatch(c.name))) ||
-    null
-  );
+  if (!target) return [];
+  const exact = knownClients.filter((c) => normalizeForMatch(c.name).trim() === target);
+  return exact.length ? exact : knownClients.filter((c) => normalizeForMatch(c.name).includes(target) || target.includes(normalizeForMatch(c.name)));
 }
 
 /**
@@ -189,18 +201,21 @@ export function parseNfseWhatsappMessage(
   const extractedName = nameMatch?.[1]?.trim().replace(/[.,;:\-]+$/, '') || null;
 
   // Auto-resolve client CNPJ/CPF/email/phone from saved directory by name so user never needs to speak CNPJ
-  const matchedClient = !rawTax ? findClientByName(extractedName, knownClients) : null;
+  const matches = !rawTax ? findClientsByName(extractedName, knownClients) : [];
+  const matchedClient = matches.length === 1 ? matches[0]! : null;
   const matchedTaxCheck = matchedClient ? validateCpfOrCnpj(matchedClient.taxId) : null;
 
   // 4. Extract service description ("por / referente a / serviço: ...")
   const descMatch = text.match(/\b(?:por|referente(?:\s+a[o]?)?|servi[çc]o\s*:?|ref\.?)\s+(.+)$/i);
   const description = descMatch?.[1]?.trim().replace(/[.]+$/, '') || null;
 
-  const suggestedService = suggestServiceFromDescription(description || text, defaultServiceCode);
+  const suggestedService = suggestServiceFromDescription(description || '', defaultServiceCode);
 
   const missingFields: string[] = [];
   if (!valueCents) missingFields.push('valor do serviço (ex.: R$ 450,00)');
   if (!description) missingFields.push('descrição do serviço (ex.: por manutenção preventiva)');
+  if (description && !suggestedService.code) missingFields.push('tipo de serviço e código fiscal (detalhe o serviço; para obras, informe se é empreitada, administração ou reforma)');
+  if (matches.length > 1) missingFields.push('qual cliente deseja usar (há mais de um cadastro com esse nome)');
   if ((rawTax && !taxCheck?.valid) || (matchedClient && !matchedTaxCheck?.valid)) missingFields.push('CPF/CNPJ válido do tomador (formato inválido ou ainda não suportado pelo emissor integrado)');
 
   return {
@@ -225,9 +240,15 @@ export function buildClientWhatsappShareUrl(params: {
   valueCents: number;
   takerName?: string | undefined;
   accessKey?: string | undefined;
+  environment?: 'production' | 'restricted' | 'simulation';
 }): string {
   const greeting = params.takerName ? `Olá, ${params.takerName}!` : 'Olá!';
-  const lines = [
+  const testOnly = params.environment === 'simulation' || params.environment === 'restricted';
+  const lines = testOnly ? [
+    'SIMULAÇÃO / HOMOLOGAÇÃO — SEM VALOR FISCAL.',
+    'Nenhuma nota fiscal válida foi emitida.',
+    `Valor de teste: ${formatCentsBRL(params.valueCents)}`,
+  ] : [
     `${greeting} Segue a confirmação da sua Nota Fiscal de Serviço (NFS-e #${params.nfseNumber}) emitida por ${params.companyName}.`,
     `Valor: ${formatCentsBRL(params.valueCents)}`,
     ...(params.accessKey ? [`Chave de acesso: ${params.accessKey}`] : []),

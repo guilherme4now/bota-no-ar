@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildClientWhatsappShareUrl,
   formatCpfCnpj,
@@ -7,7 +7,7 @@ import {
   parseNfseWhatsappMessage,
   suggestServiceFromDescription,
 } from '../lib/nfse-whatsapp-parser';
-import { buildNfseWhatsappDraftReply, isNfseWhatsappIntent } from '../server/edge/shared/nfse-agent-actions';
+import { buildNfseWhatsappDraftReply, isNfseWhatsappIntent, tryHandleNfseWhatsAppMessage } from '../server/edge/shared/nfse-agent-actions';
 
 describe('NFS-e WhatsApp UX — CPF/CNPJ validation, natural-language parser & agent replies', () => {
   it('validates real Brazilian CPF and CNPJ check digits', () => {
@@ -115,5 +115,69 @@ describe('NFS-e WhatsApp UX — CPF/CNPJ validation, natural-language parser & a
     expect(reply.readyToConfirm).toBe(true);
     expect(reply.plainText).toContain('Cadastro fiscal do cliente: cadastrado');
     expect(reply.plainText).not.toContain('11.222.333/0001-81');
+  });
+});
+
+describe('Regressões da homologação do Atentaí Fácil', () => {
+  it.each([
+    ['faxina residencial', '071002'],
+    ['limpeza de rua', '071001'],
+    ['pedreiro em obra por empreitada', '070202'],
+    ['administração de obra', '070201'],
+    ['reforma de casa', '070501'],
+    ['manicure', '060101'],
+    ['depilação', '060201'],
+  ])('sugere a classificação de %s, sem usar o padrão de TI', (description, code) => {
+    const parsed = parseNfseWhatsappMessage(`Emitir NF de R$ 250 para Cliente por ${description}`, '010701');
+    expect(parsed.suggestedService.code).toBe(code);
+    expect(parsed.readyToConfirm).toBe(true);
+  });
+
+  it.each(['pedreiro', 'serviços diversos', 'eletricista', 'limpeza', 'obra por administração e empreitada'])(
+    'solicita esclarecimento antes de confirmar %s',
+    (description) => {
+      const text = `Emitir NF de R$ 600 para Cliente por ${description}`;
+      const parsed = parseNfseWhatsappMessage(text, '010701');
+      expect(parsed.suggestedService.code).toBe('');
+      expect(parsed.readyToConfirm).toBe(false);
+      expect(parsed.missingFields.join(' ')).toContain('código fiscal');
+      expect(buildNfseWhatsappDraftReply(text, { defaultServiceCode: '010701' }).readyToConfirm).toBe(false);
+    },
+  );
+
+  it('não escolhe um cliente quando há cadastros homônimos', () => {
+    const parsed = parseNfseWhatsappMessage('Emitir NF de R$ 250 para Cliente Teste por faxina', '010701', [
+      { name: 'Cliente Teste', taxId: '11222333000181' },
+      { name: 'Cliente Teste', taxId: '52998224725' },
+    ]);
+    expect(parsed.takerTaxId).toBeNull();
+    expect(parsed.readyToConfirm).toBe(false);
+    expect(parsed.missingFields.join(' ')).toContain('mais de um cadastro');
+  });
+
+  it.each(['simulation', 'restricted'] as const)('marca o compartilhamento %s como sem valor fiscal e omite a chave', (environment) => {
+    const url = buildClientWhatsappShareUrl({
+      companyName: 'Atentai Demo', nfseNumber: '42', valueCents: 25000,
+      accessKey: 'CHAVE-QUE-NAO-PODE-SER-ENVIADA', environment,
+    });
+    const message = new URL(url).searchParams.get('text');
+    expect(message).toContain('SEM VALOR FISCAL');
+    expect(message).toContain('Nenhuma nota fiscal válida foi emitida');
+    expect(message).not.toContain('CHAVE-QUE-NAO-PODE-SER-ENVIADA');
+    expect(message).not.toContain('NFS-e #42');
+  });
+
+  it('usa a coluna real do certificado e bloqueia falha de consulta fiscal', async () => {
+    const select = vi.fn().mockReturnThis();
+    const query = { select, eq: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ error: { message: 'falha de consulta' } }),
+      limit: vi.fn().mockResolvedValue({ data: [] }),
+    };
+    const client = { from: vi.fn().mockReturnValue(query) };
+    const reply = await tryHandleNfseWhatsAppMessage(client, 'company-test', 'Emitir NF de R$ 250 para Cliente por faxina');
+    expect(select.mock.calls.flat().join(' ')).toContain('encrypted_cert_bundle');
+    expect(reply.handled).toBe(true);
+    expect(reply.readyToConfirm).toBe(false);
+    expect(reply.reply).toContain('Nenhuma nota foi emitida');
   });
 });
