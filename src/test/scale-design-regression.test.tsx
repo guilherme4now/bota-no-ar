@@ -150,3 +150,42 @@ it('alinha turnos na cobertura, distingue registros ausentes e mantém a ação 
   expect(within(footer).queryByRole('button',{name:/Sugerir cobertura/})).not.toBeInTheDocument();
   expect(within(row).getAllByRole('cell')[2]).toHaveTextContent('Sem cálculo');
 });
+
+it('mantém cobertura visível mesmo quando o filtro de turno não tem colaborador escalado',()=>{
+  const date='2026-12-21';
+  const summary=analyzePlan([],date,ctx);
+  render(<ScalePlanPreview summary={summary} context={ctx} monday={date} datesOverride={[date]} locked={false} published={false} onChange={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText('Filtrar por turno'),{target:{value:shift}});
+  const grid=screen.getByLabelText('Calendário de colaboradores');
+  expect(grid).toHaveTextContent('Nenhum colaborador escalado neste filtro');
+  const footer=within(grid).getByLabelText('Cobertura por dia e turno');
+  expect(within(footer).getByRole('button',{name:'Sugerir cobertura para Posto teste em 2026-12-21'})).toBeInTheDocument();
+});
+
+it('não mostra 100% com registro de cobertura faltando ou data sem cálculo, inclusive em dia fechado',()=>{
+  const date='2026-12-21',saturday='2026-12-26';
+  const other='33333333-3333-4333-8333-333333333333';
+  const c:PlanningContext={...ctx,answers:{...ctx.answers,operating_days:[0,1,2,3,4],shifts:[...ctx.answers.shifts,{...ctx.answers.shifts[0]!,id:other,name:'Outro posto'}],coverage:[...ctx.answers.coverage,{day:0,shift_id:other,minimum:1,ideal:1}]}};
+  const summary={...analyzePlan([],date,c),coverage:[{date,shift_id:shift,minimum:1,ideal:1,actual:1}]};
+  expect(buildResultsCoverage(summary,c,[date])).toMatchObject({percent:null,incomplete:true,days:[{state:'unknown'}]});
+  // Do not compare a published result to a subsequently edited schedule template.
+  expect(buildResultsCoverage(summary,c,[date],[],[date])).toMatchObject({percent:100,incomplete:false});
+  expect(buildResultsCoverage(summary,c,[date,saturday],[saturday])).toMatchObject({percent:null,incomplete:true});
+  render(<ScalePlanPreview summary={summary} context={c} monday={date} datesOverride={[date,saturday]} unknownDates={[saturday]} locked={false} published={false} onChange={vi.fn()}/>);
+  const overview=screen.getByLabelText('Resumo de resultados da escala');
+  expect(within(overview).queryByRole('progressbar')).not.toBeInTheDocument();
+  expect(screen.getByTestId('scale-print-report')).toHaveTextContent('Cobertura mínima: Dados incompletos');
+  fireEvent.click(screen.getByRole('button',{name:'Kanban'}));
+  const board=screen.getByLabelText('Kanban de cobertura');
+  fireEvent.click(within(board).getByRole('button',{name:/26\/12.*Sem cálculo/}));
+  expect(board).toHaveTextContent('Sem cálculo · 26/12/2026');
+});
+
+it('exibe o intervalo realmente gravado na alocação, não o intervalo do turno cadastrado',()=>{
+  const date='2026-12-21';
+  const assignment={...makeAssignment(emp,ctx.answers.shifts[0]!,date,ctx.timezone),break_minutes:90};
+  const summary=analyzePlan([assignment],date,ctx);
+  render(<ScalePlanPreview summary={summary} context={ctx} monday={date} datesOverride={[date]} locked={false} published={true} onChange={vi.fn()}/>);
+  const card=within(screen.getByLabelText('Calendário de colaboradores')).getByLabelText('Pessoa teste em 2026-12-21').closest('[data-cell-state="shift"]');
+  expect(card).toHaveTextContent('Intervalo 90 min');
+});

@@ -4,23 +4,38 @@ import { AlertTriangle, ArrowRight, CalendarDays, CheckCircle2, Clock, Users } f
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { minimumCoveragePercent, netMinutes, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
-import { closedDate } from '@/lib/scale-special-dates';
+import { closedDate, coverageForDate } from '@/lib/scale-special-dates';
+import { isShiftOpenOnDay } from '@/lib/scale-operating-engine';
+import { isPlanningDate } from '@/lib/scale-planning-period';
 
 type CoverageRow = PlanResult['coverage'][number];
 export interface CoverageDay { date:string; minimum:number; fulfilled:number; missing:number; people:number; state:'gap'|'met'|'closed'|'unknown'|'no-minimum' }
 
-export function buildResultsCoverage(summary:PlanResult,c:PlanningContext,dates:string[]) {
+/** Detect missing result rows without inventing allocations or changing the solver. */
+export function expectedCoverageRows(c:PlanningContext,date:string) {
+  const day=(parseISO(date).getDay()+6)%7;
+  if(!isPlanningDate(date,c.planningStart)||closedDate(c.answers,date)||!c.answers.operating_days.includes(day))return [];
+  return coverageForDate(c.answers,date).filter(row=>{
+    const shift=c.answers.shifts.find(s=>s.id===row.shift_id);
+    return Boolean(shift&&isShiftOpenOnDay(c.answers,shift,day));
+  });
+}
+
+export function buildResultsCoverage(summary:PlanResult,c:PlanningContext,dates:string[],unknownDates:string[]=[],historicalDates:string[]=[]) {
   const validDates=[...new Set(dates)].sort();
   const dateSet=new Set(validDates);
-  const coverage=summary.coverage.filter(r=>dateSet.has(r.date));
-  const assignments=summary.assignments.filter(a=>dateSet.has(a.date));
+  const unknown=new Set(unknownDates);
+  const historical=new Set(historicalDates);
+  const coverage=summary.coverage.filter(r=>dateSet.has(r.date)&&!unknown.has(r.date));
+  const assignments=summary.assignments.filter(a=>dateSet.has(a.date)&&!unknown.has(a.date));
   const days:CoverageDay[]=validDates.map(date=>{
     const rows=coverage.filter(row=>row.date===date);
     const minimum=rows.reduce((n,r)=>n+r.minimum,0);
     const fulfilled=rows.reduce((n,r)=>n+Math.min(r.minimum,r.actual),0);
     const missing=Math.max(0,minimum-fulfilled);
     const closed=Boolean(closedDate(c.answers,date))||!c.answers.operating_days.includes((parseISO(date).getDay()+6)%7);
-    const state=missing>0?'gap':minimum>0?'met':closed?'closed':rows.length?'no-minimum':'unknown';
+    const incomplete=unknown.has(date)||(!historical.has(date)&&expectedCoverageRows(c,date).some(expected=>!rows.some(row=>row.shift_id===expected.shift_id)));
+    const state=incomplete?'unknown':missing>0?'gap':minimum>0?'met':closed?'closed':rows.length?'no-minimum':'unknown';
     return {date,minimum,fulfilled,missing,people:new Set(assignments.filter(a=>a.date===date).map(a=>a.employee_id)).size,state};
   });
   const gaps=coverage.filter(r=>r.actual<r.minimum).sort((a,b)=>(b.minimum-b.actual)-(a.minimum-a.actual)||a.date.localeCompare(b.date)||a.shift_id.localeCompare(b.shift_id));
@@ -39,12 +54,12 @@ const dayStyle={
 const dayStatus=(d:CoverageDay)=>d.state==='gap'?'Faltam '+d.missing:d.state==='met'?'Atendido':d.state==='closed'?'Fechado':d.state==='unknown'?'Sem dados':'Sem mínimo';
 const number=(n:number)=>n.toLocaleString('pt-BR',{maximumFractionDigits:1});
 interface Props {
-  summary:PlanResult;context:PlanningContext;dates:string[];label:string;published:boolean;locked:boolean;
+  summary:PlanResult;context:PlanningContext;dates:string[];unknownDates?:string[];historicalDates?:string[];label:string;published:boolean;locked:boolean;
   activeDay:string;teamCount:number;overtimeHours:number;overtime50:number;overtime100:number;reviewRequired:boolean;
   auditOpen:boolean;onToggleAudit:()=>void;onDay:(date:string)=>void;onGap:(row:CoverageRow)=>void;exportActions?:ReactNode;
 }
-export default function ScaleResultsOverview({summary,context:c,dates,label,published,locked,activeDay,teamCount,overtimeHours,overtime50,overtime100,reviewRequired,auditOpen,onToggleAudit,onDay,onGap,exportActions}:Props){
-  const data=buildResultsCoverage(summary,c,dates);
+export default function ScaleResultsOverview({summary,context:c,dates,unknownDates=[],historicalDates=[],label,published,locked,activeDay,teamCount,overtimeHours,overtime50,overtime100,reviewRequired,auditOpen,onToggleAudit,onDay,onGap,exportActions}:Props){
+  const data=buildResultsCoverage(summary,c,dates,unknownDates,published?dates:historicalDates);
   const first=data.days[0]?.date,last=data.days[data.days.length-1]?.date;
   const padding=first?(parseISO(first).getDay()+6)%7:0;
   const dayMap=new Map(data.days.map(day=>[day.date,day]));
@@ -76,7 +91,7 @@ export default function ScaleResultsOverview({summary,context:c,dates,label,publ
         <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-muted-foreground">Cobertura mínima de postos</span><span className="text-xs text-muted-foreground">Meta 100%</span></div>
         <div className="flex flex-wrap items-baseline gap-2 mt-2"><strong className={cn('text-4xl sm:text-5xl font-semibold tracking-tight tabular-nums',data.percent===100?'text-primary':data.percent===null?'text-muted-foreground':'text-amber-700 dark:text-amber-300')}>{data.percent===null?'—':data.percent+'%'}</strong><span className="text-xs text-muted-foreground">{data.minimum>0?number(data.minimum-data.missing)+' / '+number(data.minimum)+' alocações':'Sem demanda mínima registrada'}</span></div>
         {data.percent!==null&&<div className="h-2 rounded-full bg-muted mt-3 overflow-hidden" role="progressbar" aria-label="Cobertura mínima de postos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={data.percent}><div className={cn('h-full rounded-full',data.percent===100?'bg-primary':'bg-amber-500')} style={{width:data.percent+'%'}}/></div>}
-        <p className="text-xs text-muted-foreground mt-2">{data.incomplete?'Há dias sem dados de cobertura.':data.missing?missingDays+' dia(s) com postos descobertos.':'Alocações mínimas do período; consulte as demais regras.'}</p>
+        <p className="text-xs text-muted-foreground mt-2">{data.incomplete?'Há dias sem dados completos de cobertura. Totais parciais.':data.missing?missingDays+' dia(s) com postos descobertos.':'Alocações mínimas do período; consulte as demais regras.'}</p>
       </article>
       <article className="rounded-2xl border border-border bg-card p-3.5 sm:p-4 min-w-0">
         <span className="text-xs font-medium text-muted-foreground">Alocações descobertas</span>
@@ -127,3 +142,4 @@ export default function ScaleResultsOverview({summary,context:c,dates,label,publ
     </div>
   </section>;
 }
+

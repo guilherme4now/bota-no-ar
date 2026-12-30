@@ -9,7 +9,7 @@ import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-
 import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
 import { closedDate } from '@/lib/scale-special-dates';
 import ScalePrintReport from './ScalePrintReport';
-import ScaleResultsOverview from './ScaleResultsOverview';
+import ScaleResultsOverview, { expectedCoverageRows } from './ScaleResultsOverview';
 import { getNationalHolidaysBR } from '@/lib/scale-holidays';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { analyzePlan, assignmentAllowed, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
@@ -137,8 +137,10 @@ export default function ScalePlanPreview({
       gridAnchor.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
     }
   }, [scheduleView]);
+  const isHistoricalDate = (date:string) => published||lockedDates.includes(date);
+  const expectedDayCoverage = (date:string) => isHistoricalDate(date)?[]:expectedCoverageRows(c,date);
   const dayCoverage = (date: string) => summary.coverage.filter(row => {
-    if (row.date !== date || closedDate(c.answers, date)) return false;
+    if (row.date !== date || unknownDates.includes(date) || (!isHistoricalDate(date)&&closedDate(c.answers, date))) return false;
     const shift = c.answers.shifts.find(sh => sh.id === row.shift_id);
     return (selectedShiftId === 'all' || row.shift_id === selectedShiftId)
       && (selectedSector === 'all' || shift?.sector.toLowerCase() === selectedSector.toLowerCase());
@@ -147,7 +149,14 @@ export default function ScalePlanPreview({
     !c.answers.operating_days.includes((parseISO(date).getDay() + 6) % 7);
   const coverageLabel = (date: string, rows: PlanResult['coverage']) => {
     const missing = rows.reduce((total, row) => total + Math.max(0, row.minimum - row.actual), 0);
-    return { missing, label: missing > 0 ? `Faltam ${missing}` : rows.length > 0 ? 'Atendido' : isClosedDay(date) ? 'Fechado' : 'Sem dados neste filtro' };
+    const incomplete = expectedDayCoverage(date).some(expected => {
+      const shift=c.answers.shifts.find(s=>s.id===expected.shift_id);
+      return (selectedShiftId==='all'||expected.shift_id===selectedShiftId)
+        && (selectedSector==='all'||shift?.sector.toLowerCase()===selectedSector.toLowerCase())
+        && !rows.some(row=>row.shift_id===expected.shift_id);
+    });
+    const hasMinimum=rows.some(row=>row.minimum>0);
+    return { missing, incomplete, label: unknownDates.includes(date) ? 'Sem cálculo' : incomplete ? 'Dados incompletos' : missing > 0 ? `Faltam ${missing}` : hasMinimum ? 'Atendido' : rows.length ? 'Sem mínimo' : isClosedDay(date) ? 'Fechado' : 'Sem dados neste filtro' };
   };
 
   // Keep a stable row for each shift across the visible week. Absence of a
@@ -155,7 +164,13 @@ export default function ScalePlanPreview({
   const gridCoverage = new Map(gridDates.map(date => [
     date, new Map(dayCoverage(date).map(row => [row.shift_id, row])),
   ]));
-  const coveredShiftIds = new Set(gridDates.flatMap(date => [...(gridCoverage.get(date)?.keys() ?? [])]));
+  const coveredShiftIds = new Set(gridDates.flatMap(date => [
+    ...(gridCoverage.get(date)?.keys() ?? []),
+    ...expectedDayCoverage(date).filter(row=>{
+      const shift=c.answers.shifts.find(s=>s.id===row.shift_id);
+      return (selectedShiftId==='all'||row.shift_id===selectedShiftId)&&(selectedSector==='all'||shift?.sector.toLowerCase()===selectedSector.toLowerCase());
+    }).map(row=>row.shift_id),
+  ]));
   const gridCoverageShiftIds = [
     ...c.answers.shifts.filter(shift => coveredShiftIds.has(shift.id)).map(shift => shift.id),
     ...[...coveredShiftIds].filter(id => !c.answers.shifts.some(shift => shift.id === id)),
@@ -264,7 +279,7 @@ export default function ScalePlanPreview({
   // Keep the native select for keyboard and touch editing, but show a readable
   // calendar card instead of a clipped, single-line form field.
   function renderScheduleCell(employee: {id:string; display_name:string}, date:string) {
-    const a = assignmentIndex.get(employee.id)?.get(date);
+    const a = unknownDates.includes(date) ? undefined : assignmentIndex.get(employee.id)?.get(date);
     const vacation = vacationOnDate(c.vacations || [], employee.id, date);
     const absence = approvedFullDayOff(c, employee.id, date);
     const vis = a ? shiftVisualMap.get(a.shift_id) : undefined;
@@ -277,7 +292,7 @@ export default function ScalePlanPreview({
     const label = a ? shift?.name || 'Turno não cadastrado' : offLabel;
     return (
       <div className="scale-calendar-cell-wrap">
-        <div className={cn('scale-calendar-cell', a ? (vis?.cell || 'bg-primary/10 border-primary/30 text-primary') : unavailable ? 'scale-calendar-unavailable' : 'scale-calendar-off', conflict && 'scale-calendar-conflict', !disabled && 'scale-calendar-editable')} data-cell-state={conflict ? 'conflict' : a ? 'shift' : vacation ? 'vacation' : absence ? 'absence' : unknownDates.includes(date) ? 'unknown' : 'off'}>
+        <div className={cn('scale-calendar-cell', a ? (vis?.cell || 'bg-primary/10 border-primary/30 text-primary') : unavailable ? 'scale-calendar-unavailable' : 'scale-calendar-off', conflict && 'scale-calendar-conflict', !disabled && 'scale-calendar-editable')} data-cell-state={unknownDates.includes(date) ? 'unknown' : conflict ? 'conflict' : a ? 'shift' : vacation ? 'vacation' : absence ? 'absence' : 'off'}>
           <div className="scale-calendar-card-content" aria-hidden="true">
             <span className="scale-calendar-card-heading">
               {a ? <span className={cn('scale-calendar-dot', vis?.dot || 'bg-primary')} /> : unavailable ? <CalendarDays className="size-3.5 shrink-0"/> : <Coffee className="size-3.5 shrink-0"/>}
@@ -285,7 +300,7 @@ export default function ScalePlanPreview({
               {vis?.isNight && <Moon className="size-3 shrink-0" />}
             </span>
             {a && <span className="scale-calendar-card-name">{label}</span>}
-            {a && (shift || vis?.isNight) && <span className="scale-calendar-card-meta">{shift && shift.pause > 0 ? `Intervalo ${shift.pause} min` : ''}{vis?.isNight ? (shift && shift.pause > 0 ? ' · Noturno' : 'Noturno') : ''}</span>}
+            {a && <span className="scale-calendar-card-meta">Intervalo {a.break_minutes} min{vis?.isNight ? ' · Noturno' : ''}</span>}
           </div>
           {!disabled && <ChevronDown className="scale-calendar-chevron" aria-hidden="true"/>}
           <select
@@ -318,7 +333,7 @@ export default function ScalePlanPreview({
   // Resumo por colaborador no período exibido (T = trabalho, F = folga, Dom = domingos, h = horas CLT)
   const rawDateSet = new Set(rawDates);
   function getEmployeeStats(empId: string) {
-    const empRows = summary.assignments.filter((a) => a.employee_id === empId && rawDateSet.has(a.date));
+    const empRows = summary.assignments.filter((a) => a.employee_id === empId && rawDateSet.has(a.date) && !unknownDates.includes(a.date));
     const workedDateSet = new Set(empRows.map((a) => a.date));
     const workedDays = workedDateSet.size;
     let vacationDays = 0;
@@ -445,12 +460,12 @@ export default function ScalePlanPreview({
 
   return (
     <div className={cn("space-y-4",printEnabled&&"scale-print-area")}>
-      <ScalePrintReport summary={summary} context={c} dates={rawDates} title={`Escala 5x2 — ${isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}`} published={published} unknownDates={unknownDates}/>
+      <ScalePrintReport summary={summary} context={c} dates={rawDates} title={`Escala 5x2 — ${isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}`} published={published} unknownDates={unknownDates} historicalDates={lockedDates}/>
 
       {unknownDates.length>0&&<p role="status" className="rounded-lg border border-destructive/30 p-3 text-sm">Há dias sem cálculo. Não são folgas e não entram nos totais de folgas.</p>}
       {(c.answers.period_demands?.length??0)>0&&<p className="text-xs text-muted-foreground">A cobertura por horário considera o turno inteiro. A posição dos intervalos não é cadastrada; confirme o revezamento das pausas antes de operar.</p>}
       <p className="text-xs text-muted-foreground">Horas e adicionais são estimativas da jornada prevista; a posição de pausas e a apuração da folha devem ser conferidas, principalmente nas viradas de mês.</p>
-      <ScaleResultsOverview summary={summary} context={c} dates={rawDates} label={isMonthly?(monthLabel||'Período mensal'):'Período semanal'} published={published} locked={batchLocked} activeDay={activeDay} teamCount={allEmployees.length}
+      <ScaleResultsOverview summary={summary} context={c} dates={rawDates} unknownDates={unknownDates} historicalDates={lockedDates} label={isMonthly?(monthLabel||'Período mensal'):'Período semanal'} published={published} locked={batchLocked} activeDay={activeDay} teamCount={allEmployees.length}
         overtimeHours={unionAudit.totalOvertimeHours} overtime50={unionAudit.totalOvertime50Hours} overtime100={unionAudit.totalOvertime100Hours}
         reviewRequired={!unionAudit.isCompliant||displayIssues.length>0||(summary.warnings??[]).some(w=>w.severity==='block'||w.severity==='legal')}
         auditOpen={showUnionAudit} onToggleAudit={()=>setShowUnionAudit(v=>!v)} onDay={inspectDay} onGap={row=>setGapTarget({date:row.date,shiftId:row.shift_id})} exportActions={exportActions}/>
@@ -858,11 +873,11 @@ export default function ScalePlanPreview({
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-1.5" role="group" aria-label="Selecionar dia da cobertura">
           {gridDates.map(date => {
             const rows = dayCoverage(date);
-            const { missing, label } = coverageLabel(date, rows);
+            const { missing, label, incomplete } = coverageLabel(date, rows);
             return <button key={date} type="button" aria-pressed={date === activeDay} onClick={() => setMobileDate(date)} className={cn('min-w-0 rounded-lg border bg-background p-2.5 text-left transition hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary', date === activeDay && 'border-primary ring-1 ring-primary')}>
               <span className="block text-xs text-muted-foreground">{['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][parseISO(date).getDay()]}</span>
               <strong className="block text-lg font-semibold tabular-nums">{format(parseISO(date),'dd/MM')}</strong>
-              <span className={cn('block text-xs font-medium', missing ? 'text-destructive' : rows.length ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground')}>{label}</span>
+              <span className={cn('block text-xs font-medium', incomplete || unknownDates.includes(date) ? 'text-muted-foreground' : missing ? 'text-destructive' : rows.some(row=>row.minimum>0) ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground')}>{label}</span>
             </button>;
           })}
         </div>
@@ -870,22 +885,22 @@ export default function ScalePlanPreview({
           const date = activeDay;
           if (!date) return <p className="text-sm text-muted-foreground">Nenhuma data neste filtro.</p>;
           const rows = dayCoverage(date);
-          const { missing, label } = coverageLabel(date, rows);
+          const { missing, label, incomplete } = coverageLabel(date, rows);
           const cards = rows.map(row => ({row, shift: c.answers.shifts.find(sh => sh.id === row.shift_id), actual: row.actual}));
           if (!rows.length) return <p className="rounded-lg border p-3 text-sm text-muted-foreground">{label} · {format(parseISO(date), 'dd/MM/yyyy')}</p>;
           return <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-sm">{format(parseISO(date),'dd/MM/yyyy')} · {rows.length} turno(s)</h4><span className={cn('text-xs font-medium', missing ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{missing ? `${missing} alocação(ões) em aberto` : 'Todos os turnos exibidos atendidos'}</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-sm">{format(parseISO(date),'dd/MM/yyyy')} · {rows.length} turno(s)</h4><span className={cn('text-xs font-medium', incomplete || !rows.some(row=>row.minimum>0) ? 'text-muted-foreground' : missing ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{incomplete ? 'Dados incompletos' : missing ? `${missing} alocação(ões) em aberto` : rows.some(row=>row.minimum>0) ? rows.every(row=>row.minimum>0) ? 'Todos os turnos exibidos atendidos' : 'Todos os turnos com mínimo atendidos' : 'Sem mínimo definido'}</span></div>
             <div className={cn('grid grid-cols-1 gap-3', missing > 0 && cards.some(card => card.actual >= card.row.minimum) && 'md:grid-cols-2')}>
-              {[{title:'Precisa de cobertura', deficit:true},{title:'Cobertura mínima atendida',deficit:false}].map(lane => {
-                const items = cards.filter(card => (card.actual < card.row.minimum) === lane.deficit);
+              {[{title:'Precisa de cobertura',deficit:true,neutral:false},{title:'Cobertura mínima atendida',deficit:false,neutral:false},{title:'Sem mínimo definido',deficit:false,neutral:true}].map(lane => {
+                const items = cards.filter(card => lane.neutral ? card.row.minimum===0 : card.row.minimum>0&&(card.actual < card.row.minimum) === lane.deficit);
                 if (!items.length) return null;
-                return <div key={lane.title} className={cn('rounded-lg border p-2.5 space-y-2', lane.deficit ? 'border-destructive/25 bg-destructive/5' : 'border-emerald-500/25 bg-emerald-500/5')}>
+                return <div key={lane.title} className={cn('rounded-lg border p-2.5 space-y-2', lane.neutral ? 'border-border bg-muted/30' : lane.deficit ? 'border-destructive/25 bg-destructive/5' : 'border-emerald-500/25 bg-emerald-500/5')}>
                   <h4 className="flex items-center justify-between gap-2 text-sm font-semibold"><span>{lane.title}</span><span className="rounded-full bg-background border px-2 py-0.5 tabular-nums">{items.length}</span></h4>
                   <div className={cn('grid gap-2', missing === 0 && 'sm:grid-cols-2 lg:grid-cols-3')}>
                     {items.map(({row,shift,actual}) => <div key={row.shift_id} className="rounded-lg border border-border bg-card p-3 space-y-1.5">
                       <strong className="block text-sm">{shift?.name || 'Turno'}</strong>
                       <p className="text-xs text-muted-foreground">{shift?.sector} · {shift?.start}–{shift?.end}</p>
-                      <p className={cn('text-sm font-medium',lane.deficit ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{actual} de {row.minimum} pessoas · {lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
+                      <p className={cn('text-sm font-medium',lane.neutral ? 'text-muted-foreground' : lane.deficit ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400')}>{actual} de {row.minimum} pessoas · {lane.neutral ? 'Sem mínimo' : lane.deficit ? 'Faltam ' + (row.minimum - actual) : 'Mínimo atendido'}</p>
                       {!batchLocked && !published && <div className="flex flex-wrap gap-1.5">
                         {lane.deficit && <Button size="sm" onClick={()=>setGapTarget({date,shiftId:row.shift_id})}>Sugerir troca com a Tina</Button>}
                         <Button size="sm" variant="outline" onClick={() => { setMobileDate(date); jumpToGrid.current = true; setScheduleView('grid'); }}>Editar na grade</Button>
@@ -1068,10 +1083,10 @@ export default function ScalePlanPreview({
           const dayCoverageRows = dayCoverage(activeDay);
           return (
             <div className="space-y-2">
-              {unknownDates.includes(activeDay) ? <p className="text-sm text-muted-foreground rounded-lg border p-3">Cobertura sem cálculo para este dia.</p> : dayCoverageRows.length > 0 && (
+              {unknownDates.includes(activeDay) ? <p className="text-sm text-muted-foreground rounded-lg border p-3">Cobertura sem cálculo para este dia.</p> : dayCoverageRows.length === 0 ? <p className="text-sm text-muted-foreground rounded-lg border p-3">{coverageLabel(activeDay,dayCoverageRows).label}</p> : (
                 <section className="scale-coverage-mobile rounded-xl border border-border bg-card p-3 space-y-2" aria-label="Cobertura do dia">
                   <h3 className="text-base font-semibold">Cobertura do dia</h3>
-                  <p className="text-sm text-muted-foreground">Pessoas escaladas / mínimo necessário</p>
+                  <p className="text-sm text-muted-foreground">Pessoas escaladas / mínimo necessário</p>{coverageLabel(activeDay,dayCoverageRows).incomplete&&<p className="text-sm font-medium text-muted-foreground">Dados incompletos de cobertura.</p>}
                   {dayCoverageRows.map(row => {
                     const shift = c.answers.shifts.find(s => s.id === row.shift_id);
                     return <div key={row.shift_id} className="flex items-center gap-3 border-t border-border pt-2">
@@ -1121,7 +1136,7 @@ export default function ScalePlanPreview({
           <div><h3 className="text-sm font-semibold">Calendário de trabalho</h3><p className="text-xs text-muted-foreground">{employees.length} colaborador(es) · {gridDates.length} dia(s) · Resumo por pessoa no período completo</p></div>
           <span className="text-xs text-muted-foreground">{locked || published ? 'Somente leitura' : 'Selecione um cartão para editar o turno'}</span>
         </header>
-        {gridDates.length === 0 || employees.length === 0 ? <p className="p-6 text-sm text-muted-foreground">Nenhum colaborador ou dia para os filtros selecionados.</p> : <div className={cn('scale-crm-table scale-results-grid isolate overflow-auto', employees.length > 12 && 'scale-calendar-long-team')} role="region" tabIndex={0} aria-label="Grade semanal com rolagem">
+        {gridDates.length === 0 ? <p className="p-6 text-sm text-muted-foreground">Nenhum dia para os filtros selecionados.</p> : <div className={cn('scale-crm-table scale-results-grid isolate overflow-auto', employees.length > 12 && 'scale-calendar-long-team')} role="region" tabIndex={0} aria-label="Grade semanal com rolagem">
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-20 bg-background">
             <tr className="bg-muted/40">
@@ -1147,13 +1162,14 @@ export default function ScalePlanPreview({
                   >
                     <span className="block text-xs font-semibold uppercase">{WEEK_DAYS[dayIndex]?.slice(0, 3)}</span>
                     <strong className="block text-base tabular-nums text-foreground">{d.slice(8)}/{d.slice(5, 7)}</strong>
-                    <span className={cn('scale-calendar-coverage-label', unknownDates.includes(d) ? 'text-muted-foreground' : coverage.missing > 0 ? 'text-destructive' : hasMinimum ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>{unknownDates.includes(d) ? 'Sem cálculo' : rows.length > 0 && !hasMinimum ? 'Sem mínimo' : coverage.label}</span>
+                    <span className={cn('scale-calendar-coverage-label', unknownDates.includes(d) || coverage.incomplete ? 'text-muted-foreground' : coverage.missing > 0 ? 'text-destructive' : hasMinimum ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>{coverage.label}</span>
                   </th>
                 );
               })}
             </tr>
           </thead>
           <tbody>
+            {employees.length===0&&<tr><td colSpan={gridDates.length+1} className="p-4 text-sm text-muted-foreground">Nenhum colaborador escalado neste filtro. Confira a cobertura abaixo.</td></tr>}
             {employees.map((e) => {
               const sector = getEmpSector(e.id);
               const stats = getEmployeeStats(e.id);
@@ -1201,8 +1217,8 @@ export default function ScalePlanPreview({
                 const rows = dayCoverage(date);
                 const coverage = coverageLabel(date, rows);
                 const hasMinimum = rows.some(row => row.minimum > 0);
-                const label = unknownDates.includes(date) ? 'Sem cálculo' : rows.length > 0 && !hasMinimum ? 'Sem mínimo' : coverage.label;
-                const tone = unknownDates.includes(date) ? 'text-muted-foreground' : coverage.missing > 0 ? 'text-destructive' : hasMinimum ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground';
+                const label = coverage.label;
+                const tone = unknownDates.includes(date) || coverage.incomplete ? 'text-muted-foreground' : coverage.missing > 0 ? 'text-destructive' : hasMinimum ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground';
                 return <td key={date} className="text-center"><strong className="block text-base tabular-nums">{format(parseISO(date),'dd/MM')}</strong><span className={cn('block text-sm font-semibold', tone)}>{label}</span></td>;
               })}
             </tr>
@@ -1215,7 +1231,7 @@ export default function ScalePlanPreview({
                 </th>
                 {gridDates.map(date => {
                   const row = gridCoverage.get(date)?.get(shiftId);
-                  const missingLabel = unknownDates.includes(date) ? 'Sem cálculo' : isClosedDay(date) ? 'Fechado' : 'Sem registro';
+                  const missingLabel = unknownDates.includes(date) ? 'Sem cálculo' : isClosedDay(date) && !gridCoverage.get(date)?.size ? 'Fechado' : 'Sem registro';
                   return <td key={date} className="scale-coverage-value" data-coverage-date={date}>
                     {row && !unknownDates.includes(date) ? renderCoverageStatus(row,date,true) : <span className="scale-coverage-empty">{missingLabel}</span>}
                   </td>;
