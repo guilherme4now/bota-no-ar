@@ -41,8 +41,9 @@ export interface NfseModuleProps {
 }
 
 import { ModuleNavigation } from './ModuleNavigation';
+import { NfseEasyStart } from './NfseEasyStart';
 
-type NfseTab = 'issue' | 'invoices' | 'config' | 'simulation';
+type NfseTab = 'start' | 'issue' | 'invoices' | 'config' | 'simulation';
 
 interface NfseConfigRow {
   company_id: string;
@@ -90,8 +91,8 @@ interface SavedTaker {
 }
 
 function resolveTab(section?: string): NfseTab {
-  if (section === 'invoices' || section === 'config' || section === 'simulation' || section === 'issue') return section;
-  return 'issue';
+  if (section === 'start' || section === 'invoices' || section === 'config' || section === 'simulation' || section === 'issue') return section;
+  return 'start';
 }
 
 function readSavedTakers(companyId: string): SavedTaker[] {
@@ -179,7 +180,6 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     if (!companyId) {
       setBackendReady(false);
       setLoading(false);
-      if (!initialSection) setTab('simulation');
       return;
     }
     setLoading(true);
@@ -193,7 +193,6 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       const invBody = await invRes.json().catch(() => ({}));
       if (!cfgRes.ok || !invRes.ok) {
         setBackendReady(false);
-        if (!initialSection) setTab('simulation');
         return;
       }
 
@@ -221,12 +220,9 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
             nbs_code: prev.nbs_code || c.default_nbs_code || '',
           }));
         }
-      } else if (!initialSection) {
-        setTab('config');
       }
     } catch {
       setBackendReady(false);
-      if (!initialSection) setTab('simulation');
     } finally {
       setLoading(false);
     }
@@ -402,8 +398,8 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
   async function saveConfig(e: React.FormEvent) {
     e.preventDefault();
-    if (cfgCnpjCheck && !cfgCnpjCheck.valid) {
-      setError('CNPJ inválido. Confira os 14 dígitos antes de salvar.');
+    if (!cfgCnpjCheck?.valid || cfgCnpjCheck.type !== 'cnpj') {
+      setError('Informe um CNPJ numérico válido. Para CNPJ alfanumérico ou técnico, consulte a área Começar.');
       return;
     }
     setBusy(true);
@@ -493,6 +489,9 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.data?.error_message || body.error || 'Nota recusada pelo Sistema Nacional NFS-e.');
+      if (body.data?.status !== 'authorized') {
+        throw new Error('A emissão ainda não foi autorizada. Consulte o histórico antes de tentar novamente.');
+      }
       setNotice(`NFS-e autorizada! Chave: ${body.data?.access_key || '—'}`);
       setIssueForm((prev) => ({ ...prev, description: '', value_brl: '' }));
       await loadAll();
@@ -550,8 +549,8 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     }
   }
 
-  if (loading) {
-    return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando módulo NFS-e Nacional…</p>;
+  if (loading && tab !== 'start') {
+    return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando Atentaí Fácil…</p>;
   }
 
   const readyToIssue = backendReady && Boolean(config?.has_certificate);
@@ -562,22 +561,22 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         <div>
           <span className="text-xs uppercase tracking-wide text-muted-foreground">{companyName}</span>
           <h2 className="text-xl font-semibold flex flex-wrap items-center gap-2">
-            NFS-e Nacional
-            <span className="rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
-              Em breve via WhatsApp
-            </span>
+            Atentaí Fácil
           </h2>
         </div>
       </header>
       <ModuleNavigation label="NFSe" value={tab} onSelect={key => setTab(key as NfseTab)} items={[
+        { key: 'start', label: 'Começar', icon: ShieldCheck },
         { key: 'issue', label: 'Emitir nota', icon: FileText },
         { key: 'invoices', label: 'Notas emitidas', icon: CheckCircle2 },
         { key: 'config', label: 'Configuração fiscal', icon: Settings },
         { key: 'simulation', label: 'Simulação WhatsApp', icon: MessageCircle },
       ]} />
 
+      {tab === 'start' && <NfseEasyStart companyConfigured={Boolean(config?.has_certificate)} backendReady={!loading && backendReady} hasCompany={Boolean(companyId)} onConfigure={() => setTab('config')} onIssue={() => setTab('issue')} onSimulation={() => setTab('simulation')} />}
+
       {/* Checklist de prontidão em 3 passos */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+      {tab !== 'start' && <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
         <button
           type="button"
           onClick={() => setTab('config')}
@@ -641,9 +640,9 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
             {config?.environment === 'production' ? 'Validade fiscal' : 'Seguro'}
           </span>
         </button>
-      </div>
+      </div>}
 
-      {!backendReady && (
+      {!backendReady && tab !== 'start' && (
         <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2.5">
           <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
           <div>
@@ -912,7 +911,8 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 className="w-full mt-1"
                 placeholder="Somente números"
                 value={issueForm.taker_tax_id}
-                onChange={(e) => setIssueForm({ ...issueForm, taker_tax_id: onlyDigits(e.target.value).slice(0, 14) })}
+                maxLength={30}
+                onChange={(e) => setIssueForm({ ...issueForm, taker_tax_id: e.target.value })}
               />
             </label>
             <label className="text-xs font-medium">
@@ -1149,6 +1149,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         <div className="space-y-5">
           <form onSubmit={(e) => void saveConfig(e)} className="rounded-xl border border-border bg-card p-5 space-y-4">
             <h3 className="text-sm font-semibold">1. Dados Fiscais da Empresa</h3>
+            <p className="text-xs text-muted-foreground">Configuração do emissor integrado para MEI e ME/EPP do Simples com CNPJ numérico. Para CPF, CNPJ técnico ou alfanumérico, consulte a área Começar.</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="text-xs font-medium">
                 Ambiente
@@ -1165,8 +1166,8 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 <span className="flex items-center justify-between">
                   <span>CNPJ (14 dígitos)</span>
                   {cfgCnpjCheck && (
-                    <span className={cfgCnpjCheck.valid ? 'text-emerald-600 font-semibold' : 'text-destructive font-semibold'}>
-                      {cfgCnpjCheck.valid ? 'Válido' : 'Inválido'}
+                    <span className={cfgCnpjCheck.valid && cfgCnpjCheck.type === 'cnpj' ? 'text-emerald-600 font-semibold' : 'text-destructive font-semibold'}>
+                      {cfgCnpjCheck.valid && cfgCnpjCheck.type === 'cnpj' ? 'Formato válido' : 'Não suportado ou inválido'}
                     </span>
                   )}
                 </span>
@@ -1174,7 +1175,8 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                   required
                   className="w-full mt-1"
                   value={cfgForm.cnpj}
-                  onChange={(e) => setCfgForm({ ...cfgForm, cnpj: onlyDigits(e.target.value).slice(0, 14) })}
+                  maxLength={30}
+                  onChange={(e) => setCfgForm({ ...cfgForm, cnpj: e.target.value })}
                 />
               </label>
               <label className="text-xs font-medium">
@@ -1232,7 +1234,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 </select>
               </label>
             </div>
-            <Button type="submit" disabled={busy || !companyId}>
+            <Button type="submit" disabled={busy || !companyId || !cfgCnpjCheck?.valid || cfgCnpjCheck.type !== 'cnpj'}>
               Salvar dados fiscais
             </Button>
           </form>
@@ -1279,3 +1281,4 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     </section>
   );
 }
+

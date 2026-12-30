@@ -1,6 +1,7 @@
 // Adapted from gabrielbuzziv/emissor-nfse-nacional (MIT License)
 // Canonical XML builders and Zod schemas for multi-tenant NFS-e Nacional (DPS + Cancellation).
 import { z } from 'zod';
+import { isNumericTaxId, normalizeNumericTaxId } from './nfse-identity';
 
 export type NfseEnvironment = 'production' | 'restricted';
 export type SimplesOption = '2' | '3'; // 2 = MEI, 3 = ME/EPP
@@ -16,11 +17,15 @@ export const NFSE_HOSTS = {
 } as const satisfies Record<NfseEnvironment, { sefin: string; adn: string }>;
 
 const digits = (text: string): string => text.replace(/\D/g, '');
+const numericTaxId = (value: string, lengths: readonly number[]): string => {
+  if (!isNumericTaxId(value, lengths)) throw new Error('Identificador fiscal não suportado pelo leiaute 1.01 do emissor.');
+  return normalizeNumericTaxId(value);
+};
 
 export const nfseCompanyConfigSchema = z.object({
   company_id: z.string().uuid(),
   environment: z.enum(['restricted', 'production']).default('restricted'),
-  cnpj: z.string().transform(digits).refine((v) => v.length === 14, 'CNPJ deve ter 14 dígitos.'),
+  cnpj: z.string().refine((v) => isNumericTaxId(v, [14]), 'O emissor atual exige CNPJ numérico com 14 dígitos.').transform(normalizeNumericTaxId),
   city_code: z.string().transform(digits).refine((v) => v.length === 7, 'Código IBGE do município deve ter 7 dígitos.'),
   municipal_subscription: z.string().trim().max(30).optional().default(''),
   simples_option: z.enum(['2', '3']).default('3'),
@@ -73,8 +78,7 @@ export const nfseIssueSchema = z.object({
     .object({
       tax_id: z
         .string()
-        .transform(digits)
-        .refine((v) => v.length === 11 || v.length === 14, 'CPF (11 dígitos) ou CNPJ (14 dígitos) do tomador inválido.'),
+        .refine((v) => isNumericTaxId(v, [11, 14]), 'O emissor atual exige CPF ou CNPJ numérico do tomador.').transform(normalizeNumericTaxId),
       name: z.string().trim().min(2).max(300),
       email: z.string().trim().email('E-mail do tomador inválido.').max(80).optional().or(z.literal('')),
       phone: z.string().max(30).transform(digits).refine((v) => v.length <= 20, 'Telefone inválido.').optional().default(''),
@@ -150,14 +154,14 @@ export const brasiliaDate = (date: Date): string => brasiliaDateTime(date).slice
 
 /** "DPS" + city (7) + inscription type (1) + CNPJ (14) + series (5) + number (15). */
 export const dpsId = (issuer: NfseIssuer, series: string, number: number): string =>
-  `DPS${digits(issuer.cityCode)}${TAX_ID_CNPJ}${digits(issuer.cnpj)}${digits(series).padStart(5, '0')}${String(number).padStart(15, '0')}`;
+  `DPS${digits(issuer.cityCode)}${TAX_ID_CNPJ}${numericTaxId(issuer.cnpj, [14])}${digits(series).padStart(5, '0')}${String(number).padStart(15, '0')}`;
 
 export function buildDpsXml(input: DpsBuildInput): { id: string; xml: string } {
   const { issuer } = input;
   const id = dpsId(issuer, input.series, input.number);
   const isMeEpp = issuer.simplesNacionalOption === '3';
   const description = clip(input.description, 2000);
-  const takerTaxId = digits(input.taker?.taxId ?? '');
+  const takerTaxId = input.taker ? numericTaxId(input.taker.taxId, [11, 14]) : '';
   const takerXml = input.taker
     ? el('toma', [
         el(takerTaxId.length === 14 ? 'CNPJ' : 'CPF', takerTaxId),
@@ -189,7 +193,7 @@ export function buildDpsXml(input: DpsBuildInput): { id: string; xml: string } {
         ])
       : '',
     el('prest', [
-      el('CNPJ', digits(issuer.cnpj)),
+      el('CNPJ', numericTaxId(issuer.cnpj, [14])),
       opt('IM', issuer.municipalSubscription || undefined),
       el('regTrib', [
         el('opSimpNac', issuer.simplesNacionalOption),
@@ -233,7 +237,7 @@ export function buildCancellationXml(input: {
     el('tpAmb', input.environment === 'production' ? '1' : '2'),
     el('verAplic', APP_VERSION),
     el('dhEvento', brasiliaDateTime(input.at)),
-    el('CNPJAutor', digits(input.cnpj)),
+    el('CNPJAutor', numericTaxId(input.cnpj, [14])),
     el('chNFSe', input.accessKey),
     el(`e${eventCode}`, [
       el('xDesc', 'Cancelamento de NFS-e'),
@@ -246,3 +250,4 @@ export function buildCancellationXml(input: {
 
 export const xmlValue = (xml: string, tag: string): string | undefined =>
   xml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1];
+

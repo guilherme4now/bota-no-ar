@@ -11,7 +11,7 @@ const AgentModule = lazy(() => import('./AgentModule'));
 const CONTEXTS = {
   wallet: { label: 'Atentai no Bolso', icon: Wallet, view: 'bolso', prompt: 'Me ajude a organizar meus gastos e assinaturas.' },
   scale: { label: 'Atentai Escala 5x2', icon: CalendarDays, view: 'scale', prompt: 'Me dá um resumo sobre a escala 5x2.' },
-  nfse: { label: 'Emita NF · Em breve', icon: FileText, view: 'nfse', prompt: '' },
+  nfse: { label: 'Atentaí Fácil', icon: FileText, view: 'nfse', prompt: '' },
   protege: { label: 'Atentai Protege', icon: ShieldCheck, view: 'protege', prompt: '' },
 };
 
@@ -64,7 +64,7 @@ function HomeNfseWhatsappSim({ onOpenModule }) {
         </div>
         <Button size="sm" variant="outline" className="shrink-0" onClick={onOpenModule}>
           <FileText size={14} className="mr-1.5" />
-          Abrir painel NFS-e
+          Abrir Atentaí Fácil
           <ArrowUpRight size={13} className="ml-1" />
         </Button>
       </div>
@@ -153,7 +153,7 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
     : current === 'scale'
     ? ['planning', 'results', 'crm', 'requests', 'fiscal']
     : current === 'nfse'
-    ? ['simulation', 'issue', 'invoices', 'config']
+    ? ['start', 'issue', 'invoices', 'config', 'simulation']
     : ['scams', 'assets', 'central:policy', 'emergency'];
   const goals = current === 'scale' && !manager ? [{ key: 'my-shifts', label: 'Meus turnos' }, { key: 'my-requests', label: 'Minhas solicitações' }] : moduleAreas[areaName].filter(area => goalKeys.includes(area.key));
 
@@ -164,7 +164,7 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
     : current === 'wallet'
     ? { title: 'Lançar 1º gasto ou importar CSV', desc: 'Organize seu mês e veja onde economizar', targetView: 'bolso', targetSection: 'transactions' }
     : current === 'nfse'
-    ? { title: 'Configurar CNPJ e Certificado A1', desc: 'Prepare sua empresa para emitir NFS-e Nacional', targetView: 'nfse', targetSection: 'config' }
+    ? { title: 'Começar com CNPJ e nota fiscal', desc: 'Veja as opções para autônomos, MEI e empresas', targetView: 'nfse', targetSection: 'start' }
     : { title: 'Fazer Diagnóstico Patrimonial', desc: 'Conheça seus pontos de proteção', targetView: 'protege', targetSection: 'diagnosis' };
 
   return (
@@ -287,7 +287,7 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
       {/* 2. Ação principal: Assistente IA, Simulador NFS-e WhatsApp ou Protege */}
       <div data-tour="home-chat" className="rounded-2xl border border-border/80 bg-card p-4 sm:p-5 shadow-[var(--shadow-subtle)]">
         {current === 'nfse' ? (
-          <HomeNfseWhatsappSim onOpenModule={() => onNavigate('nfse', 'simulation')} />
+          <HomeNfseWhatsappSim onOpenModule={() => onNavigate('nfse', 'start')} />
         ) : current === 'protege' ? (
           <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-1">
             <div className="space-y-1">
@@ -398,3 +398,4 @@ export default function HomeDashboard({ profile, activeMembership, onNavigate, e
     </div>
   );
 }
+

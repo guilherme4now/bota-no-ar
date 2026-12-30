@@ -1,4 +1,5 @@
 // Natural-language parser, CPF/CNPJ validator and service catalog for WhatsApp-first NFS-e Nacional.
+import { isNumericTaxId, normalizeNumericTaxId } from "./nfse-identity";
 
 export interface NfseServiceCatalogItem {
   code: string; // 6-digit cTribNac
@@ -26,8 +27,8 @@ export function onlyDigits(v: string): string {
 }
 
 export function isValidCpf(raw: string): boolean {
-  const d = onlyDigits(raw);
-  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  const d = normalizeNumericTaxId(raw);
+  if (!isNumericTaxId(raw, [11]) || /^(\d)\1{10}$/.test(d)) return false;
   let sum = 0;
   for (let i = 0; i < 9; i++) sum += Number(d[i]) * (10 - i);
   let check1 = (sum * 10) % 11;
@@ -42,8 +43,8 @@ export function isValidCpf(raw: string): boolean {
 }
 
 export function isValidCnpj(raw: string): boolean {
-  const d = onlyDigits(raw);
-  if (d.length !== 14 || /^(\d)\1{13}$/.test(d)) return false;
+  const d = normalizeNumericTaxId(raw);
+  if (!isNumericTaxId(raw, [14]) || /^(\d)\1{13}$/.test(d)) return false;
   const calc = (base: string, weights: number[]) => {
     const sum = weights.reduce((acc, w, idx) => acc + Number(base[idx]) * w, 0);
     const mod = sum % 11;
@@ -56,16 +57,16 @@ export function isValidCnpj(raw: string): boolean {
 }
 
 export function validateCpfOrCnpj(raw: string): { valid: boolean; type: 'cpf' | 'cnpj' | 'invalid'; digits: string } {
-  const d = onlyDigits(raw);
-  if (d.length === 11) return { valid: isValidCpf(d), type: 'cpf', digits: d };
-  if (d.length === 14) return { valid: isValidCnpj(d), type: 'cnpj', digits: d };
+  const d = normalizeNumericTaxId(raw);
+  if (isNumericTaxId(raw, [11])) return { valid: isValidCpf(d), type: 'cpf', digits: d };
+  if (isNumericTaxId(raw, [14])) return { valid: isValidCnpj(d), type: 'cnpj', digits: d };
   return { valid: false, type: 'invalid', digits: d };
 }
 
 export function formatCpfCnpj(raw: string): string {
-  const d = onlyDigits(raw);
-  if (d.length === 11) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
-  if (d.length === 14) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+  const d = normalizeNumericTaxId(raw);
+  if (isNumericTaxId(raw, [11])) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+  if (isNumericTaxId(raw, [14])) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
   return raw;
 }
 
@@ -166,9 +167,9 @@ export function parseNfseWhatsappMessage(
 
   // 1. Extract CPF or CNPJ if explicitly provided (optional)
   const taxMatch =
-    text.match(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/) ||
-    text.match(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/) ||
-    text.match(/(?:cnpj|cpf)\s*[:#-]?\s*(\d{11,14})\b/i);
+    text.match(/\b(?:cnpj|cpf)\s*[:#-]?\s*([A-Z0-9./-]*\d[A-Z0-9./-]*)/i) ||
+    text.match(/\b[A-Z0-9]{2}\.[A-Z0-9]{3}\.[A-Z0-9]{3}\/[A-Z0-9]{4}-[A-Z0-9]{2}\b/i) ||
+    text.match(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/);
 
   const rawTax = taxMatch ? (taxMatch[1] ?? taxMatch[0]) : null;
   const taxCheck = rawTax ? validateCpfOrCnpj(rawTax) : null;
@@ -200,12 +201,12 @@ export function parseNfseWhatsappMessage(
   const missingFields: string[] = [];
   if (!valueCents) missingFields.push('valor do serviço (ex.: R$ 450,00)');
   if (!description) missingFields.push('descrição do serviço (ex.: por manutenção preventiva)');
-  if (rawTax && !taxCheck?.valid) missingFields.push('CPF/CNPJ válido do tomador (o número informado tem dígito inválido)');
+  if ((rawTax && !taxCheck?.valid) || (matchedClient && !matchedTaxCheck?.valid)) missingFields.push('CPF/CNPJ válido do tomador (formato inválido ou ainda não suportado pelo emissor integrado)');
 
   return {
     valueCents,
     takerTaxId: rawTax ? (taxCheck?.digits || null) : (matchedTaxCheck?.digits || null),
-    takerTaxIdValid: rawTax ? Boolean(taxCheck?.valid) : true,
+    takerTaxIdValid: rawTax ? Boolean(taxCheck?.valid) : matchedClient ? Boolean(matchedTaxCheck?.valid) : true,
     takerName: matchedClient?.name || extractedName,
     takerEmail: matchedClient?.email || null,
     takerPhone: matchedClient?.phone || null,
@@ -236,3 +237,4 @@ export function buildClientWhatsappShareUrl(params: {
   const target = digitsPhone.length >= 10 ? (digitsPhone.startsWith('55') ? digitsPhone : `55${digitsPhone}`) : '';
   return `https://wa.me/${target}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
+

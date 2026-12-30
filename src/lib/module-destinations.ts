@@ -255,6 +255,13 @@ export const moduleAreas: Record<string, readonly ModuleArea[]> = {
   ],
   NFSe: [
     {
+      key: "start",
+      label: "Começar",
+      group: "Fiscal",
+      detail: "CNPJ técnico, formalização e orientação para emitir nota",
+      keywords: "atentai facil cnpj tecnico pfae cpf abrir criar autonomo diarista faxineira mei formalizacao",
+    },
+    {
       key: "issue",
       label: "Emitir NF",
       group: "Fiscal",
@@ -305,7 +312,7 @@ export function workspaceAreas(
       ...areas.map((area) => ({
         view: item.view,
         section: area.key,
-        label: `${name} · ${area.label}`,
+        label: `${name === "NFSe" ? "Atentaí Fácil" : name} · ${area.label}`,
         keywords: area.keywords,
       })),
     ];
@@ -319,3 +326,4 @@ export function validSection(
 ): string {
   return value && items.some((item) => item.key === value) ? value : fallback;
 }
+
