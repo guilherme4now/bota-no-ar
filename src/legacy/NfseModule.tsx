@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileText,
   ShieldCheck,
@@ -31,7 +31,10 @@ import {
   validateCpfOrCnpj,
   type ParsedNfseMessage,
 } from '@/lib/nfse-whatsapp-parser';
-import { evaluateIbsCbsCompliance, runFiscalAudit } from '@/lib/nfse-fiscal-audit';
+import { runFiscalAudit } from '@/lib/nfse-fiscal-audit';
+import { brasiliaDate } from '@/lib/nfse-dps';
+import { certificateMatches, fiscalLayoutBlocked, validCompetence } from '@/lib/nfse-safety';
+import { NATIONAL_NFSE_PORTAL_URL } from '@/lib/nfse-identity';
 import { nfseApiFetch } from './lib/api';
 
 export interface NfseModuleProps {
@@ -119,7 +122,10 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   const [invoices, setInvoices] = useState<NfseInvoiceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [backendReady, setBackendReady] = useState(true);
+  const [signerReady, setSignerReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const issueLock = useRef(false);
+  const operationKeys = useRef(new Map<string, string>());
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -170,7 +176,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     taker_tax_id: '',
     taker_name: '',
     taker_email: '',
-    competence: new Date().toISOString().slice(0, 10),
+    competence: brasiliaDate(new Date()),
   });
 
   useEffect(() => {
@@ -198,6 +204,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       }
 
       setBackendReady(true);
+      setSignerReady(cfgBody.signer_ready === true);
       const c = (cfgBody.data ?? null) as NfseConfigRow | null;
       setConfig(c);
       setInvoices((invBody.data ?? []) as NfseInvoiceRow[]);
@@ -304,7 +311,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       taker_tax_id: inv.taker_tax_id || '',
       taker_name: inv.taker_name || '',
       taker_email: '',
-      competence: new Date().toISOString().slice(0, 10),
+      competence: brasiliaDate(new Date()),
     });
     setTab('issue');
     setNotice('Dados da nota copiados para o formulário. Revise e clique em Emitir.');
@@ -443,63 +450,64 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
   async function issueInvoice(e: React.FormEvent) {
     e.preventDefault();
-    if (!/^\d{6}$/.test(issueForm.service_code)) {
-      setError('Confirme o código fiscal de seis dígitos do serviço antes de emitir.');
+    if (issueLock.current || busy) return;
+    if (!readyToIssue || !auditReport.canEmit || fiscalLayoutBlocked(issueForm.competence, new Date()) || !validCompetence(issueForm.competence, new Date())) {
+      setError(auditReport.blockers[0] || auditReport.pending[0] || 'Confira os dados fiscais, o certificado e a competência antes de emitir.');
       return;
     }
-    if (issueForm.taker_tax_id && !takerCheck?.valid) {
-      setError('CPF ou CNPJ do tomador inválido. Corrija os dígitos antes de emitir.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    setNotice('');
+    const pending = invoices.some(i => i.environment === config?.environment && ['pending', 'pending_reconciliation'].includes(i.status));
+    if (pending) { setError('Consulte a operação pendente no histórico antes de emitir outra nota.'); setTab('invoices'); return; }
+    const value_cents = Math.round(Number(issueForm.value_brl.replace(/\./g, '').replace(',', '.')) * 100);
+    if (!Number.isSafeInteger(value_cents) || value_cents <= 0) { setError('Informe um valor válido em reais.'); return; }
+    if (!window.confirm('Confirmar emissão em ' + (config?.environment === 'production' ? 'PRODUÇÃO (nota real)' : 'HOMOLOGAÇÃO (teste)') + ' no valor de ' + formatCentsBRL(value_cents) + '?')) return;
+    issueLock.current = true;
+    setBusy(true); setError(''); setNotice('');
     try {
-      const parsedValue = Number(issueForm.value_brl.replace(/\./g, '').replace(',', '.'));
-      const value_cents = Math.round(parsedValue * 100);
-      if (!Number.isFinite(value_cents) || value_cents <= 0) {
-        throw new Error('Informe um valor válido em reais.');
-      }
-
-      const res = await nfseApiFetch('/invoices', {
-        method: 'POST',
-        body: JSON.stringify({
-          company_id: companyId,
-          idempotency_key: crypto.randomUUID(),
-          competence: issueForm.competence,
-          service_code: issueForm.service_code,
-          nbs_code: issueForm.nbs_code || undefined,
-          description: issueForm.description,
-          value_cents,
-          taker: issueForm.taker_tax_id
-            ? {
-                tax_id: issueForm.taker_tax_id,
-                name: issueForm.taker_name,
-                email: issueForm.taker_email || '',
-              }
-            : undefined,
-        }),
-      });
+      const payload = { company_id: companyId, competence: issueForm.competence, service_code: issueForm.service_code,
+        nbs_code: issueForm.nbs_code || undefined, description: issueForm.description, value_cents,
+        taker: issueForm.taker_tax_id ? { tax_id: onlyDigits(issueForm.taker_tax_id), name: issueForm.taker_name, email: issueForm.taker_email || '' } : undefined };
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([config?.environment, payload])));
+      const fingerprint = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      const storageKey = 'atentai:nfse:operation:' + fingerprint;
+      let key = operationKeys.current.get(storageKey);
+      try { key = localStorage.getItem(storageKey) || key; } catch { /* unavailable storage */ }
+      key ||= crypto.randomUUID();
+      operationKeys.current.set(storageKey, key);
+      try { localStorage.setItem(storageKey, key); } catch { /* in-memory fallback */ }
+      const res = await nfseApiFetch('/invoices', { method: 'POST', body: JSON.stringify({ ...payload, idempotency_key: key }) });
       const body = await res.json();
-      if (!res.ok) throw new Error(body.data?.error_message || body.error || 'Nota recusada pelo Sistema Nacional NFS-e.');
-      if (body.data?.status !== 'authorized') {
-        throw new Error('A emissão ainda não foi autorizada. Consulte o histórico antes de tentar novamente.');
+      if (body.data?.status === 'authorized' && body.data?.access_key && res.ok) {
+        operationKeys.current.delete(storageKey);
+        try { localStorage.removeItem(storageKey); } catch { /* unavailable storage */ }
+        setServiceCodeManual(false);
+        setIssueForm(prev => ({ ...prev, service_code: '', description: '', value_brl: '', taker_tax_id: '', taker_name: '', taker_email: '' }));
+        await loadAll(); setTab('invoices'); setNotice((body.idempotent ? 'Já existe uma NFS-e autorizada para esta operação. Nenhuma nova nota foi emitida. Chave: ' : 'NFS-e autorizada! Chave: ') + body.data.access_key);
+      } else {
+        await loadAll(); setTab('invoices');
+        setError(body.error || body.data?.error_message || 'Emissão não confirmada. Consulte o histórico; não reenvie a nota.');
       }
-      setNotice(`NFS-e autorizada! Chave: ${body.data?.access_key || '—'}`);
-      setServiceCodeManual(false);
-      setIssueForm((prev) => ({ ...prev, service_code: '', description: '', value_brl: '', taker_tax_id: '', taker_name: '', taker_email: '' }));
+    } catch {
+      await loadAll(); setTab('invoices'); setError('Não foi possível confirmar a emissão. A identificação da operação foi preservada; consulte o histórico antes de reenviar.');
+    } finally { issueLock.current = false; setBusy(false); }
+  }
+
+  async function reconcileInvoice(invoice: NfseInvoiceRow) {
+    if (busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const res = await nfseApiFetch('/invoices/reconcile', { method: 'POST', body: JSON.stringify({ company_id: companyId, invoice_id: invoice.id }) });
+      const body = await res.json();
       await loadAll();
-      setTab('invoices');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao emitir NFS-e.');
-    } finally {
-      setBusy(false);
-    }
+      if (res.ok && ['authorized', 'cancelled'].includes(body.data?.status)) setNotice('Situação fiscal confirmada pelo governo.');
+      else setError(body.error || 'Não foi possível confirmar a operação. Consulte o emissor oficial.');
+    } catch { setError('Consulta indisponível. A operação continua pendente; não reenvie.'); }
+    finally { setBusy(false); }
   }
 
   async function cancelInvoice(invoice: NfseInvoiceRow) {
     const reason = window.prompt('Motivo do cancelamento (mínimo 15 caracteres):', 'Erro no preenchimento da nota fiscal');
     if (!reason || reason.trim().length < 15) return;
+    if (!window.confirm('Confirma o pedido de cancelamento desta nota? A operação pode ser irreversível.')) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -514,30 +522,32 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         }),
       });
       const body = await res.json();
-      if (!res.ok) throw new Error(body.error || 'Não foi possível cancelar a nota.');
-      setNotice('Nota cancelada no Sistema Nacional NFS-e.');
       await loadAll();
+      if (!res.ok || body.data?.status !== 'cancelled') { setError(body.error || 'Cancelamento ainda não confirmado. Consulte a nota.'); return; }
+      setNotice('Nota cancelada no Sistema Nacional NFS-e.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao cancelar.');
+      await loadAll();
+      setError('Não foi possível confirmar o cancelamento. Consulte a nota antes de reenviar.');
     } finally {
       setBusy(false);
     }
   }
 
-  async function downloadDanfse(invoice: NfseInvoiceRow) {
+  async function downloadXml(invoice: NfseInvoiceRow) {
     setBusy(true);
     setError('');
     try {
-      const res = await nfseApiFetch(`/invoices/danfse?company_id=${companyId}&invoice_id=${invoice.id}`);
+      const res = await nfseApiFetch(`/invoices/xml?company_id=${companyId}&invoice_id=${invoice.id}`);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'DANFSe indisponível.');
+        throw new Error(body.error || 'XML fiscal indisponível.');
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-      window.open(url, '_blank', 'noopener,noreferrer');
+      const a = document.createElement('a'); a.href = url; a.download = 'NFSe-' + invoice.access_key + '.xml'; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao baixar DANFSe.');
+      setError(err instanceof Error ? err.message : 'Erro ao baixar XML fiscal.');
     } finally {
       setBusy(false);
     }
@@ -547,7 +557,41 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando Atentaí Fácil…</p>;
   }
 
-  const readyToIssue = backendReady && Boolean(config?.has_certificate);
+  const readyToIssue = backendReady && signerReady && Boolean(config?.has_certificate) &&
+    certificateMatches(config?.cnpj, config?.cert_cnpj, config?.cert_valid_until);
+  const parsedVal = Number(issueForm.value_brl.replace(/\./g, '').replace(',', '.'));
+  const valueCents = Number.isFinite(parsedVal) && parsedVal > 0 ? Math.round(parsedVal * 100) : null;
+  const auditReport = runFiscalAudit({
+    issuer: {
+      cnpj: config?.cnpj || cfgForm.cnpj || null,
+      cityCode: config?.city_code || cfgForm.city_code || null,
+      simplesOption: config?.simples_option || cfgForm.simples_option,
+      dpsSeries: config?.dps_series || cfgForm.dps_series,
+      environment: config?.environment || cfgForm.environment,
+      hasCertificate: Boolean(config?.has_certificate),
+      certCnpj: config?.cert_cnpj,
+      certValidUntil: config?.cert_valid_until,
+      integrationReady: backendReady && signerReady,
+    },
+    recipient: {
+      name: issueForm.taker_name || null,
+      taxId: issueForm.taker_tax_id || null,
+    },
+    operation: {
+      documentType: 'NFS-e',
+      serviceCode: issueForm.service_code,
+      description: issueForm.description,
+      valueCents,
+      competenceDate: issueForm.competence,
+    },
+    recentInvoices: invoices.map((i) => ({
+      takerTaxId: i.taker_tax_id,
+      takerName: i.taker_name,
+      valueCents: i.value_cents,
+      competence: i.competence,
+      status: i.status,
+    })),
+  });
 
   return (
     <section className="max-w-5xl mx-auto p-4 sm:p-6 space-y-5">
@@ -941,39 +985,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
           </label>
 
           {(() => {
-            const parsedVal = Number(issueForm.value_brl.replace(/\./g, '').replace(',', '.'));
-            const valueCents = Number.isFinite(parsedVal) && parsedVal > 0 ? Math.round(parsedVal * 100) : null;
-            const liveAudit = runFiscalAudit({
-              issuer: {
-                cnpj: config?.cnpj || cfgForm.cnpj || null,
-                cityCode: config?.city_code || cfgForm.city_code || null,
-                simplesOption: config?.simples_option || cfgForm.simples_option,
-                dpsSeries: config?.dps_series || cfgForm.dps_series,
-                environment: config?.environment || cfgForm.environment,
-                hasCertificate: Boolean(config?.has_certificate),
-                certCnpj: config?.cert_cnpj,
-                certValidUntil: config?.cert_valid_until,
-                integrationReady: backendReady,
-              },
-              recipient: {
-                name: issueForm.taker_name || null,
-                taxId: issueForm.taker_tax_id || null,
-              },
-              operation: {
-                documentType: 'NFS-e',
-                serviceCode: issueForm.service_code,
-                description: issueForm.description,
-                valueCents,
-                competenceDate: issueForm.competence,
-              },
-              recentInvoices: invoices.map((i) => ({
-                takerTaxId: i.taker_tax_id,
-                takerName: i.taker_name,
-                valueCents: i.value_cents,
-                competence: i.competence,
-                status: i.status,
-              })),
-            });
+            const liveAudit = auditReport;
             return (
               <div className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1019,8 +1031,10 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
             );
           })()}
 
+          {!signerReady && <p role="status" className="text-sm text-muted-foreground">Assinador fiscal indisponível ou ainda não verificado. <button type="button" className="underline" disabled={busy} onClick={() => void loadAll()}>Verificar novamente</button>.</p>}
+          {fiscalLayoutBlocked(issueForm.competence, new Date()) && <p role="alert" className="text-sm text-destructive">Emissão integrada de 2027 aguardando homologação do leiaute 1.02 e IBS/CBS. <a className="underline" href={NATIONAL_NFSE_PORTAL_URL} target="_blank" rel="noopener noreferrer">Utilizar emissor oficial</a>.</p>}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <Button type="submit" disabled={busy || !readyToIssue || !/^\d{6}$/.test(issueForm.service_code) || evaluateIbsCbsCompliance({ simplesOption: config?.simples_option || cfgForm.simples_option, operationDate: issueForm.competence }).state === 'BLOQUEADO'}>
+            <Button type="submit" disabled={busy || !readyToIssue || !auditReport.canEmit || !validCompetence(issueForm.competence, new Date()) || fiscalLayoutBlocked(issueForm.competence, new Date()) || invoices.some(i => i.environment === config?.environment && ['pending', 'pending_reconciliation'].includes(i.status))}>
               {busy ? 'Emitindo no Sistema Nacional…' : `Emitir NFS-e (${config?.environment === 'production' ? 'Produção' : 'Homologação'})`}
             </Button>
             {takerCheck?.valid && issueForm.taker_name.trim() && (
@@ -1079,7 +1093,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                             : 'bg-destructive/15 text-destructive',
                         )}
                       >
-                        {inv.status}
+                        {{authorized: 'Autorizada', cancelled: 'Cancelada', rejected: 'Rejeitada', pending: 'Aguardando confirmação', pending_reconciliation: 'Consulta necessária'}[inv.status]}
                       </span>
                       <span className="text-xs text-muted-foreground">{inv.environment === 'production' ? 'Produção' : 'Homologação'}</span>
                     </div>
@@ -1090,9 +1104,13 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                     {inv.error_message && <p className="text-xs text-destructive mt-1">{inv.error_message}</p>}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Button type="button" size="sm" variant="ghost" onClick={() => duplicateIntoForm(inv)}>
+                    <Button type="button" size="sm" variant="ghost" disabled={busy || ['pending', 'pending_reconciliation'].includes(inv.status)} onClick={() => duplicateIntoForm(inv)}>
                       <Repeat className="h-3.5 w-3.5 mr-1" /> Duplicar
                     </Button>
+                    {['pending', 'pending_reconciliation'].includes(inv.status) && <>
+                      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void reconcileInvoice(inv)}>Consultar governo</Button>
+                      <a className="text-xs underline" href={NATIONAL_NFSE_PORTAL_URL} target="_blank" rel="noopener noreferrer">Emissor oficial</a>
+                    </>}
                     {inv.status === 'authorized' && inv.access_key && (
                       <>
                         <a
@@ -1114,9 +1132,10 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                           {copiedId === inv.id ? <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 mr-1" />}
                           {copiedId === inv.id ? 'Copiada' : 'Chave'}
                         </Button>
-                        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void downloadDanfse(inv)}>
-                          <Download className="h-3.5 w-3.5 mr-1" /> DANFSe PDF
+                        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void downloadXml(inv)}>
+                          <Download className="h-3.5 w-3.5 mr-1" /> XML fiscal
                         </Button>
+                        <a className="text-xs underline" href={NATIONAL_NFSE_PORTAL_URL} target="_blank" rel="noopener noreferrer">DANFSe no portal oficial</a>
                         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void cancelInvoice(inv)}>
                           <XCircle className="h-3.5 w-3.5 mr-1 text-destructive" /> Cancelar
                         </Button>

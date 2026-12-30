@@ -2,7 +2,7 @@
 // Adapted from gabrielbuzziv/emissor-nfse-nacional (MIT License).
 // Never writes client .pfx certificates or passphrases to disk or logs.
 import { execFileSync } from 'node:child_process';
-import { timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual, X509Certificate, createPrivateKey } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -51,29 +51,32 @@ function parseCertificate(pfxB64, passphrase) {
   }
 
   const env = { ...process.env, PFX_PASS: passphrase };
-  const openssl = (args, input) => execFileSync('openssl', args, { input, env, stdio: 'pipe' }).toString();
+  const openssl = (args, input) => execFileSync('openssl', args, { input, env, stdio: 'pipe', timeout: 5000 }).toString();
   const readPfx = (args) => openssl(['pkcs12', '-legacy', '-passin', 'env:PFX_PASS', ...args], pfx);
 
   try {
     const certPem = openssl(['x509'], readPfx(['-nokeys', '-clcerts']));
     const keyPem = openssl(['pkey'], readPfx(['-nocerts', '-nodes']));
-    const notAfterRaw = openssl(['x509', '-noout', '-enddate'], certPem).trim().replace('notAfter=', '');
+    const certificate = new X509Certificate(certPem);
+    if (!certificate.checkPrivateKey(createPrivateKey(keyPem))) throw new Error('Chave privada incompatível com o certificado.');
+    const notBefore = Date.parse(certificate.validFrom);
+    const notAfterDate = new Date(certificate.validTo);
+    if (!Number.isFinite(notBefore) || !Number.isFinite(notAfterDate.getTime())) throw new Error('Validade inválida.');
+    if (notBefore > Date.now()) throw new Error('Certificado ainda não vigente.');
     const subject = openssl(['x509', '-noout', '-subject', '-nameopt', 'UTF8'], certPem).trim().replace(/^subject=\s*/, '');
-    const notAfterDate = new Date(notAfterRaw);
-    const cnpjMatch = subject.match(/\b(\d{14})\b/);
+    const matches = [...new Set(subject.match(/\b\d{14}\b/g) || [])];
     return {
       pfx,
       passphrase,
       keyPem,
       certB64: certPem.replace(/-----[^-]+-----|\s/g, ''),
       subject,
-      cnpj: cnpjMatch ? cnpjMatch[1] : null,
-      notAfter: Number.isNaN(notAfterDate.getTime()) ? notAfterRaw : notAfterDate.toISOString(),
-      expired: !Number.isNaN(notAfterDate.getTime()) && notAfterDate.getTime() < Date.now(),
+      cnpj: matches.length === 1 ? matches[0] : null,
+      notAfter: notAfterDate.toISOString(),
+      expired: notAfterDate.getTime() <= Date.now(),
     };
   } catch (error) {
-    const detail = String(error.stderr || error.message).trim().split('\n')[0];
-    throw Object.assign(new Error(`Não foi possível abrir o certificado A1 (senha incorreta ou arquivo inválido): ${detail}`), { status: 400 });
+    throw Object.assign(new Error('Não foi possível validar o certificado A1: confira arquivo, senha, chave privada e vigência.'), { status: 400 });
   }
 }
 
@@ -96,7 +99,10 @@ function govRequest(cert, host, method, path, body) {
       },
       (response) => {
         const chunks = [];
-        response.on('data', (chunk) => chunks.push(chunk));
+        let size = 0;
+        response.on('data', (chunk) => { size += chunk.length; if (size > 8_000_000) request.destroy(new Error('Resposta fiscal excede o limite.')); else chunks.push(chunk); });
+        response.on('error', reject);
+        response.on('aborted', () => reject(new Error('Resposta fiscal interrompida.')));
         response.on('end', () =>
           resolve({
             status: response.statusCode ?? 0,
@@ -119,7 +125,7 @@ function decodeGovJson(buffer) {
     const json = JSON.parse(text);
     for (const [key, value] of Object.entries(json)) {
       if (key.endsWith('XmlGZipB64') && typeof value === 'string') {
-        json[key.replace('GZipB64', '')] = gunzipSync(Buffer.from(value, 'base64')).toString('utf8');
+        json[key.replace('GZipB64', '')] = gunzipSync(Buffer.from(value, 'base64'), { maxOutputLength: 8_000_000 }).toString('utf8');
       }
     }
     return json;
@@ -153,7 +159,10 @@ function readJsonBody(request) {
 }
 
 const routes = {
-  'GET /health': async () => ({ status: 200, json: { ok: true, mode: 'multi-tenant-stateless' } }),
+  'GET /health': async () => {
+    if (!SIGNER_TOKEN) throw Object.assign(new Error('Serviço não configurado.'), { status: 503 });
+    return { status: 200, json: { ok: true, mode: 'multi-tenant-stateless' } };
+  },
 
   'POST /validate-cert': async ({ pfxB64, passphrase }) => {
     const cert = parseCertificate(pfxB64, passphrase);
@@ -214,7 +223,7 @@ http
       if (!route) throw Object.assign(new Error('Rota não encontrada.'), { status: 404 });
       const body = request.method === 'POST' ? await readJsonBody(request) : {};
       const { status, json } = await route(body);
-      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ status, ...json }));
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ...json, status }));
     } catch (error) {
       response
         .writeHead(error.status ?? 502, { 'content-type': 'application/json' })
@@ -224,3 +233,4 @@ http
   .listen(PORT, () => {
     console.log(`[nfse-signer] listening on :${PORT}`);
   });
+

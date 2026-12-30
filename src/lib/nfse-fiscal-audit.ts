@@ -145,6 +145,9 @@ export function runFiscalAudit(params: {
     if (daysLeft !== null && daysLeft <= 0) {
       blockers.push('Certificado digital A1 vencido. Renove e reenvie antes de emitir.');
       checks.push({ key: 'certificate', label: 'Certificado', state: 'BLOQUEADO', detail: 'Certificado vencido.' });
+    } else if (!params.issuer.certCnpj || daysLeft === null) {
+      pending.push('Identidade ou validade do certificado não confirmada. Reenvie o A1.');
+      checks.push({ key: 'certificate', label: 'Certificado', state: 'NAO_VERIFICADO', detail: 'CNPJ ou validade não verificados.' });
     } else if (params.issuer.certCnpj && issuerCnpj?.digits && onlyDigits(params.issuer.certCnpj) !== issuerCnpj.digits) {
       blockers.push('CNPJ do certificado A1 diverge do CNPJ da empresa emissora.');
       checks.push({ key: 'certificate', label: 'Certificado', state: 'BLOQUEADO', detail: 'CNPJ do certificado diverge do emitente.' });
@@ -152,7 +155,7 @@ export function runFiscalAudit(params: {
       warnings.push(`Certificado A1 vence em ${daysLeft} dia(s). Programe a renovação.`);
       checks.push({ key: 'certificate', label: 'Certificado', state: 'ALERTA', detail: `Válido, mas vence em ${daysLeft} dia(s).` });
     } else {
-      checks.push({ key: 'certificate', label: 'Certificado', state: 'VALIDADO', detail: 'Certificado A1 válido e compatível.' });
+      checks.push({ key: 'certificate', label: 'Certificado', state: 'VALIDADO', detail: 'CNPJ e vigência conferidos localmente; aceitação fiscal depende do governo.' });
     }
   }
 
@@ -161,7 +164,7 @@ export function runFiscalAudit(params: {
     pending.push('Integração com o provedor/serviço mTLS ainda em modo demonstração.');
     checks.push({ key: 'integration', label: 'Integração fiscal', state: 'NAO_VERIFICADO', detail: 'Modo demonstração (aguardando ativação no Lovable Cloud).' });
   } else {
-    checks.push({ key: 'integration', label: 'Integração fiscal', state: 'VALIDADO', detail: `Sistema Nacional NFS-e (${params.issuer.environment === 'production' ? 'Produção' : 'Homologação'})` });
+    checks.push({ key: 'integration', label: 'Integração fiscal', state: 'VALIDADO', detail: `Assinador configurado (${params.issuer.environment === 'production' ? 'Produção' : 'Homologação'}); autorização depende do governo.` });
   }
 
   // 4. Destinatário
@@ -295,7 +298,7 @@ export function formatAuditSummaryPlainText(params: {
   } else if (params.report.pending.length > 0) {
     lines.push('', 'Pendências:', ...params.report.pending.map((p) => `- ${p}`));
   } else {
-    lines.push('', 'Deseja emitir agora? Responda CONFIRMAR NF.');
+    lines.push('', 'Prévia conferida. Para emitir, abra o painel Atentaí Fiscal e confirme os dados. Nenhuma nota foi enviada.');
   }
 
   return lines.join('\n');
@@ -406,3 +409,4 @@ export function parseScheduledDateFromMessage(rawText: string, now = new Date())
     label: `Hoje (${format(now, 'dd/MM/yyyy')})`,
   };
 }
+

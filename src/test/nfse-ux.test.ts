@@ -78,7 +78,7 @@ describe('NFS-e WhatsApp UX — CPF/CNPJ validation, natural-language parser & a
     expect(reply.plainText).toContain('AUDITORIA DE NOTA FISCAL');
     expect(reply.plainText).toContain('1.200,00');
     expect(reply.plainText).toContain('APROVADO PARA EMISSÃO');
-    expect(reply.plainText).toContain('CONFIRMAR NF');
+    expect(reply.plainText).toContain('Nenhuma nota foi enviada');
     expect(reply.plainText).not.toContain('**');
 
     const shareUrl = buildClientWhatsappShareUrl({
@@ -112,7 +112,7 @@ describe('NFS-e WhatsApp UX — CPF/CNPJ validation, natural-language parser & a
       'Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva',
       { companyName: 'Atentai Demo', liveEnabled: true, knownClients, now: new Date('2026-12-10T12:00:00.000Z') },
     );
-    expect(reply.readyToConfirm).toBe(true);
+    expect(reply.readyToConfirm).toBe(false);
     expect(reply.plainText).toContain('Cadastro fiscal do cliente: cadastrado');
     expect(reply.plainText).not.toContain('11.222.333/0001-81');
   });

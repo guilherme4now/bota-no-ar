@@ -1,0 +1,74 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { encryptCertificateBundle } from '../lib/nfse-crypto';
+const company_id = '11111111-1111-4111-8111-111111111111';
+const key = '1'.repeat(50);
+const master = 'a'.repeat(64);
+const state = vi.hoisted(() => ({ rows: [] as Record<string, any>[], config: {} as Record<string, any>, next: 0, calls: 0, allowed: true, fail: false }));
+vi.mock('../server/edge/_shim', () => ({
+  Deno: { env: { get: (k: string) => ({SUPABASE_URL:'https://test.invalid', SUPABASE_ANON_KEY:'test', NFSE_SIGNER_URL:'https://signer.invalid', NFSE_SIGNER_TOKEN:'test', NFSE_CERT_ENCRYPTION_KEY:'a'.repeat(64)} as Record<string,string>)[k] }},
+  createClient: () => ({
+    auth: { getUser: async () => ({ data: { user: { id: 'user' } } }) },
+    rpc: async (fn: string) => ({ data: fn === 'has_company_access' ? state.allowed : ++state.next }),
+    from: (table: string) => {
+      let operation = 'select', payload: Record<string, any> = {}, filters: Array<(r: Record<string, any>)=>boolean> = [];
+      const query = {
+        select: () => query, eq: (k: string,v: any) => { filters.push(r => r[k] === v); return query; },
+        in: (k: string,v: any[]) => { filters.push(r => v.includes(r[k])); return query; },
+        insert: (v: any) => { operation = 'insert'; payload=v; return query; },
+        update: (v: any) => { operation = 'update'; payload=v; return query; },
+        maybeSingle: async () => execute(false), single: async () => execute(false),
+        limit: async () => execute(true),
+      };
+      function execute(multiple: boolean) {
+        if (table === 'nfse_company_configs') return { data: state.config, error: null };
+        if (operation === 'insert') {
+          if (state.rows.some(r => r['company_id']===payload['company_id'] && r['idempotency_key']===payload['idempotency_key'])) return { data:null, error:{code:'23505'} };
+          const row = { id: '22222222-2222-4222-8222-222222222222', ...payload }; state.rows.push(row); return {data:row,error:null};
+        }
+        const results=state.rows.filter(r=>filters.every(f=>f(r)));
+        if(operation==='update') results.forEach(r=>Object.assign(r,payload));
+        return { data: multiple ? results : results[0] || null, error:null };
+      }
+      return query;
+    }
+  })
+}));
+import { handler } from '../server/edge/nfse-api/index';
+const request = (idempotency_key: string, path = '/invoices', extra: Record<string,unknown> = {}) => new Request('https://app.invalid/nfse-api'+path, {method:'POST',headers:{authorization:'Bearer test','content-type':'application/json'},body:JSON.stringify({company_id,idempotency_key,competence:'2026-12-30',service_code:'140101',description:'Manutencao preventiva',value_cents:45000,taker:{tax_id:'11222333000181',name:'Cliente'},...extra})});
+describe('NFS-e API with mocked DB and signer (no fiscal network)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({toFake:['Date']}); vi.setSystemTime(new Date('2026-12-30T12:00:00Z'));
+    state.rows=[]; state.next=0; state.calls=0; state.allowed=true; state.fail=false;
+    state.config={company_id,cnpj:'11222333000181',cert_cnpj:'11222333000181',cert_valid_until:'2027-06-01',environment:'restricted',city_code:'3550308',simples_option:'3',dps_series:'1',encrypted_cert_bundle:encryptCertificateBundle({pfxB64:'test',passphrase:'test'},company_id,master)};
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.endsWith('/validate-cert')) return Response.json({valid:true,cnpj:'11222333000181',notAfter:'2027-06-01'});
+      if (input.endsWith('/dps')) {
+        state.calls++; if(state.fail) throw new Error('timeout');
+        const xml=JSON.parse(String(init?.body)).xml; const id=xml.match(/Id="(DPS\d+)"/)[1];
+        return Response.json({status:201,chaveAcesso:key,nfseXml:'<NFSe><infNFSe Id="NFS'+key+'"><nNFSe>1</nNFSe><DPS><infDPS Id="'+id+'"/></DPS></infNFSe></NFSe>'});
+      }
+      return Response.json({status:404});
+    }));
+  });
+  afterEach(()=> {vi.useRealTimers();vi.unstubAllGlobals();});
+  it('claims an identical concurrent operation only once, even with different browser keys', async () => {
+    const results = await Promise.all([handler(request('operation-a')),handler(request('operation-b'))]);
+    expect(state.calls).toBe(1); expect(state.rows).toHaveLength(1);
+    expect(results.map(r=>r.status).every(s=>[200,202,409].includes(s))).toBe(true);
+    const retry=await handler(request('operation-c'));expect(retry.status).toBe(200);expect((await retry.json()).idempotent).toBe(true);expect(state.calls).toBe(1);
+  });
+  it('persistently blocks a blind resend after an uncertain result', async () => {
+    state.fail=true; expect((await handler(request('operation-a'))).status).toBe(202);
+    expect(state.rows[0]?.['status']).toBe('pending_reconciliation');
+    expect((await handler(request('operation-b'))).status).toBe(202);
+    expect(state.calls).toBe(1);
+  });
+  it('blocks 2027, invalid certificate and unauthorized requests before contacting signer', async () => {
+    vi.setSystemTime(new Date('2027-01-01T03:01:00Z'));
+    expect((await handler(request('operation-a'))).status).toBe(409);
+    vi.setSystemTime(new Date('2026-12-30T12:00:00Z'));state.config['cert_cnpj']=null;
+    expect((await handler(request('operation-a'))).status).toBe(400);
+    state.allowed=false;expect((await handler(request('operation-a'))).status).toBe(403);
+    expect(state.calls).toBe(0);expect(state.rows).toHaveLength(0);
+  });
+});

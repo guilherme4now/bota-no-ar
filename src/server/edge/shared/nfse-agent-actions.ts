@@ -28,7 +28,7 @@ export function detectNfseWhatsappIntent(message: string): NfseWhatsappIntent {
   if (IBS_CBS_RE.test(message)) return 'ibs_cbs';
   if (HISTORY_RE.test(message)) return 'history';
   if (SCHEDULE_RE.test(message) && /\b(nota|nf|nfse|emit)\b/i.test(message)) return 'schedule';
-  if (ISSUE_RE.test(message)) return 'issue';
+  if (ISSUE_RE.test(message) || /^\s*confirmar\s+(?:nf|nfse|nota)\s*$/i.test(message)) return 'issue';
   return 'none';
 }
 
@@ -81,6 +81,10 @@ export function buildNfseWhatsappDraftReply(
     return { handled: false, intent, readyToConfirm: false, plainText: '' };
   }
 
+  if (/^\s*confirmar\s+(?:nf|nfse|nota)\s*$/i.test(message)) {
+    return { handled: true, intent: 'issue', readyToConfirm: false,
+      plainText: 'Nenhuma nota foi emitida. A confirmação pelo WhatsApp ainda não está habilitada; abra o painel Atentaí Fiscal para revisar e emitir.' };
+  }
   // 1. Cancelamento seguro (Seção 10)
   if (intent === 'cancel') {
     return {
@@ -196,9 +200,9 @@ export function buildNfseWhatsappDraftReply(
   });
 
   if (intent === 'schedule' || schedule.isScheduled) {
-    const header = audit.status === 'BLOQUEADA'
+    const header = !audit.canEmit
       ? 'Atenção: identifiquei um impedimento antes de programar essa emissão.'
-      : `Fechado! Posso programar sua emissão para ${schedule.label}${parsed.matchedFromDirectory ? ' (cliente localizado automaticamente no cadastro)' : ''}.`;
+      : `Prévia da emissão para ${schedule.label}. O agendamento automático ainda não está habilitado: nenhuma nota foi agendada.`;
     const body = formatAuditSummaryPlainText({
       clientName: parsed.takerName,
       hasClientDocument: Boolean(parsed.takerTaxId),
@@ -212,7 +216,7 @@ export function buildNfseWhatsappDraftReply(
     return {
       handled: true,
       intent: 'schedule',
-      readyToConfirm: audit.status !== 'BLOQUEADA',
+      readyToConfirm: false,
       parsed,
       schedule,
       audit,
@@ -234,7 +238,7 @@ export function buildNfseWhatsappDraftReply(
   return {
     handled: true,
     intent: 'issue',
-    readyToConfirm: audit.status !== 'BLOQUEADA',
+    readyToConfirm: audit.canEmit,
     parsed,
     schedule,
     audit,
@@ -267,6 +271,9 @@ export async function tryHandleNfseWhatsAppMessage(
     ]);
 
     if (companyRes?.error || cfgRes?.error || invoicesRes?.error) throw new Error('Falha na consulta fiscal');
+    if (companyRes?.error || cfgRes?.error || invoicesRes?.error) {
+      return { handled: true, intent: detectNfseWhatsappIntent(text), readyToConfirm: false, reply: 'Não consegui consultar os dados fiscais desta empresa. Nenhuma operação foi realizada; confira o painel.' };
+    }
     const cfg = cfgRes?.data || null;
     const invoices = Array.isArray(invoicesRes?.data) ? invoicesRes.data : [];
 
@@ -322,7 +329,7 @@ export async function tryHandleNfseWhatsAppMessage(
       handled: true,
       reply: draft.plainText,
       intent: draft.intent,
-      readyToConfirm: draft.readyToConfirm,
+      readyToConfirm: false,
     };
   } catch {
     return { handled: true, intent: detectNfseWhatsappIntent(text), readyToConfirm: false, reply: 'Não consegui consultar os dados fiscais agora. Nenhuma nota foi emitida. Tente novamente mais tarde.' };
