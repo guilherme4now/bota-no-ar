@@ -80,3 +80,36 @@ it('valida também regras auxiliares, folgas, contratos e datas especiais contra
   expect((await r.json()).error).toContain('pertencer a esta unidade');
  }
 });
+
+it('rejects an outdated version from another manager without overwriting the first save', async () => {
+ let version = 1;
+ let stored: unknown;
+ const client = {
+  rpc: async () => ({ data: true, error: null }),
+  from: (table: string) => {
+   let payload: unknown;
+   let expectedVersion: unknown;
+   const chain = {
+    select: () => chain, is: () => chain,
+    eq: (key: string, val: unknown) => { if (key === 'version') expectedVersion = val; return chain; },
+    update: (val: unknown) => { payload = val; return chain; },
+    maybeSingle: async () => {
+     if (table === 'company_units') return { data: { id }, error: null };
+     if (!payload) return { data: { answers: {} }, error: null };
+     if (expectedVersion !== version) return { data: null, error: null };
+     stored = payload;
+     return { data: { id, version: ++version }, error: null };
+    },
+   };
+   return chain;
+  },
+ } as unknown as SupabaseClient;
+ const save = (weekly_minutes: number) => handleScaleSetup(new Request('https://app.test/scale/setup', {
+  method: 'POST', body: JSON.stringify({ company_id: id, unit_id: id, step: 1, version: 1, answers: { weekly_minutes } }),
+ }), client);
+ const first = await save(2520);
+ const second = await save(2400);
+ expect(first.status).toBe(200);
+ expect(second.status).toBe(409);
+ expect(stored).toMatchObject({ answers: { weekly_minutes: 2520 } });
+});

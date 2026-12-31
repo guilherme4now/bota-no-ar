@@ -27,10 +27,14 @@ function createMockSupabase(options: {
   vacationsCount?: number;
   setupAnswers?: Record<string, unknown>;
   onSetupUpdate?: (payload: Record<string, unknown>) => void;
+  concurrentSetupAnswers?: Record<string, unknown>;
+  onSetupVersionCheck?: (version: unknown) => void;
   onEmployeeDelete?: () => void;
   onEmployeeUpdate?: (payload: Record<string, unknown>) => void;
   onCrmUpdate?: (payload: Record<string, unknown>) => void;
 }) {
+  let setupVersion = 1;
+  let setupAnswers = options.setupAnswers || { employee_ids: [EMP_ID], employees_config: {} };
   return {
     rpc: vi.fn(async (name: string) => {
       if (name === 'has_company_access') return { data: true, error: null };
@@ -38,14 +42,14 @@ function createMockSupabase(options: {
       return { data: null, error: null };
     }),
     from: vi.fn((table: string) => {
-      const state: { isCount?: boolean; mode?: 'select' | 'delete' | 'update' | 'insert'; payload?: Record<string, unknown> } = {};
+      const state: { isCount?: boolean; mode?: 'select' | 'delete' | 'update' | 'insert'; payload?: Record<string, unknown>; version?: unknown } = {};
       const chain: Record<string, unknown> = {
         select: (_cols?: string, opts?: { count?: string; head?: boolean }) => {
           state.isCount = Boolean(opts?.count);
           if (!state.mode) state.mode = 'select';
           return chain;
         },
-        eq: () => chain,
+        eq: (key: string, value: unknown) => { if (key === 'version') state.version = value; return chain; },
         order: () => chain,
         delete: () => {
           state.mode = 'delete';
@@ -54,7 +58,6 @@ function createMockSupabase(options: {
         update: (payload: Record<string, unknown>) => {
           state.mode = 'update';
           state.payload = payload;
-          if (table === 'scale_setup_configs') options.onSetupUpdate?.(payload);
           if (table === 'scale_employees') options.onEmployeeUpdate?.(payload);
           if (table === 'scale_crm_records') options.onCrmUpdate?.(payload);
           return chain;
@@ -75,7 +78,18 @@ function createMockSupabase(options: {
             return { data: { id: EMP_ID, company_id: COMPANY_ID, unit_id: UNIT_ID, display_name: 'Douglas', active: true }, error: null };
           }
           if (table === 'scale_setup_configs') {
-            return { data: { id: 'setup-1', version: 1, answers: options.setupAnswers || { employee_ids: [EMP_ID], employees_config: {} } }, error: null };
+            if (state.mode === 'update') {
+              options.onSetupVersionCheck?.(state.version);
+              if (setupVersion === 1 && options.concurrentSetupAnswers) {
+                setupVersion = 2;
+                setupAnswers = options.concurrentSetupAnswers;
+              }
+              if (state.version !== setupVersion) return { data: null, error: null };
+              options.onSetupUpdate?.(state.payload!);
+              setupVersion++;
+              return { data: { id: 'setup-1' }, error: null };
+            }
+            return { data: { id: 'setup-1', version: setupVersion, answers: setupAnswers }, error: null };
           }
           if (table === 'scale_crm_records') {
             return { data: { id: 'crm-1', notes: '[Setor: Portaria] [Escala: 5x2_8h24]' }, error: null };
@@ -211,6 +225,44 @@ describe('Employee CRM rules', () => {
     const synced = (updatedSetup as { answers: { employees_config: Record<string, { regime: string; weekly_hours: number }> } } | null)?.answers.employees_config[EMP_ID];
     expect(synced?.regime).toBe('5x2_8h');
     expect(synced?.weekly_hours).toBe(40);
+  });
+
+  it('defers draft updates only for newly created employees in the guided setup', async () => {
+    const onSetupUpdate = vi.fn();
+    const client = createMockSupabase({ onSetupUpdate });
+    const makeRequest = (extra: Record<string, unknown>) => new Request('https://app.test/scale/crm', {
+      method: 'POST',
+      body: JSON.stringify({ company_id: COMPANY_ID, unit_id: UNIT_ID, display_name: 'Nova QA', stage: 'active',
+        sector: 'Portaria', regime: '5x2_8h24', confirmed: true, defer_setup_sync: true, ...extra }),
+    });
+    const created = await handleScaleCrm(makeRequest({}), client, 'manager-user');
+    expect(created.status).toBe(200);
+    expect((await created.json()).data).toBe(EMP_ID);
+    expect(onSetupUpdate).not.toHaveBeenCalled();
+    const edited = await handleScaleCrm(makeRequest({ employee_id: EMP_ID }), client, 'manager-user');
+    expect(edited.status).toBe(200);
+    expect(onSetupUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('merges CRM changes into the latest draft if another manager saves during the update', async () => {
+    const onSetupUpdate = vi.fn();
+    const onSetupVersionCheck = vi.fn();
+    const client = createMockSupabase({
+      setupAnswers: { employee_ids: [EMP_ID], employees_config: {} },
+      concurrentSetupAnswers: { employee_ids: [EMP_ID, EMP_ID_2], fixed_rest_days: { [EMP_ID_2]: [5, 6] }, employees_config: {} },
+      onSetupUpdate, onSetupVersionCheck,
+    });
+    const res = await handleScaleCrm(new Request('https://app.test/scale/crm', {
+      method: 'POST', body: JSON.stringify({ company_id: COMPANY_ID, unit_id: UNIT_ID, employee_id: EMP_ID,
+        display_name: 'Douglas', stage: 'active', regime: '5x2_8h24', sector: 'Portaria', confirmed: true }),
+    }), client, 'manager-user');
+    expect(res.status).toBe(200);
+    expect(onSetupVersionCheck.mock.calls).toEqual([[1], [2]]);
+    expect(onSetupUpdate).toHaveBeenCalledTimes(1);
+    expect(onSetupUpdate.mock.calls[0]?.[0]?.answers).toMatchObject({
+      employee_ids: [EMP_ID, EMP_ID_2], fixed_rest_days: { [EMP_ID_2]: [5, 6] },
+      employees_config: { [EMP_ID]: { weekly_hours: 42, daily_hours: 8.4 } },
+    });
   });
 
   it('auto-includes active imported employee in employee_ids and links matching sector shifts when include_in_scale is true', async () => {

@@ -13,35 +13,40 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 async function removeEmployeeFromSetup(client: SupabaseClient, companyId: string, unitId: string, employeeId: string) {
   try {
-    const { data: setup } = await client
-      .from('scale_setup_configs')
-      .select('id, answers, version')
-      .eq('company_id', companyId)
-      .eq('unit_id', unitId)
-      .maybeSingle();
-    if (!setup || !setup.answers || typeof setup.answers !== 'object' || Array.isArray(setup.answers)) return;
-    const answers = { ...(setup.answers as Record<string, unknown>) };
-    let changed = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data: setup } = await client
+        .from('scale_setup_configs')
+        .select('id, answers, version')
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .maybeSingle();
+      if (!setup || !setup.answers || typeof setup.answers !== 'object' || Array.isArray(setup.answers)) return;
+      const answers = { ...(setup.answers as Record<string, unknown>) };
+      let changed = false;
 
-    if (Array.isArray(answers['employee_ids']) && answers['employee_ids'].includes(employeeId)) {
-      answers['employee_ids'] = answers['employee_ids'].filter((id) => id !== employeeId);
-      changed = true;
-    }
-    for (const key of ['employee_shifts', 'fixed_rest_days', 'preferences', 'employees_config'] as const) {
-      const map = answers[key];
-      if (map && typeof map === 'object' && !Array.isArray(map) && employeeId in (map as Record<string, unknown>)) {
-        const nextMap = { ...(map as Record<string, unknown>) };
-        delete nextMap[employeeId];
-        answers[key] = nextMap;
+      if (Array.isArray(answers['employee_ids']) && answers['employee_ids'].includes(employeeId)) {
+        answers['employee_ids'] = answers['employee_ids'].filter((id) => id !== employeeId);
         changed = true;
       }
-    }
+      for (const key of ['employee_shifts', 'fixed_rest_days', 'preferences', 'employees_config'] as const) {
+        const map = answers[key];
+        if (map && typeof map === 'object' && !Array.isArray(map) && employeeId in (map as Record<string, unknown>)) {
+          const nextMap = { ...(map as Record<string, unknown>) };
+          delete nextMap[employeeId];
+          answers[key] = nextMap;
+          changed = true;
+        }
+      }
 
-    if (changed) {
-      await client
-        .from('scale_setup_configs')
-        .update({ answers: answers as Json })
-        .eq('id', setup.id);
+      if (!changed) return;
+      const { data: updated, error } = await client
+          .from('scale_setup_configs')
+          .update({ answers: answers as Json })
+          .eq('id', setup.id)
+          .eq('version', setup.version)
+          .select('id')
+          .maybeSingle();
+      if (error || updated) return;
     }
   } catch {
     // Setup cleanup is best-effort; never block archive/delete if setup draft does not exist yet.
@@ -56,75 +61,81 @@ async function syncEmployeeConfigToSetup(
   params: { sector?: string; regime?: string; sex?: string; stage: string; includeInScale?: boolean },
 ) {
   try {
-    const { data: setup } = await client
-      .from('scale_setup_configs')
-      .select('id, answers')
-      .eq('company_id', companyId)
-      .eq('unit_id', unitId)
-      .maybeSingle();
-    if (!setup || !setup.answers || typeof setup.answers !== 'object' || Array.isArray(setup.answers)) return;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data: setup } = await client
+        .from('scale_setup_configs')
+        .select('id, answers, version')
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .maybeSingle();
+      if (!setup || !setup.answers || typeof setup.answers !== 'object' || Array.isArray(setup.answers)) return;
 
-    const answers = { ...(setup.answers as Record<string, unknown>) };
-    const rawConfigs = answers['employees_config'];
-    const existingConfigs =
-      rawConfigs && typeof rawConfigs === 'object' && !Array.isArray(rawConfigs)
-        ? { ...(rawConfigs as Record<string, Record<string, unknown>>) }
-        : {};
-    const prev = existingConfigs[employeeId] || {};
-
-    const validRegime = params.regime && params.regime in SCALE_REGIME_HOURS
-      ? params.regime
-      : (typeof prev['regime'] === 'string' ? prev['regime'] : '5x2_8h24');
-    const hours = SCALE_REGIME_HOURS[validRegime] ?? { daily_hours: 8.4, weekly_hours: 42 };
-    const sector = params.sector || (typeof prev['sector'] === 'string' ? prev['sector'] : 'Geral');
-
-    existingConfigs[employeeId] = {
-      ...prev,
-      sector,
-      regime: validRegime,
-      daily_hours: hours.daily_hours,
-      weekly_hours: hours.weekly_hours,
-      ...(params.sex === 'F' ? { sunday_rotation_1x1: true } : params.sex === 'M' ? { sunday_rotation_1x1: false } : {}),
-    };
-    answers['employees_config'] = existingConfigs;
-
-    // Ensure inactive employees are excluded from future setup selection without touching published shifts
-    if (params.stage === 'inactive' && Array.isArray(answers['employee_ids'])) {
-      answers['employee_ids'] = answers['employee_ids'].filter((id) => id !== employeeId);
-    } else if (params.stage === 'active' && params.includeInScale) {
-      const currentIds = Array.isArray(answers['employee_ids'])
-        ? answers['employee_ids'].filter((id): id is string => typeof id === 'string')
-        : [];
-      if (!currentIds.includes(employeeId)) {
-        answers['employee_ids'] = [...currentIds, employeeId];
-      }
-      const rawEmpShifts = answers['employee_shifts'];
-      const empShifts =
-        rawEmpShifts && typeof rawEmpShifts === 'object' && !Array.isArray(rawEmpShifts)
-          ? { ...(rawEmpShifts as Record<string, string[]>) }
+      const answers = { ...(setup.answers as Record<string, unknown>) };
+      const rawConfigs = answers['employees_config'];
+      const existingConfigs =
+        rawConfigs && typeof rawConfigs === 'object' && !Array.isArray(rawConfigs)
+          ? { ...(rawConfigs as Record<string, Record<string, unknown>>) }
           : {};
-      if (!Array.isArray(empShifts[employeeId]) || empShifts[employeeId].length === 0) {
-        const rawShifts = Array.isArray(answers['shifts'])
-          ? (answers['shifts'] as Array<{ id?: unknown; sector?: unknown }>)
-          : [];
-        const sectorNorm = sector.toLocaleLowerCase('pt-BR');
-        const matchingShiftIds = rawShifts
-          .filter((sh) => typeof sh.id === 'string' && typeof sh.sector === 'string' && sh.sector.toLocaleLowerCase('pt-BR') === sectorNorm)
-          .map((sh) => sh.id as string);
-        const fallbackShiftId = rawShifts.find((sh) => typeof sh.id === 'string')?.id as string | undefined;
-        if (matchingShiftIds.length > 0) {
-          empShifts[employeeId] = matchingShiftIds;
-        } else if (fallbackShiftId) {
-          empShifts[employeeId] = [fallbackShiftId];
-        }
-        answers['employee_shifts'] = empShifts;
-      }
-    }
+      const prev = existingConfigs[employeeId] || {};
 
-    await client
-      .from('scale_setup_configs')
-      .update({ answers: answers as Json })
-      .eq('id', setup.id);
+      const validRegime = params.regime && params.regime in SCALE_REGIME_HOURS
+        ? params.regime
+        : (typeof prev['regime'] === 'string' ? prev['regime'] : '5x2_8h24');
+      const hours = SCALE_REGIME_HOURS[validRegime] ?? { daily_hours: 8.4, weekly_hours: 42 };
+      const sector = params.sector || (typeof prev['sector'] === 'string' ? prev['sector'] : 'Geral');
+
+      existingConfigs[employeeId] = {
+        ...prev,
+        sector,
+        regime: validRegime,
+        daily_hours: hours.daily_hours,
+        weekly_hours: hours.weekly_hours,
+        ...(params.sex === 'F' ? { sunday_rotation_1x1: true } : params.sex === 'M' ? { sunday_rotation_1x1: false } : {}),
+      };
+      answers['employees_config'] = existingConfigs;
+
+      // Ensure inactive employees are excluded from future setup selection without touching published shifts
+      if (params.stage === 'inactive' && Array.isArray(answers['employee_ids'])) {
+        answers['employee_ids'] = answers['employee_ids'].filter((id) => id !== employeeId);
+      } else if (params.stage === 'active' && params.includeInScale) {
+        const currentIds = Array.isArray(answers['employee_ids'])
+          ? answers['employee_ids'].filter((id): id is string => typeof id === 'string')
+          : [];
+        if (!currentIds.includes(employeeId)) {
+          answers['employee_ids'] = [...currentIds, employeeId];
+        }
+        const rawEmpShifts = answers['employee_shifts'];
+        const empShifts =
+          rawEmpShifts && typeof rawEmpShifts === 'object' && !Array.isArray(rawEmpShifts)
+            ? { ...(rawEmpShifts as Record<string, string[]>) }
+            : {};
+        if (!Array.isArray(empShifts[employeeId]) || empShifts[employeeId].length === 0) {
+          const rawShifts = Array.isArray(answers['shifts'])
+            ? (answers['shifts'] as Array<{ id?: unknown; sector?: unknown }>)
+            : [];
+          const sectorNorm = sector.toLocaleLowerCase('pt-BR');
+          const matchingShiftIds = rawShifts
+            .filter((sh) => typeof sh.id === 'string' && typeof sh.sector === 'string' && sh.sector.toLocaleLowerCase('pt-BR') === sectorNorm)
+            .map((sh) => sh.id as string);
+          const fallbackShiftId = rawShifts.find((sh) => typeof sh.id === 'string')?.id as string | undefined;
+          if (matchingShiftIds.length > 0) {
+            empShifts[employeeId] = matchingShiftIds;
+          } else if (fallbackShiftId) {
+            empShifts[employeeId] = [fallbackShiftId];
+          }
+          answers['employee_shifts'] = empShifts;
+        }
+      }
+
+      const { data: updated, error } = await client
+        .from('scale_setup_configs')
+        .update({ answers: answers as Json })
+        .eq('id', setup.id)
+        .eq('version', setup.version)
+        .select('id')
+        .maybeSingle();
+      if (error || updated) return;
+    }
   } catch {
     // Non-fatal if unit does not have a setup config yet.
   }
@@ -338,8 +349,12 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
         await client.from('scale_crm_records').update({ deleted_at: null }).eq('employee_id', savedEmployeeId);
       }
 
-      // Sync regime/sector into scale_setup_configs so the AI and scale generator use the updated schedule
-      await syncEmployeeConfigToSetup(client, companyId, unitId, savedEmployeeId, {
+      // The guided wizard saves the selected new employee and its local answers
+      // together using the existing version check. A second draft update here
+      // would increment the version behind the wizard's back. Never defer edits
+      // to existing employees from the standalone CRM.
+      const deferSetupSync = body['defer_setup_sync'] === true && !body['employee_id'] && body['include_in_scale'] !== true;
+      if (!deferSetupSync) await syncEmployeeConfigToSetup(client, companyId, unitId, savedEmployeeId, {
         sector,
         regime,
         sex,

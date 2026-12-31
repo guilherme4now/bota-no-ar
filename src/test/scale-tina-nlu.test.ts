@@ -59,3 +59,10 @@ describe('Primeiro acesso de um bar com dois turnos',()=>{
    expect(result.closingTime).toBe('02:00');
  });
 });
+
+it('asks whether the stated interval closes the office or is an individual meal break', () => {
+  const result = interpretTinaMessage('Escritório fictício de QA. Funcionamento de segunda a sexta, das 08:00 às 17:24, com intervalo de 12:00 às 13:00. Jornada de 42 horas por semana, 8h24 por dia.', 'segment');
+  expect(result.clarification).toContain('fechamento da unidade inteira');
+  expect(result.clarification).toContain('pausa de refeição dos colaboradores');
+  expect(result.openingTime).toBeUndefined();
+});

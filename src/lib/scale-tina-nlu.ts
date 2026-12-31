@@ -87,7 +87,7 @@ export function matchTinaFaq(text: string): string | null {
     return 'Sobre domingos para mulheres (CLT Art. 386): funcionárias mulheres têm direito a folga no domingo a cada 15 dias (revezamento 1×1 — na prática, 2 domingos de folga no mês). Aqui no Atentai essa regra já bloqueia automaticamente 2 domingos seguidos assim que você marcar a colaboradora como Feminino!';
   }
   if (/\b(?:42h|42\s*horas|8h24|16\/12|16 de dezembro|ec\s*141|lei nova|regra nova|sal[áa]rio|hora extra)\b/i.test(q)) {
-    return 'Sobre a nova regra de 16/12/2026 (EC 141/2026 + liminar do STF de 11/12/2026): acaba a escala 6x1 geral e entra a 5x2 de 42h/semana (8h24/dia sem hora extra pelos 24 min além da 8ª hora na ausência de CCT), mantendo 100% dos salários e pisos. Em 16/12/2027 passa para 40h/semana (8h/dia).';
+    return 'Sobre a nova regra de 16/12/2026 (EC 141/2026 e medidas cautelares do STF): acaba a escala 6x1 geral e entra a 5x2 de 42h/semana (8h24/dia sem hora extra pelos 24 min além da 8ª hora na ausência de CCT), mantendo 100% dos salários e pisos. Em 16/12/2027 passa para 40h/semana (8h/dia).';
   }
   if (/\b(?:intervalo|almo[çc]o|intrajornada|descanso|11h|interjornada)\b/i.test(q)) {
     return 'Sobre intervalos e descanso (CLT): jornadas acima de 6h exigem mínimo de 1h de intervalo (almoço), e entre o fim de um turno e o início do próximo é obrigatório respeitar no mínimo 11h de descanso (35h somando o DSR na folga). O nosso gerador já valida tudo isso automaticamente!';
@@ -239,7 +239,10 @@ export function interpretTinaMessage(
     const textWithoutLunch = lunchMatch ? text.replace(lunchMatch[0], ' ') : text;
     const rangeRegex = /\b(?:das?\s+)?(\d{1,2})(?:[:h](\d{2}))?\s*(?:h\b)?\s*(?:[àa]s?|at[ée]|-)\s*(\d{1,2})(?:[:h](\d{2}))?\s*(?:h\b)?/i;
     const ranges = [...textWithoutLunch.matchAll(new RegExp(rangeRegex.source, 'gi'))].filter(m=>normalizeTime(Number(m[1]),m[2]?Number(m[2]):0)&&normalizeTime(Number(m[3]),m[4]?Number(m[4]):0));
-    if(ranges.length>1) return { summaryItems:[], clarification: 'Entendi que existem dois ou mais horários. Para não confundir o funcionamento do bar com os turnos dos funcionários, me diga primeiro o horário de abertura e fechamento do estabelecimento (ex.: funciona das 12h às 02h). Depois, em Turnos, confirme horário, intervalo, setor e equipe de cada turno. Não alterei seus dados.' };
+    if (ranges.length > 1 && /\bintervalo\s+(?:de|das?|entre)\s+\d{1,2}(?=[:h\s])/i.test(textWithoutLunch)) {
+      return { summaryItems: [], clarification: 'O intervalo informado é um fechamento da unidade inteira ou somente a pausa de refeição dos colaboradores? Se a unidade fechar, diga “fecha para almoço das 12h às 13h”. Se continuar aberta, informe a abertura e o fechamento e configure as pausas dos colaboradores em Turnos. Não alterei seus dados.' };
+    }
+    if(ranges.length>1) return { summaryItems:[], clarification: 'Entendi que existem dois ou mais horários. Para não confundir o funcionamento do estabelecimento com os turnos dos funcionários, me diga primeiro o horário de abertura e fechamento do estabelecimento (ex.: funciona das 12h às 02h). Depois, em Turnos, confirme horário, intervalo, setor e equipe de cada turno. Não alterei seus dados.' };
     const rangeMatch = ranges[0];
     if (rangeMatch) {
       const open = normalizeTime(Number(rangeMatch[1]), rangeMatch[2] ? Number(rangeMatch[2]) : 0);

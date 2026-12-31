@@ -89,6 +89,7 @@ export default function ScaleSetupWizard(props: ScaleSetupWizardProps) {
   const query = useQuery({
     queryKey: ['scale-setup', companyId, unitId],
     staleTime: 30000,
+    refetchOnMount: 'always',
     retry: false,
     queryFn: () => read<SetupConfig | null>(`/scale/setup?company_id=${companyId}&unit_id=${unitId}`),
   });
@@ -100,7 +101,7 @@ export default function ScaleSetupWizard(props: ScaleSetupWizardProps) {
   });
   return (
     <section className="scale-crm text-foreground max-w-3xl mx-auto pt-6 pb-0 px-3 sm:px-6">
-      {query.isPending || team.isPending ? (
+      {query.isPending || team.isPending || (!query.isFetchedAfterMount && query.isFetching) ? (
         <p role="status" className="pb-6">Preparando sua configuração…</p>
       ) : query.error || team.error ? (
         <div role="alert" className="pb-6">
@@ -241,6 +242,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
           notes: `[Setor: ${defaultSector}] [Escala: ${regimeKey}]`,
           follow_up_at: null,
           confirmed: true,
+          defer_setup_sync: true,
         }),
       });
       if (res.ok) {
@@ -828,13 +830,13 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
             try {
               const res = await apiFetch('/scale/crm', {
                 method: 'POST',
-                body: JSON.stringify({ ...values, company_id: companyId, unit_id: unitId }),
+                body: JSON.stringify({ ...values, company_id: companyId, unit_id: unitId, defer_setup_sync: true }),
               });
               const body = await res.json();
               if (!res.ok) throw new Error(body.error);
               // Auto-select the newly created employee, sync sector/regime, and link primary shift
               const newId = typeof body?.data === 'string' ? body.data : body?.data?.id;
-              if (newId) {
+              if (newId && values['stage'] !== 'inactive') {
                 const chosenSector =
                   typeof values['sector'] === 'string' && values['sector']
                     ? values['sector']
@@ -851,6 +853,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                     regime: chosenRegimeKey,
                     daily_hours: regimePreset?.dailyHours ?? 8.4,
                     weekly_hours: regimePreset?.weeklyHours ?? 42,
+                    ...(values['sex'] === 'F' ? { sunday_rotation_1x1: true } : values['sex'] === 'M' ? { sunday_rotation_1x1: false } : {}),
                   },
                 };
                 const primaryShift = defaultPrimaryShiftId(

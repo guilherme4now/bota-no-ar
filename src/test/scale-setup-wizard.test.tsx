@@ -407,3 +407,75 @@ describe('Isolamento dos modelos por unidade', () => {
     expect(onChange).toHaveBeenCalledWith({ ...answers, segment: 'padaria', segment_custom: '' });
   });
 });
+
+describe('Guided setup version regression', () => {
+  it('adds a 42h employee and reaches review without a self-inflicted version conflict', async () => {
+    const newId = '77777777-7777-4777-8777-777777777777';
+    let version = 4;
+    let answers = buildSampleAnswers();
+    let employees = [...sampleEmployees];
+    let step = 3;
+    let createdWithDefer = false;
+    mockApiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/scale/setup?')) return Response.json({ data: {
+        id: '99999999-9999-4999-8999-999999999999', company_id: companyId, unit_id: unitId,
+        status: 'draft', step, version, answers,
+      } });
+      if (path.startsWith('/scale/crm?')) return Response.json({ data: employees });
+      if (path === '/scale/crm' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        createdWithDefer = body.defer_setup_sync === true;
+        if (!createdWithDefer) version++; // The CRM would otherwise independently change the draft.
+        employees = [...employees, { id: newId, display_name: body.display_name, job_title: 'Porteira', active: true, phone: null, sector: 'Portaria' }];
+        return Response.json({ data: newId });
+      }
+      if (path === '/scale/setup' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        if (body.version !== version) return Response.json({ error: 'Esta configuração mudou em outra janela.' }, { status: 409 });
+        version++;
+        answers = body.answers;
+        step = body.step;
+        return Response.json({ data: { version } });
+      }
+      throw new Error('Unexpected path: ' + path);
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><ScaleSetupWizard companyId={companyId} unitId={unitId} companyName="QA" onClose={vi.fn()} onComplete={vi.fn()} /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Novo colaborador' }));
+    fireEvent.change(screen.getByPlaceholderText('Ex: Aline Silva'), { target: { value: 'Ana QA' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar para jornada' }));
+    fireEvent.change(screen.getByLabelText(/Tipo de Escala/), { target: { value: '5x2_8h24' } });
+    fireEvent.change(screen.getByLabelText(/Sexo \(regras/), { target: { value: 'F' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar alterações' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar e salvar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Novo funcionário' })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar configuração' }));
+    await screen.findByText('Etapa 5 de 5 — Revisar e Gerar');
+    expect(createdWithDefer).toBe(true);
+    expect(answers.employee_ids).toContain(newId);
+    expect(answers.employees_config[newId]).toMatchObject({ weekly_hours: 42, daily_hours: 8.4, sunday_rotation_1x1: true });
+    expect(screen.queryByText(/mudou em outra janela/)).not.toBeInTheDocument();
+  });
+
+  it('refreshes a cached draft before mounting the wizard, using the latest version when saving', async () => {
+    const record = { id: '99999999-9999-4999-8999-999999999999', company_id: companyId, unit_id: unitId, status: 'draft', step: 3, version: 5, answers: buildSampleAnswers() };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(['scale-setup', companyId, unitId], { ...record, version: 4 });
+    qc.setQueryData(['scale-setup-team', companyId, unitId], sampleEmployees);
+    let savedVersion: number | undefined;
+    mockApiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/scale/setup?')) return Response.json({ data: record });
+      if (path.startsWith('/scale/crm?')) return Response.json({ data: sampleEmployees });
+      if (path === '/scale/setup' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        savedVersion = body.version;
+        return body.version === 5 ? Response.json({ data: { version: 6 } }) : Response.json({ error: 'Conflito' }, { status: 409 });
+      }
+      throw new Error('Unexpected path: ' + path);
+    });
+    render(<QueryClientProvider client={qc}><ScaleSetupWizard companyId={companyId} unitId={unitId} companyName="QA" onClose={vi.fn()} onComplete={vi.fn()} /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revisar configuração' }));
+    await screen.findByText('Etapa 5 de 5 — Revisar e Gerar');
+    expect(savedVersion).toBe(5);
+  });
+});

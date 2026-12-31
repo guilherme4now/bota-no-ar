@@ -152,3 +152,36 @@ describe('Cobertura honesta com equipe limitada',()=>{
     }
   },30_000);
 });
+
+describe('Estresse de contratos de 42 horas na transição', () => {
+  it('gera 200 turnos de 8h24, cinco dias por pessoa e cobertura integral com 40 colaboradores', () => {
+    const ctx = context(true, 13);
+    ctx.answers = setupAnswersSchema.parse({
+      ...ctx.answers,
+      daily_minutes: 504,
+      weekly_minutes: 2520,
+      shifts: [
+        { id: uuid(101), name: 'Manhã', sector: 'Operação', start: '06:00', end: '15:24', pause: 60 },
+        { id: uuid(102), name: 'Tarde', sector: 'Operação', start: '12:36', end: '22:00', pause: 60 },
+      ],
+      employees_config: Object.fromEntries(ctx.employees.map(e => [e.id, {
+        sector: 'Operação', regime: '5x2_8h24', daily_hours: 8.4, weekly_hours: 42,
+      }])),
+    });
+    ctx.rules = { ...ctx.rules, daily: 504, weekly: 2520 };
+    const start = performance.now();
+    const result = generatePlan(monday, ctx);
+    log('42h-fixed-week', start, {rows: result.assignments.length, coverage: result.coverage_percent, issues: result.issues.length});
+    expect(result.assignments).toHaveLength(200);
+    expect(result.total_minutes).toBe(100800);
+    expect(result.coverage_percent).toBe(100);
+    expect(result.issues).toEqual([]);
+    for (const employee of ctx.employees) {
+      const shifts = result.assignments.filter(a => a.employee_id === employee.id);
+      expect(new Set(shifts.map(a => a.date)).size).toBe(5);
+      expect(shifts.every(a => netMinutes(a) === 504 && a.break_minutes === 60)).toBe(true);
+      expect(shifts.reduce((sum, a) => sum + netMinutes(a), 0)).toBe(2520);
+    }
+    expect(analyzePlan(result.assignments, monday, ctx).issues).toEqual([]);
+  }, 30_000);
+});
