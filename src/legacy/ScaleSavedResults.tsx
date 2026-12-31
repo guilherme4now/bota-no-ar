@@ -8,6 +8,7 @@ import { approvedFullDayOff, type StoredPlan } from '@/lib/scale-planning';
 import { savedMonthResults, SCALE_RESULTS_START, SCALE_RESULTS_FIRST_MONTH } from '@/lib/scale-saved-results';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { apiFetch } from './lib/api';
+import ScaleShiftTimes from './ScaleShiftTimes';
 
 interface Props { companyId: string; unitId: string; timezone: string; initialMonth?: string; onPlan: () => void }
 
@@ -55,7 +56,7 @@ export default function ScaleSavedResults({ companyId, unitId, timezone, initial
   const monthLabel = parseISO(`${month}-01`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   return <section className="scale-crm space-y-4">
     <header className="flex items-start justify-between flex-wrap gap-3">
-      <div><h3 className="text-xl font-semibold tracking-tight">Minhas escalas</h3><p className="text-sm text-muted-foreground">Horários e folgas das escalas salvas desde 16/12/2026.</p></div>
+      <div><h3 className="text-xl font-semibold tracking-tight">Minhas escalas</h3><p className="text-sm text-muted-foreground">Horários e folgas das escalas salvas desde 16/12/2026. * Refeição e retorno são estimados.</p></div>
       <Button type="button" variant="outline" onClick={onPlan}><ArrowLeft className="size-4" /> Planejar escala</Button>
     </header>
     <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-card p-4">
@@ -97,7 +98,7 @@ export default function ScaleSavedResults({ companyId, unitId, timezone, initial
                     const rows = shown?.assignments.filter(a => a.date === date && a.employee_id === e.id) ?? [];
                     const inTeam = context?.answers.employee_ids.includes(e.id);
                     const off = shown ? inTeam ? vacationOnDate(context?.vacations ?? [], e.id, date) ? 'Férias' : context&&approvedFullDayOff(context,e.id,date) ? 'Ausência aprovada' : shown.status === 'draft' && (shown.summary?.issues?.length ?? 0) > 0 ? 'Sem turno · revisar' : 'Folga' : 'Sem registro' : '—';
-                    return <td key={e.id} className="px-3 py-2 border-l border-border/40 align-top">{rows.length ? rows.map((a, index) => <div key={`${a.shift_id}-${index}`} className="space-y-0.5"><strong className="font-medium tabular-nums whitespace-nowrap">{formatInTimeZone(a.starts_at, tz, 'HH:mm')}–{formatInTimeZone(a.ends_at, tz, 'HH:mm')}{formatInTimeZone(a.ends_at, tz, 'yyyy-MM-dd') !== date ? ' (+1d)' : ''}</strong><span className="block text-xs text-muted-foreground">{context?.answers.shifts.find(sh => sh.id === a.shift_id)?.name || 'Turno'} · {a.break_minutes} min intervalo</span></div>) : <span className="text-muted-foreground">{off}</span>}</td>;
+                    return <td key={e.id} className="px-3 py-2 border-l border-border/40 align-top">{rows.length ? rows.map((a, index) => <div key={`${a.shift_id}-${index}`} className="space-y-0.5"><strong className="font-medium tabular-nums whitespace-nowrap">{formatInTimeZone(a.starts_at, tz, 'HH:mm')}–{formatInTimeZone(a.ends_at, tz, 'HH:mm')}{formatInTimeZone(a.ends_at, tz, 'yyyy-MM-dd') !== date ? ' (+1d)' : ''}</strong><span className="block text-xs text-muted-foreground">{context?.answers.shifts.find(sh => sh.id === a.shift_id)?.name || 'Turno'} · {a.break_minutes} min intervalo</span><ScaleShiftTimes assignment={a} timezone={tz} /></div>) : <span className="text-muted-foreground">{off}</span>}</td>;
                   })}
                 </tr>;
               }))}</tbody>

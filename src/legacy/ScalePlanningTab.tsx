@@ -5,7 +5,7 @@ import { formatInTimeZone } from 'date-fns-tz';
 import { AlertTriangle, CalendarDays, Check, CheckCircle2, Copy, Download, Printer, Settings2, Sparkles, WandSparkles, Save, Send, CalendarRange, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { approvedFullDayOff, analyzePlan, minimumCoveragePercent, completeCoverage, weekDates, type PlanAssignment, type PlanResult, type PlanningContext, type StoredPlan } from '@/lib/scale-planning';
-import { analyzeMonthlyPlan, getAvailableMonthOptions, getMonthMondays, type MonthlyPlanResult } from '@/lib/scale-monthly';
+import { analyzeMonthlyPlan, auditMonthlyAssignments, getAvailableMonthOptions, getMonthDays, getMonthMondays, type MonthlyPlanResult } from '@/lib/scale-monthly';
 import { calculateMonthlyInWorker, calculateStrategicInWorker } from '@/lib/scale-monthly-client';
 import { createScaleDemoContext } from '@/lib/scale-demo';
 import { exportAccountingSummaryCsv, exportScaleAssignmentsCsv } from '@/lib/scale-holidays';
@@ -28,10 +28,12 @@ import ScalePlanPreview from './ScalePlanPreview';
 import ScaleSpecialDatesEditor from './ScaleSpecialDatesEditor';
 import { ScaleCctImporter } from './ScaleCctImporter';
 import { monthlyCommitSteps, publicationCompatibilityIssues, fingerprint } from '@/lib/scale-publication';
+import { clearScaleDraft, readScaleDraft, scaleDraftKey, writeScaleDraft, type LocalScaleDraft } from '@/lib/scale/draft-recovery';
 import { SCALE_PLANNING_START, SCALE_PLANNING_FIRST_MONTH, SCALE_PLANNING_FIRST_MONDAY, isPlanningDate, planningDateForWeek, assignmentsBeforePlanningStart } from '@/lib/scale-planning-period';
 
 export interface ScalePlanningTabProps {
   companyId: string;
+  userId?: string;
   unitId: string;
   onPublished: () => void;
   onOpenSetup?: () => void;
@@ -52,7 +54,7 @@ function mondayForDate(value: string): string | null {
   return start < SCALE_PLANNING_FIRST_MONDAY ? SCALE_PLANNING_FIRST_MONDAY : start;
 }
 
-export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpenSetup, onOpenTeam, onOpenAgenda, onOpenResults, active = true, autoCalculate = false, onAutoCalculateConsumed }: ScalePlanningTabProps) {
+export default function ScalePlanningTab({ companyId, userId, unitId, onPublished, onOpenSetup, onOpenTeam, onOpenAgenda, onOpenResults, active = true, autoCalculate = false, onAutoCalculateConsumed }: ScalePlanningTabProps) {
   const qc = useQueryClient();
   const queryKey = ['scale-planning', companyId, unitId];
   const [specialDates, setSpecialDates] = useState(false);
@@ -77,6 +79,15 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   const [monthlyPreview, setMonthlyPreview] = useState<MonthlyPlanResult | null>(null);
   const [setupVersion, setSetupVersion] = useState(0);
   const [stored, setStored] = useState<StoredPlan | null>(null);
+  const draftKey = scaleDraftKey(userId,companyId,unitId);
+  const [recovery, setRecovery] = useState<LocalScaleDraft|null>(()=>readScaleDraft(draftKey));
+  const [backupFailed,setBackupFailed]=useState(false);
+  const [autoSave,setAutoSave]=useState(false);
+  const [saveMarker,setSaveMarker]=useState<string|null>(null);
+  const [failedMarker,setFailedMarker]=useState<string|null>(null);
+  const [savedAt,setSavedAt]=useState<number|null>(null);
+  const [autoSaving,setAutoSaving]=useState(false);
+  const previewMarker=preview ? `${planningMode}:${planningMode==='month'?selectedMonth:monday}:${setupVersion}:${fingerprint(preview.assignments)}` : null;
   const [completion, setCompletion] = useState<{ kind: 'save' | 'publish'; label: string } | null>(null);
   const reviewAnchor = useRef<HTMLDivElement>(null);
   const confirmationAnchor = useRef<HTMLDivElement>(null);
@@ -98,6 +109,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
   },[active,Boolean(preview)]);
   const [busy, setBusy] = useState(false);
   const [monthlyProgress, setMonthlyProgress] = useState('');
+  const [weekProgress, setWeekProgress] = useState<{current:number;total:number}|null>(null);
+  const [calculationResult, setCalculationResult] = useState<{milliseconds:number; turns:number; coverage:number; incomplete:boolean}|null>(null);
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     if (!monthlyProgress) { setElapsed(0); return; }
@@ -212,6 +225,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     if (snapshot.context.setup_version !== ctx.setup_version) throw new Error('A configuração mudou. Gere novamente.');
     const calculationContext = {...ctx, existing:snapshot.context.existing, planningStart:SCALE_PLANNING_START, launchCutoffPublicationReady:snapshot.context.launchCutoffPublicationReady===true};
     const monthResult = await calculateMonthlyInWorker(monthKey, calculationContext, variation, signal, (done, total) => {
+      setWeekProgress({current:done,total});
       setMonthlyProgress(`Calculando semana ${done} de ${total}…`);
     }, snapshot.plans);
     if(assignmentsBeforePlanningStart(pendingMonthAssignments(monthResult),ctx.timezone))throw new Error('O cálculo retornou turnos anteriores a 16/12/2026.');
@@ -253,6 +267,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     monthlyJob.current = controller;
     setBusy(true);
     setError('');
+    setWeekProgress(null);
+    setCalculationResult(null);
     setMonthlyProgress('Simulando alternativas com a equipe atual…');
     try {
       await work(controller.signal);
@@ -351,6 +367,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     const startedAt = performance.now();
     setPreview(null);
     setPreviewContext(null);
+    setWeekProgress(null); setCalculationResult(null);
     setMonthlyProgress('Calculando escala semanal…');
     setCompletion(null);
     setDemo(null);
@@ -382,6 +399,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       const generationContext = {...(data.context || query.data?.context),planningStart:SCALE_PLANNING_START};
       if (assignmentsBeforePlanningStart(data.summary.assignments,generationContext.timezone || 'America/Sao_Paulo')) throw new Error('O cálculo retornou turnos anteriores a 16/12/2026. Atualize o sistema antes de salvar.');
       setPreview(data.summary);
+      setCalculationResult({milliseconds:performance.now()-startedAt,turns:data.summary.assignments.length,coverage:data.summary.coverage_percent,incomplete:false});
       setPreviewContext(generationContext);
       setSetupVersion(data.setup_version);
       // Recalculation after explicitly reopening a draft preserves its identity/version.
@@ -416,11 +434,13 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     setStrategicReport(null);
     setSelectedScenarioId(null);
     setPreviewContext(null);
+    setWeekProgress(null); setCalculationResult(null);
     setMonthlyProgress('Preparando a escala…');
     try {
       const snapshot = testMode ? null : await loadMonthlySnapshot(selectedMonth, controller.signal);
       if (snapshot) baseContext = {...snapshot.context,planningStart:SCALE_PLANNING_START};
       const monthResult = await calculateMonthlyInWorker(selectedMonth, baseContext, variation, controller.signal, (done, total) => {
+        setWeekProgress({current:done,total});
         setMonthlyProgress(`Calculando semana ${done} de ${total}…`);
       }, snapshot?.plans ?? []);
       if (controller.signal.aborted) return;
@@ -439,6 +459,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         coverage_percent: monthResult.overallCoveragePercent,
         context: baseContext,
       };
+      if (!testMode) setCalculationResult({milliseconds:performance.now()-startedAt,turns:monthResult.allAssignments.filter(a=>monthResult.dates.includes(a.date)).length,coverage:monthResult.overallCoveragePercent,incomplete:monthResult.mondays.some(day=>!monthResult.weeklySummaries[day])});
       if (testMode) {
         setDemo({ result: monthResult, context: baseContext });
       } else {
@@ -473,23 +494,31 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     return body.data.message;
   }
 
-  async function commit(notifyAfterPublication = false) {
-    if (commitInFlight.current || !preview || !preview.assignments.length || !confirmation) return;
+  async function commit(notifyAfterPublication = false, automatic = false) {
+    const operation=automatic ? 'save' : confirmation;
+    if (commitInFlight.current || !preview || !preview.assignments.length || !operation) return;
     if(monthlyPreview?.mondays.some(day=>!monthlyPreview.weeklySummaries[day])) {setError('Há semanas sem cálculo. Gere novamente ou salve cada semana concluída separadamente.');return;}
     if (assignmentsBeforePlanningStart(monthlyPreview ? pendingMonthAssignments(monthlyPreview,preview.assignments) : preview.assignments,(previewContext || query.data?.context)?.timezone || 'America/Sao_Paulo')) { setError('A proposta contém turnos anteriores a 16/12/2026. Gere uma nova escala antes de confirmar.'); return; }
     if (setupVersion !== query.data?.context.setup_version) { setError('A equipe ou a configuração mudou. Gere a escala novamente antes de confirmar.'); return; }
     commitInFlight.current = true;
+    setAutoSaving(automatic);
+    const savedMarker=previewMarker;
+    const localDraft=readScaleDraft(draftKey);
+    const localSavedAt=localDraft && localDraft.mode===planningMode && localDraft.setupVersion===setupVersion
+      && (planningMode==='month'?localDraft.month===selectedMonth:localDraft.monday===monday)
+      && fingerprint(localDraft.assignments)===fingerprint(preview.assignments) ? localDraft.savedAt : undefined;
     setBusy(true);
     setError('');
     let completedWeeks = 0;
     let currentCommitWeek = '';
+    let savedWeekId: string | null = null;
     const commitStartedAt = performance.now();
     try {
       if (planningMode === 'month' && monthlyPreview) {
         const latest = await loadMonthlySnapshot(selectedMonth);
         if (latest.context.setup_version !== setupVersion) throw new Error('A configuração mudou. Gere novamente antes de confirmar. Nenhuma semana foi confirmada nesta tentativa.');
         const steps = monthlyCommitSteps(monthlyPreview.mondays, preview.assignments, latest.plans, monthlyPreview.baseline);
-        if (confirmation === 'publish') {
+        if (operation === 'publish') {
           const problems = steps.filter(step => !step.skip).flatMap(step => publicationCompatibilityIssues(step.assignments, step.monday, {...latest.context,planningStart:SCALE_PLANNING_START}));
           if (problems.length) throw new Error(problems.join(' '));
           const review = analyzeMonthlyPlan(monthlyPreview.mondays,preview.assignments,{...latest.context,planningStart:SCALE_PLANNING_START},steps.filter(step=>step.skip).map(step=>step.monday));
@@ -504,7 +533,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           }
           currentCommitWeek = step.monday;
           const saved=await action({
-            action: confirmation,
+            action: operation,
             confirmed: true,
             period_start: step.monday,
             week_index: step.weekIndex,
@@ -513,11 +542,12 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
             plan_id: step.planId,
             version: step.version,
           });
-          if(confirmation==='save'&&typeof saved.id==='string')savedIds.set(step.monday,saved.id);
-          if(confirmation==='publish')setMonthlyPreview(prev=>prev?{...prev,publishedMondays:[...new Set([...(prev.publishedMondays??[]),step.monday])],weeklySummaries:{...prev.weeklySummaries,[step.monday]:saved.summary??prev.weeklySummaries[step.monday]}}:prev);
+          if (automatic && (typeof saved.id!=='string' || !saved.id)) throw new Error('O servidor não retornou a identificação do rascunho. Confira o histórico antes de tentar novamente.');
+          if(operation==='save'&&typeof saved.id==='string')savedIds.set(step.monday,saved.id);
+          if(operation==='publish')setMonthlyPreview(prev=>prev?{...prev,publishedMondays:[...new Set([...(prev.publishedMondays??[]),step.monday])],weeklySummaries:{...prev.weeklySummaries,[step.monday]:saved.summary??prev.weeklySummaries[step.monday]}}:prev);
           completedWeeks++;
         }
-        if(confirmation==='save'&&savedIds.size) {
+        if(operation==='save'&&savedIds.size) {
           // Rebase only on a verified snapshot of this exact successful save.
           // A failed refresh does not invalidate the already completed operation.
           try {
@@ -532,8 +562,8 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         }
       } else {
         currentCommitWeek = monday;
-        await action({
-          action: confirmation,
+        const saved=await action({
+          action: operation,
           confirmed: true,
           period_start: monday,
           assignments: preview.assignments,
@@ -541,12 +571,19 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
           plan_id: stored?.id,
           version: stored?.version,
         });
+        if (automatic && (typeof saved.id!=='string' || !saved.id)) throw new Error('O servidor não retornou a identificação do rascunho. Confira o histórico antes de tentar novamente.');
+        if (typeof saved.id==='string') savedWeekId=saved.id;
       }
       await qc.invalidateQueries({ queryKey });
       await qc.invalidateQueries({ queryKey: ['scale-results', companyId, unitId] });
-      setCompletion({ kind: confirmation, label: planningMode === 'month' ? currentMonthLabel : `Semana de ${monday.split('-').reverse().join('/')}` });
+      setSaveMarker(savedMarker);
+      setSavedAt(Date.now());
+      setFailedMarker(null);
+      if(localSavedAt!==undefined) clearScaleDraft(draftKey,localSavedAt);
+      setRecovery(readScaleDraft(draftKey));
+      if (!automatic) setCompletion({ kind: operation, label: planningMode === 'month' ? currentMonthLabel : `Semana de ${monday.split('-').reverse().join('/')}` });
       setConfirmation(null);
-      if (confirmation === 'publish') {
+      if (operation === 'publish') {
         // Publication is already committed. Notification failure cannot undo it,
         // and a notification is never attempted after a partial/failed batch.
         if (notifyAfterPublication) {
@@ -563,18 +600,20 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         if (!notifyAfterPublication) onOpenResults?.(planningMode === 'month' ? selectedMonth : monday.slice(0, 7));
       } else if (planningMode === 'week') {
         const latest = qc.getQueryData<{ context: PlanningContext; plans: StoredPlan[] }>(queryKey);
-        setStored(latest?.plans.find(plan => plan.period_start === monday && plan.status !== 'published') || null);
+        setStored(latest?.plans.find(plan => plan.period_start === monday && plan.status === 'draft' && plan.id===savedWeekId && fingerprint(plan.assignments)===fingerprint(preview.assignments)) || null);
       }
     } catch (e) {
+      if (automatic) setFailedMarker(savedMarker);
       const detail = e instanceof Error ? e.message : 'Não foi possível confirmar a operação.';
       const reason = currentCommitWeek ? `Semana de ${currentCommitWeek.split('-').reverse().join('/')}: ${detail}` : detail;
       setError(completedWeeks ? `${completedWeeks} semana(s) já confirmada(s). As demais não foram confirmadas; tente novamente para retomar sem repetir as publicadas. ${reason}` : reason);
       await qc.invalidateQueries({ queryKey });
       await qc.invalidateQueries({ queryKey: ['scale-results', companyId, unitId] });
-      if (completedWeeks && confirmation === 'publish') onPublished();
+      if (completedWeeks && operation === 'publish') onPublished();
     } finally {
       console.info('[scale] commit elapsed ms', Math.round(performance.now() - commitStartedAt));
       commitInFlight.current = false;
+      setAutoSaving(false);
       setBusy(false);
     }
   }
@@ -612,6 +651,62 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
       void generateMonth();
     }
   }, [autoCalculate, active, syncedSetup, query.isFetching, query.data, query.error, busy, applyingStrategy, planningMode, monday, selectedMonth]);
+
+  const recoveryEligible = Boolean(preview && previewMarker && query.data && setupVersion===query.data.context.setup_version
+    && stored?.status!=='published' && completion?.kind!=='publish'
+    && (planningMode==='week' || monthlyPreview && monthlyPreview.baseline && monthlyPreview.mondays.every(day=>monthlyPreview.weeklySummaries[day] && Object.prototype.hasOwnProperty.call(monthlyPreview.baseline,day)) && monthlyPreview.publishedMondays?.length!==monthlyPreview.mondays.length)
+    && !(strategicReport && (strategicReport.scenarios.find(sc=>sc.id===selectedScenarioId)||strategicReport.bestZeroHireScenario).requiresScheduleChange));
+  useEffect(()=>{
+    if (busy || !preview || !previewMarker || !recoveryEligible || saveMarker===previewMarker || !draftKey) return;
+    const draft:LocalScaleDraft={schema:1,mode:planningMode,month:selectedMonth,monday,setupVersion,assignments:preview.assignments,
+      baseline:monthlyPreview?.baseline ?? {[monday]:stored?.status==='draft'?{id:stored.id,version:stored.version}:null},savedAt:Date.now()};
+    const ok=writeScaleDraft(draftKey,draft);
+    setBackupFailed(!ok);
+    if(ok)setRecovery(draft);
+  },[busy,previewMarker,recoveryEligible,draftKey,saveMarker,monthlyPreview?.baseline,stored?.id,stored?.version]);
+  useEffect(()=>{
+    if(!preview){setAutoSave(false);setFailedMarker(null);return;}
+    if(!autoSave||!recoveryEligible||!previewMarker||previewMarker===saveMarker||previewMarker===failedMarker||busy||applyingStrategy||confirmation||query.isFetching||!preview.assignments.length)return;
+    const timer=window.setTimeout(()=>void commit(false,true),1500);
+    return ()=>window.clearTimeout(timer);
+  },[previewMarker,autoSave,recoveryEligible,saveMarker,failedMarker,busy,applyingStrategy,confirmation,query.isFetching]);
+  useEffect(()=>{
+    if(!backupFailed||!previewMarker||previewMarker===saveMarker)return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[backupFailed,previewMarker,saveMarker]);
+
+  async function recoverLocalDraft(draft:LocalScaleDraft) {
+    if(busy)return;
+    setBusy(true);setError('');
+    try {
+      const snapshot=await loadMonthlySnapshot(draft.mode==='month'?draft.month:draft.monday.slice(0,7));
+      const ctx={...snapshot.context,planningStart:SCALE_PLANNING_START};
+      if(ctx.setup_version!==draft.setupVersion)throw new Error('A configuração mudou desde a cópia local. Não é seguro recuperá-la; gere novamente para a equipe atual.');
+      const dates=draft.mode==='month'?getMonthDays(draft.month,SCALE_PLANNING_START):weekDates(draft.monday).filter(d=>isPlanningDate(d,SCALE_PLANNING_START));
+      const mondays=draft.mode==='month'?getMonthMondays(draft.month,SCALE_PLANNING_START):[draft.monday];
+      if(!dates.length||assignmentsBeforePlanningStart(draft.assignments,ctx.timezone)||draft.assignments.some(a=>!mondays.some(m=>weekDates(m).includes(a.date))))throw new Error('A cópia contém datas inválidas.');
+      if(!mondays.length || !mondays.every(m=>Object.prototype.hasOwnProperty.call(draft.baseline,m)) || (draft.mode==='week'&&mondayForDate(draft.monday)!==draft.monday))throw new Error('A cópia não possui uma referência válida de versão.');
+      const steps=monthlyCommitSteps(mondays,draft.assignments,snapshot.plans,draft.baseline);
+      const published=steps.filter(step=>step.skip).map(step=>step.monday);
+      if(published.length===mondays.length)throw new Error('Este período já está publicado. Consulte Minhas escalas.');
+      const baseline=Object.fromEntries(steps.map(step=>[step.monday,step.planId?{id:step.planId,version:step.version}:null]));
+      const analyzed=analyzeMonthlyPlan(mondays,draft.assignments,ctx,published);
+      let pendingIndex=0;
+      const summaries=Object.fromEntries(mondays.map(m=>[m,published.includes(m)?snapshot.plans.find(p=>p.period_start===m)!.summary:analyzed[pendingIndex++]!]));
+      const results=Object.values(summaries);
+      const coverage=results.flatMap(r=>r.coverage).filter(row=>dates.includes(row.date));
+      const minutes=draft.assignments.filter(a=>dates.includes(a.date)).reduce((sum,a)=>sum+(Date.parse(a.ends_at)-Date.parse(a.starts_at))/60000-a.break_minutes,0);
+      const summary:PlanResult={assignments:draft.assignments,context:ctx,issues:[...new Set(results.flatMap(r=>r.issues))],warnings:results.flatMap(r=>r.warnings??[]),coverage,coverage_issues:results.flatMap(r=>r.coverage_issues??[]),preferences:results.flatMap(r=>r.preferences),total_minutes:minutes,coverage_percent:minimumCoveragePercent(coverage)};
+      setPlanningMode(draft.mode);setSelectedMonth(draft.month);setMonday(draft.monday);setSetupVersion(draft.setupVersion);
+      setPreviewContext(ctx);setPreview(summary);setCalculationResult(null);setConfirmation(null);setCompletion(null);
+      setSaveMarker(null);setAutoSave(false);setStrategicReport(null);setSelectedScenarioId(null);
+      setStored(draft.mode==='week'?snapshot.plans.find(p=>p.period_start===draft.monday&&p.status==='draft')??null:null);
+      setMonthlyPreview(draft.mode==='month'?{monthKey:draft.month,monthLabel:draft.month,dates,mondays,weeklySummaries:summaries,allAssignments:draft.assignments,totalMinutes:minutes,totalHours:minutes/60,overallCoveragePercent:summary.coverage_percent,issues:summary.issues,warnings:summary.warnings??[],unionAudit:auditMonthlyAssignments(draft.assignments.filter(a=>dates.includes(a.date)),dates,ctx),publishedMondays:published,baseline}:null);
+    }catch(e){setError(e instanceof Error?e.message:'Não foi possível recuperar a cópia local.');}
+    finally{setBusy(false);}
+  }
 
   if (query.isPending) return <p role="status">Preparando planejamento…</p>;
   if (query.error || !query.data) {
@@ -661,6 +756,10 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
     setPlanningMode('week');
     setMonthlyPreview(null);
     setStored(p);
+    setSaveMarker(`week:${p.period_start}:${p.setup_version}:${fingerprint(p.assignments)}`);
+    setSavedAt(null);
+    setAutoSave(false);
+    setCalculationResult(null);
     setPreview(p.summary);
     if (p.status==='draft' && assignmentsBeforePlanningStart(p.assignments,c.timezone)) setError('Esta proposta antiga contém turnos anteriores a 16/12/2026. Gere outra proposta para atualizar o rascunho.');
     setPreviewContext({...(p.summary.context || c),planningStart:SCALE_PLANNING_START,launchCutoffPublicationReady:c.launchCutoffPublicationReady===true});
@@ -735,6 +834,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         {c.rules.weekly<c.answers.weekly_minutes||c.rules.daily<c.answers.daily_minutes?<p className="text-sm text-amber-700 dark:text-amber-300">Uma regra da unidade limita a jornada abaixo da configuração. Revise Planejamento → Opções avançadas → Regras antes de aumentar os horários.</p>:<p className="text-xs text-muted-foreground">Novas unidades usam 42h · 8h24 por dia como padrão. Contratos existentes continuam respeitados.</p>}
       </section>}
       {/* O gerador continua acessível sem apagar uma proposta ao navegar. */}
+      {recovery && !preview && !busy && <div className="rounded-lg border border-primary/30 bg-card p-3 flex flex-wrap items-center gap-3" role="status"><div className="flex-1"><strong className="text-sm">Proposta recuperável neste navegador</strong><p className="text-xs text-muted-foreground">{recovery.mode==='month'?recovery.month:recovery.monday} · cópia de {new Date(recovery.savedAt).toLocaleString('pt-BR')} · ainda não confirmada no servidor.</p></div><Button size="sm" variant="outline" onClick={()=>void recoverLocalDraft(recovery)}>Recuperar proposta</Button><Button size="sm" variant="ghost" onClick={()=>{clearScaleDraft(draftKey,recovery.savedAt);setRecovery(null);}}>Descartar cópia</Button></div>}
       <section aria-label="Calcular escala" className="space-y-2 rounded-xl border border-border bg-card p-3">
       <div><h4 className="text-base font-semibold">Calcular escala</h4><p className="text-sm text-muted-foreground">{teamReady && coverageReady ? 'Escolha o período e revise antes de publicar.' : 'Complete a equipe e a cobertura para liberar o cálculo.'}</p></div>
       <div className="flex flex-col lg:flex-row lg:items-start gap-3">
@@ -807,6 +907,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
                   setSelectedScenarioId(null);
                 }}
               >
+                {!monthOptions.some(opt=>opt.value===selectedMonth)&&<option value={selectedMonth}>{selectedMonth}</option>}
                 {monthOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
@@ -910,6 +1011,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         return (
         <>
           <div ref={previewAnchor} className="scroll-mt-24" />
+          {calculationResult && !stored && !activeStrategicScenario && <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm"><CheckCircle2 className="size-4 text-primary" aria-hidden="true"/><strong>{calculationResult.incomplete ? 'Cálculo parcial' : 'Cálculo concluído'}</strong><span className="text-muted-foreground">em {(calculationResult.milliseconds/1000).toLocaleString('pt-BR',{maximumFractionDigits:2})}s · {calculationResult.turns} alocações · {calculationResult.coverage}% de cobertura na geração</span></div>}
           {!publishedView && <div className="scale-review-actions no-print" role="region" aria-label="Ações da proposta">
             <div className="scale-review-status">
               {canPublish?<CheckCircle2 className="size-5 shrink-0 text-primary" aria-hidden="true"/>:<AlertTriangle className="size-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true"/>}
@@ -924,6 +1026,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
               <Button disabled={!canPublish} aria-describedby="scale-review-action-status" onClick={() => setConfirmation('publish')}><Send className="size-4" /> Publicar Escala</Button>
             </div>
           </div>}
+          {!publishedView && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm" aria-label="Salvamento da proposta"><div role="status"><strong>{autoSaving?'Salvando proposta no servidor…':saveMarker===previewMarker?(savedAt?'Salva no servidor às '+new Date(savedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'Proposta salva no servidor'):failedMarker===previewMarker?'Salvamento automático não confirmado':backupFailed?'Cópia local indisponível':recoveryEligible&&draftKey?'Cópia local automática · não publicada':'Proposta não salva'}</strong><p className="text-xs text-muted-foreground">{failedMarker===previewMarker?(backupFailed?'Confira o erro: nem o salvamento no servidor nem a cópia local foram confirmados.':'Confira o erro e retome o salvamento manual. A cópia local permanece disponível.'):saveMarker===previewMarker?'A publicação continua exigindo confirmação.':'A cópia local permite recuperar a última proposta neste navegador. Salve no servidor para acesso em outros dispositivos.'}</p></div><label className="flex items-center gap-2"><input type="checkbox" checked={autoSave} disabled={busy||stalePreview||strategyNeedsApply||missingDates.length>0||!recoveryEligible||!preview.assignments.length} onChange={e=>{setAutoSave(e.target.checked);setFailedMarker(null);}}/> Salvar automaticamente no servidor</label></div>}
           {!publishedView && <section aria-label="Próximo passo da escala" className="rounded-xl border border-border bg-card p-3 sm:p-4 space-y-3">
             <div><h4 className="font-semibold">{stalePreview ? 'Gere a escala novamente' : strategyNeedsApply ? 'Confirme a reorganização' : blockerCount || hasCriticalWarning ? 'Ajustes necessários antes de publicar' : 'Revise e conclua sua escala'}</h4>
               <p className="text-sm text-muted-foreground">{stalePreview ? 'Sua equipe ou configuração mudou desde a geração.' : strategyNeedsApply ? 'Os horários sugeridos precisam ser aplicados à unidade.' : blockerCount || hasCriticalWarning ? 'Você pode salvar a proposta e corrigir as pendências. A publicação permanece bloqueada.' : 'Confira os horários e folgas abaixo. Salve ou publique quando estiver pronto.'}</p>
@@ -1294,6 +1397,7 @@ export default function ScalePlanningTab({ companyId, unitId, onPublished, onOpe
         <div className="w-full max-w-md rounded-3xl border border-border bg-card p-8 text-center shadow-xl space-y-5">
           <div aria-hidden="true" className="relative mx-auto size-24 rounded-full border-4 border-primary/15 flex items-center justify-center"><div className="absolute -inset-1 rounded-full border-4 border-transparent border-t-primary animate-spin motion-reduce:animate-none"/><CalendarRange className="size-9 text-primary"/></div>
           <div><h3 className="text-xl font-semibold">{monthlyProgress}</h3><p className="mt-2 text-sm text-muted-foreground">Organizando jornadas, folgas e cobertura da equipe.</p></div>
+          {weekProgress ? <div className="space-y-1"><progress aria-label="Semanas processadas" className="w-full accent-primary" max={weekProgress.total} value={Math.max(0,weekProgress.current-1)}/><p className="text-xs text-muted-foreground">{Math.max(0,weekProgress.current-1)} de {weekProgress.total} semanas processadas</p></div> : <progress aria-label="Cálculo em andamento" className="w-full accent-primary"/>}
           <p className="text-sm tabular-nums text-muted-foreground">Tempo decorrido: {Math.floor(elapsed/60)}min {String(elapsed%60).padStart(2,'0')}s</p>
           <p className="text-xs text-muted-foreground">{elapsed >= 20 ? 'O cálculo está levando mais tempo. Nenhuma escala será publicada automaticamente.' : 'O tempo varia conforme a equipe e as regras.'}</p>
           {monthlyJob.current && <Button type="button" variant="outline" onClick={() => monthlyJob.current?.abort()}>Cancelar cálculo</Button>}

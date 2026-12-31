@@ -364,3 +364,37 @@ export function getSegmentPreset(segmentId: string): SegmentPreset {
   const normalized = (segmentId || '').toLowerCase().trim();
   return BUSINESS_SEGMENTS[normalized] ?? BUSINESS_SEGMENTS['geral']!;
 }
+
+const GENERIC_JOBS = ['Auxiliar administrativo', 'Financeiro', 'Serviços gerais', 'Vendedor', 'Motorista', 'Recepcionista', 'Porteiro', 'Auxiliar de manutenção', 'Supervisor', 'Assistente'];
+const SEGMENT_ROLES: Record<string, { jobs: string[]; sectors: string[] }> = {
+  clube: { jobs: ['Porteiro', 'Saunista', 'Secretário', 'Salva-vidas', 'Auxiliar de limpeza', 'Jardineiro', 'Professor de esportes', 'Manutencista', 'Recepcionista'], sectors: ['Portaria', 'Secretaria', 'Sauna', 'Piscina', 'Esportes', 'Serviços Gerais', 'Manutenção', 'Financeiro'] },
+  condominio: { jobs: ['Porteiro', 'Zelador', 'Auxiliar de limpeza', 'Controlador de acesso', 'Jardineiro', 'Manutencista', 'Assistente administrativo'], sectors: ['Portaria', 'Zeladoria', 'Limpeza', 'Manutenção', 'Administração'] },
+  restaurante: { jobs: ['Cozinheiro', 'Auxiliar de cozinha', 'Garçom', 'Cumim', 'Bartender', 'Operador de caixa', 'Estoquista', 'Auxiliar de limpeza'], sectors: ['Cozinha', 'Salão / Atendimento', 'Bar', 'Caixa', 'Estoque', 'Limpeza'] },
+  loja: { jobs: ['Vendedor', 'Operador de caixa', 'Estoquista', 'Fiscal de loja', 'Gerente de loja', 'Atendente'], sectors: ['Vendas', 'Caixa', 'Estoque', 'Administrativo'] },
+};
+
+function normalizedText(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').trim();
+}
+
+function sectorRoleKey(segment: string, customSegment = '') {
+  const text = normalizedText(segment === 'geral' ? customSegment : segment);
+  if (/\bclubes?\b/.test(text)) return 'clube';
+  if (/\bcondominios?\b/.test(text)) return 'condominio';
+  if (/\b(restaurante|bar|gastronomia)\b/.test(text)) return 'restaurante';
+  if (/\b(loja|comercio|varejo)\b/.test(text)) return 'loja';
+  return text;
+}
+
+function uniqueLabels(values: string[]) {
+  const seen = new Set<string>();
+  return values.filter(value => { const key = normalizedText(value); if (!key || seen.has(key)) return false; seen.add(key); return true; });
+}
+
+/** Suggestions only: existing jobs and sectors never get replaced automatically. */
+export function getSegmentJobSuggestions(segment = 'geral', customSegment = '', existing: string[] = []) {
+  return uniqueLabels([...(SEGMENT_ROLES[sectorRoleKey(segment, customSegment)]?.jobs ?? []), ...getSegmentPreset(segment).jobs, ...existing, ...GENERIC_JOBS]);
+}
+export function getSegmentSectorSuggestions(segment = 'geral', customSegment = '') {
+  return uniqueLabels([...(SEGMENT_ROLES[sectorRoleKey(segment, customSegment)]?.sectors ?? []), ...getSegmentPreset(segment).sectors]);
+}

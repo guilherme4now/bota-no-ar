@@ -24,7 +24,7 @@ import {
   resolveSectorOperatingSchedule,
   shiftFitsDayOperatingHours,
 } from '@/lib/scale-operating-engine';
-import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
+import { BUSINESS_SEGMENTS, getSegmentPreset, getSegmentJobSuggestions, getSegmentSectorSuggestions } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { SCALE_REGIMES } from './ScaleCrmEditor';
@@ -1008,10 +1008,15 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
                 maxLength={120}
                 value={a.segment_custom || ''}
                 onChange={(e) => onChange({ ...a, segment_custom: e.target.value })}
-                placeholder="Ex.: Condomínio, Academia, Hotel, Transportadora, Pet Shop…"
+                placeholder="Ex.: Clube, Condomínio, Academia, Hotel, Transportadora…"
                 className="mt-1.5 h-9 w-full rounded-md border border-border bg-background px-3 text-xs text-foreground"
               />
             </label>
+            <div className="flex flex-wrap gap-2 mt-2" aria-label="Sugestões de segmento">
+              {['Clube', 'Condomínio', 'Comércio'].map(segment => (
+                <Button key={segment} type="button" size="sm" variant="outline" onClick={() => onChange({ ...a, segment_custom: segment })}>{segment}</Button>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -2087,7 +2092,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             1. Setores participantes
             <HelpTip text="Áreas da empresa que precisam de escala (ex.: Vendas, Caixa, Cozinha). Clique em um setor para remover ou digite para adicionar." />
           </h4>
-          <Names label="Nome do setor" values={a.sectors} onChange={(v) => set('sectors', v)} suggestions={getSegmentPreset(a.segment || 'geral').sectors} />
+          <Names label="Nome do setor" values={a.sectors} onChange={(v) => set('sectors', v)} suggestions={getSegmentSectorSuggestions(a.segment, a.segment_custom)} />
           <details className="mt-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Horários diferentes por setor (opcional)</summary><div className="mt-3"><SectorSchedulesPanel answers={a} onChange={onChange} /></div></details>
         </div>
         <div className="border-t border-border pt-4">
@@ -2095,7 +2100,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             2. Cargos da equipe
             <HelpTip text="Funções dos colaboradores (ex.: Vendedor, Operador de Caixa, Padeiro)." />
           </h4>
-          <Names label="Nome do cargo" values={a.jobs} onChange={(v) => set('jobs', v)} suggestions={getSegmentPreset(a.segment || 'geral').jobs} />
+          <Names label="Nome do cargo" values={a.jobs} onChange={(v) => set('jobs', v)} suggestions={getSegmentJobSuggestions(a.segment, a.segment_custom, a.jobs)} />
         </div>
         <div className="border-t border-border pt-4">
           <h4 className="text-sm font-semibold mb-2">

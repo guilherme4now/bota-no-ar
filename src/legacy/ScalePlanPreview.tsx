@@ -9,6 +9,8 @@ import { shiftDurationDetails, WEEK_DAYS, type SetupAnswers } from '@/lib/scale-
 import { evaluatePeriodDemands } from '@/lib/scale-operating-engine';
 import { closedDate } from '@/lib/scale-special-dates';
 import ScalePrintReport from './ScalePrintReport';
+import ScaleShiftTimes from './ScaleShiftTimes';
+import { plannedShiftTimes } from '@/lib/scale/shift-times';
 import ScaleResultsOverview, { expectedCoverageRows } from './ScaleResultsOverview';
 import { getNationalHolidaysBR } from '@/lib/scale-holidays';
 import { vacationOnDate } from '@/lib/scale-vacations';
@@ -316,13 +318,14 @@ export default function ScalePlanPreview({
               {vis?.isNight && <Moon className="size-3 shrink-0" />}
             </span>
             {a && <span className="scale-calendar-card-name">{label}</span>}
+            {a && <ScaleShiftTimes assignment={a} timezone={c.timezone} />}
             {a && <span className="scale-calendar-card-meta">Intervalo {a.break_minutes} min{vis?.isNight ? ' · Noturno' : ''}</span>}
           </div>
           {!disabled && <ChevronDown className="scale-calendar-chevron" aria-hidden="true"/>}
           <select
             disabled={disabled}
             aria-label={`${employee.display_name} em ${date}`}
-            aria-description={conflict ? 'Conflito com férias/ausência' : a ? `${hours} · ${label}` : label}
+            aria-description={conflict ? 'Conflito com férias/ausência' : a ? (() => { const t=plannedShiftTimes(a,c.timezone); return t ? `${label}. Entrada ${t.entry}, refeição estimada ${t.mealOut}, retorno estimado ${t.mealReturn}, saída ${t.exit}.` : `${hours} · ${label}`; })() : label}
             className={cn('scale-calendar-native-select', vis?.cell)}
             value={a?.shift_id || ''}
             onChange={(event) => {
@@ -1075,6 +1078,7 @@ export default function ScalePlanPreview({
 
       {/* Visão Mobile em Cards por Dia (< 640px) */}
       <div className={cn('space-y-3 no-print', scheduleView === 'grid' ? 'block sm:hidden' : 'hidden')}>
+        <p className="text-xs text-muted-foreground">* Horários estimados de refeição e retorno; confirme com a equipe.</p>
         <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Selecionar dia da escala">
           {gridDates.map((d) => {
             const activeDay = dates.includes(mobileDate) ? mobileDate : (dates[0] || '');
@@ -1156,9 +1160,10 @@ export default function ScalePlanPreview({
       {/* Tabela de Escala Interativa (Desktop / Tablet com rolagem e impressão paisagem) */}
       <section className={cn('scale-calendar-panel border border-border rounded-xl bg-card print:hidden', scheduleView === 'grid' ? 'hidden sm:block' : 'hidden')} aria-label="Calendário de colaboradores">
         <header className="scale-calendar-toolbar">
-          <div><h3 className="text-sm font-semibold">Calendário de trabalho</h3><p className="text-xs text-muted-foreground">{employees.length} colaborador(es) · {gridDates.length} dia(s) · Resumo por pessoa no período completo</p></div>
-          <span className="text-xs text-muted-foreground">{locked || published ? 'Somente leitura' : 'Selecione um cartão para editar o turno'}</span>
+          <div><h3 className="text-sm font-semibold">Planilha de trabalho</h3><p className="text-xs text-muted-foreground">{employees.length} colaborador(es) · {gridDates.length} dia(s) · Resumo por pessoa no período completo</p></div>
+          <span className="text-xs text-muted-foreground">{locked || published ? 'Somente leitura' : 'Selecione uma célula para editar o turno'}</span>
         </header>
+        <p className="px-3 py-2 text-xs text-muted-foreground border-b border-border">* Refeição e retorno estimados no centro do turno; confirme a distribuição das pausas com a equipe.</p>
         {gridDates.length === 0 ? <p className="p-6 text-sm text-muted-foreground">Nenhum dia para os filtros selecionados.</p> : <div className={cn('scale-crm-table scale-results-grid isolate overflow-auto', employees.length > 12 && 'scale-calendar-long-team')} role="region" tabIndex={0} aria-label="Grade semanal com rolagem">
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-20 bg-background">

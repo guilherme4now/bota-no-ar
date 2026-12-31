@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import ScaleJourneySteps from './ScaleJourneySteps';
 import { Button } from '@/components/ui/button';
-import { getSegmentPreset } from '@/lib/scale-segments';
+import { getSegmentJobSuggestions, getSegmentSectorSuggestions } from '@/lib/scale-segments';
 import { CRM_STAGES, customContractHours, customContractNotes, extractCrmMeta, normalizeEmployeePhone } from './lib/scaleCrm';
 
 export const SCALE_REGIMES = {
@@ -33,6 +33,7 @@ export interface ScaleCrmEditorProps {
   unitSectors?: string[] | undefined;
   defaultRegime?: string | undefined;
   segment?: string | undefined;
+  customSegment?: string | undefined;
   configuredSex?: string | undefined;
   configuredSector?: string | undefined;
   configuredContract?: { regime: string; weekly_hours: number; daily_hours: number } | undefined;
@@ -41,7 +42,7 @@ export interface ScaleCrmEditorProps {
   onSave: (data: Record<string, unknown>) => Promise<void>;
 }
 
-export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRegime, segment, configuredSex, configuredSector, configuredContract, unitJobs, onClose, onSave }: ScaleCrmEditorProps) {
+export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRegime, segment, customSegment, configuredSex, configuredSector, configuredContract, unitJobs, onClose, onSave }: ScaleCrmEditorProps) {
   const record = contact?.scale_crm_records?.[0];
   const meta = extractCrmMeta(record?.notes || '');
   // The persisted unit configuration is authoritative if it exists; CRM notes
@@ -50,14 +51,13 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
   const initialCustom = initialRegime === 'custom'
     ? (configuredContract ? customContractHours(configuredContract.weekly_hours, configuredContract.daily_hours) : meta.customHours)
     : null;
-  const preset = getSegmentPreset(segment || 'geral');
   const configuredSectors = (unitSectors || []).filter(Boolean);
   const sectorOptions = Array.from(
     new Set([
       ...configuredSectors,
       ...(configuredSector ? [configuredSector] : []),
       ...(meta.sector ? [meta.sector] : []),
-      ...(configuredSectors.length ? [] : preset.sectors),
+      ...(configuredSectors.length ? [] : getSegmentSectorSuggestions(segment, customSegment)),
       'Geral',
     ]),
   );
@@ -133,7 +133,7 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
       <label>Nome<input required maxLength={160} placeholder="Ex: Aline Silva" value={form.display_name} onChange={(e) => update('display_name', e.target.value)} /></label>
 
 
-      <label>Cargo<input list="crm-job-options" maxLength={160} placeholder="Selecione ou digite um cargo" value={form.job_title} onChange={e => update('job_title', e.target.value)} /><datalist id="crm-job-options">{Array.from(new Set([...(unitJobs || []), ...preset.jobs])).map(job => <option key={job} value={job} />)}</datalist></label>
+      <label>Cargo<input list="crm-job-options" maxLength={160} placeholder="Selecione ou digite um cargo" value={form.job_title} onChange={e => update('job_title', e.target.value)} /><datalist id="crm-job-options">{getSegmentJobSuggestions(segment, customSegment, unitJobs).map(job => <option key={job} value={job} />)}</datalist></label>
       <label>WhatsApp <span className="text-muted-foreground font-normal">(opcional)</span><input type="tel" placeholder="55 11 99999-9999" value={form.phone} onChange={e => update('phone', e.target.value)} /></label>
       </>}
       {step === 1 && <>

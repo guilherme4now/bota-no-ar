@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { readScaleDraft, scaleDraftKey } from '../lib/scale/draft-recovery';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { formatInTimeZone } from 'date-fns-tz';
 import { createScaleDemoContext } from '../lib/scale-demo';
@@ -258,3 +259,45 @@ describe('Geração mensal e teste sem publicação', () => {
   });
 });
 
+
+describe('Salvamento automático da proposta', () => {
+  it('recupera um rascunho após reabrir a tela e só grava no servidor por opção do gestor', async () => {
+    const context = {...createScaleDemoContext(),launchCutoffPublicationReady:true};
+    const client = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
+    client.setQueryData(['scale-planning','company-autosave','unit-autosave'],{context,plans:[]});
+    const requests:Record<string,unknown>[] = [];
+    vi.mocked(apiFetch).mockImplementation(async (_url,init)=>{
+      if(init?.method==='POST') {
+        requests.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({data:{id:"11111111-1111-4111-8111-111111111111"}}));
+      }
+      return new Response(JSON.stringify({data:{context,plans:[]}}));
+    });
+    const key=scaleDraftKey('gestor-autosave','company-autosave','unit-autosave');
+    const published=vi.fn();
+    localStorage.removeItem(key!);
+    const page=()=> <QueryClientProvider client={client}><ScalePlanningTab companyId="company-autosave" unitId="unit-autosave" userId="gestor-autosave" onPublished={published}/></QueryClientProvider>;
+    try {
+      const first=render(page());
+      fireEvent.click(screen.getByRole('button',{name:/Gerar Escala 5x2 de/}));
+      await screen.findByRole('button',{name:'Salvar Proposta'}, {timeout:10000});
+      await waitFor(()=>expect(readScaleDraft(key)?.assignments.length).toBeGreaterThan(0));
+      expect(screen.getByText('Cálculo concluído')).toBeTruthy();
+      expect(requests).toHaveLength(0);
+      first.unmount();
+      render(page());
+      fireEvent.click(await screen.findByRole('button',{name:'Recuperar proposta'}));
+      await screen.findByRole('button',{name:'Salvar Proposta'});
+      expect(requests).toHaveLength(0);
+      fireEvent.click(screen.getByLabelText('Salvar automaticamente no servidor'));
+      await screen.findByText(/Salva no servidor às/,{}, {timeout:10000});
+      expect(requests.length).toBeGreaterThan(0);
+      expect(requests.every(r=>r['action']==='save'&&r['confirmed']===true)).toBe(true);
+      expect(published).not.toHaveBeenCalled();
+      expect(readScaleDraft(key)).toBeNull();
+    } finally {
+      localStorage.removeItem(key!);
+      client.clear();
+    }
+  }, 30_000);
+});

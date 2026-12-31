@@ -154,7 +154,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
   const [step, setStep] = useState(() => Math.max(0, Math.min(initial?.step ?? 0, 4)));
   const [version, setVersion] = useState(initial?.version || 0);
   const versionRef = useRef(initial?.version || 0);
-  const saveInFlight = useRef(false);
+  const saveInFlight = useRef<Promise<boolean> | null>(null);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -180,9 +180,15 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
   }
 
   async function save(a: SetupAnswers = answers, nextStep = step, confirmed = false, preferenceConfirmed = false) {
-    if (saveInFlight.current) return false;
-    saveInFlight.current = true;
+    // If the debounce started just before a click, finish that write first.
+    // Never drop the explicit navigation or confirmation because autosave is busy.
+    while (saveInFlight.current) {
+      if (!await saveInFlight.current) return false;
+    }
     clearAutosaveTimer();
+    let resolveSave!: (ok: boolean) => void;
+    saveInFlight.current = new Promise<boolean>(resolve => { resolveSave = resolve; });
+    let success = false;
     setSaving(true);
     setError('');
     try {
@@ -208,12 +214,15 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
       if (normalized !== a) setAnswers(parsed);
       setDirty(false);
       await qc.invalidateQueries({ queryKey: ['scale-setup', companyId, unitId] });
+      if (confirmed) await qc.invalidateQueries({ queryKey: ['scale-planning', companyId, unitId] });
+      success = true;
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível salvar.');
       return false;
     } finally {
-      saveInFlight.current = false;
+      saveInFlight.current = null;
+      resolveSave(success);
       setSaving(false);
     }
   }
@@ -269,7 +278,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
   const selected = employees.find((e) => e.id === preference);
 
   async function leave() {
-    if (saveInFlight.current) return;
+    if (saveInFlight.current && !await saveInFlight.current) return;
     if (!dirty && initial?.status === "completed" && versionRef.current === initial.version) { onClose(); return; }
     if (await save()) onClose();
   }
@@ -834,7 +843,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
           saving={saving}
           unitSectors={answers.sectors}
           unitJobs={answers.jobs}
-          segment={answers.segment}
+          segment={answers.segment} customSegment={answers.segment_custom}
           defaultRegime={defaultRegimeFor(answers)}
           onClose={() => setCrm(false)}
           onSave={async (values) => {

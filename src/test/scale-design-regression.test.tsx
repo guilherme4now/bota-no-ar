@@ -90,6 +90,11 @@ describe('Regressões de interface da escala',()=>{
     expect(card.querySelector('.scale-calendar-card-content')).toHaveTextContent(longName);
     expect(card.querySelector('.scale-calendar-card-heading')).toHaveTextContent('08:00–17:00');
     expect(card.querySelector('.scale-calendar-card-meta')).toHaveTextContent('Intervalo 60 min');
+    const times=card.querySelector('[aria-label="Horários planejados"]');
+    expect(times).toHaveTextContent('Entrada08:00');
+    expect(times).toHaveTextContent('Refeição*12:00');
+    expect(times).toHaveTextContent('Retorno*13:00');
+    expect(times).toHaveTextContent('Saída17:00');
     const off=within(grid).getByLabelText('Pessoa teste em 2026-12-17');
     expect(off.closest('[data-cell-state="off"]')?.querySelector('.scale-calendar-card-heading')).toHaveTextContent('Folga');
     expect(within(grid).queryByLabelText('Pessoa teste em 2026-12-21')).not.toBeInTheDocument();
