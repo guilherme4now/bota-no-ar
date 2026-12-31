@@ -206,13 +206,15 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
   }
 
   if (act.type === 'add_shift') {
-    const { data: current } = await admin
+    const { data: current, error: currentError } = await admin
       .from('scale_setup_configs')
       .select('id, answers, version')
+      .eq('company_id', companyId)
       .eq('unit_id', unitId)
       .is('deleted_at', null)
       .maybeSingle();
 
+    if(currentError) return 'Não foi possível consultar a configuração da unidade. Nenhuma alteração realizada.';
     const baseAnswers = setupAnswersSchema.parse(current?.answers || {});
     const sectors = baseAnswers.sectors.includes(act.sector)
       ? baseAnswers.sectors
@@ -239,12 +241,16 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
     });
 
     if (current) {
-      const { error: updErr } = await admin
+      const { data: updated, error: updErr } = await admin
         .from('scale_setup_configs')
         .update({ answers: nextAnswers })
         .eq('id', current.id)
-        .eq('version', current.version);
-      if (updErr) return 'Não foi possível adicionar o turno na configuração.';
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .is('deleted_at', null)
+        .eq('version', current.version)
+        .select('id').maybeSingle();
+      if (updErr || !updated) return 'Não foi possível adicionar o turno na configuração.';
     } else {
       const { error: insErr } = await admin
         .from('scale_setup_configs')
@@ -269,13 +275,15 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
     if (partial.length > 1) return `Mais de um colaborador corresponde a "${act.employee_name}". Informe o nome completo.`;
     const emp = partial[0];
 
-    const { data: current } = await admin
+    const { data: current, error: currentError } = await admin
       .from('scale_setup_configs')
       .select('id, answers, version')
+      .eq('company_id', companyId)
       .eq('unit_id', unitId)
       .is('deleted_at', null)
       .maybeSingle();
 
+    if(currentError) return 'Não foi possível consultar a configuração da unidade. Nenhuma alteração realizada.';
     const baseAnswers = setupAnswersSchema.parse(current?.answers || {});
     const uniqueDays = [...new Set(act.days)];
     const nextAnswers = setupAnswersSchema.parse({
@@ -285,12 +293,16 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
     });
 
     if (current) {
-      const { error: updErr } = await admin
+      const { data: updated, error: updErr } = await admin
         .from('scale_setup_configs')
         .update({ answers: nextAnswers })
         .eq('id', current.id)
-        .eq('version', current.version);
-      if (updErr) return 'Não foi possível salvar a folga fixa.';
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .is('deleted_at', null)
+        .eq('version', current.version)
+        .select('id').maybeSingle();
+      if (updErr || !updated) return 'Não foi possível salvar a folga fixa.';
     } else {
       const { error: insErr } = await admin
         .from('scale_setup_configs')
@@ -302,13 +314,15 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
   }
 
   if (act.type === 'set_workload') {
-    const { data: current } = await admin
+    const { data: current, error: currentError } = await admin
       .from('scale_setup_configs')
       .select('id, answers, version')
+      .eq('company_id', companyId)
       .eq('unit_id', unitId)
       .is('deleted_at', null)
       .maybeSingle();
 
+    if(currentError) return 'Não foi possível consultar a configuração da unidade. Nenhuma alteração realizada.';
     const baseAnswers = setupAnswersSchema.parse(current?.answers || {});
     const nextModel = act.model ?? baseAnswers.model;
     const nextWeekly = Math.max(60, Math.min(3600, Math.round(act.weekly_hours * 60)));
@@ -332,12 +346,16 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
     });
 
     if (current) {
-      const { error: updErr } = await admin
+      const { data: updated, error: updErr } = await admin
         .from('scale_setup_configs')
         .update({ answers: nextAnswers })
         .eq('id', current.id)
-        .eq('version', current.version);
-      if (updErr) return 'Não foi possível salvar a jornada.';
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .is('deleted_at', null)
+        .eq('version', current.version)
+        .select('id').maybeSingle();
+      if (updErr || !updated) return 'Não foi possível salvar a jornada.';
     } else {
       const { error: insErr } = await admin
         .from('scale_setup_configs')
@@ -349,13 +367,15 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
   }
 
   if (act.type === 'set_operating_schedule') {
-    const { data: current } = await admin
+    const { data: current, error: currentError } = await admin
       .from('scale_setup_configs')
       .select('id, answers, version')
+      .eq('company_id', companyId)
       .eq('unit_id', unitId)
       .is('deleted_at', null)
       .maybeSingle();
 
+    if(currentError) return 'Não foi possível consultar a configuração da unidade. Nenhuma alteração realizada.';
     const baseAnswers = setupAnswersSchema.parse(current?.answers || {});
     const byDay = new Map(act.days.map((d) => [d.day, d]));
     const normalizedDays = [0, 1, 2, 3, 4, 5, 6].map((day) => {
@@ -388,12 +408,16 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
     }
 
     if (current) {
-      const { error: updErr } = await admin
+      const { data: updated, error: updErr } = await admin
         .from('scale_setup_configs')
         .update({ answers: nextAnswers })
         .eq('id', current.id)
-        .eq('version', current.version);
-      if (updErr) return 'Não foi possível salvar o horário de funcionamento.';
+        .eq('company_id', companyId)
+        .eq('unit_id', unitId)
+        .is('deleted_at', null)
+        .eq('version', current.version)
+        .select('id').maybeSingle();
+      if (updErr || !updated) return 'Não foi possível salvar o horário de funcionamento.';
     } else {
       const { error: insErr } = await admin
         .from('scale_setup_configs')

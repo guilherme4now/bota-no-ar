@@ -7,7 +7,7 @@ import { addDays, format, parseISO } from 'date-fns';
 import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
 import type { SetupAnswers } from './scale-setup';
 import { fixedRestDays, restConfigurationIssues } from './scale-rest';
-import { closedDate, coverageForDate, specialDateIssues } from './scale-special-dates';
+import { closedDate, coverageForDate, specialDateIssues, specialWorkShiftIds } from './scale-special-dates';
 import { evaluatePeriodDemands, isShiftOpenOnDay, resolveEmployeeEffectiveOpenDays } from './scale-operating-engine';
 import { vacationOnDate,vacationOverlaps,vacationWorkdays,type ScaleVacation } from './scale-vacations';
 export const coverageSchema=z.array(z.object({day:z.number().int().min(0).max(6),shift_id:z.string().uuid(),minimum:z.number().int().min(0).max(100),ideal:z.number().int().min(0).max(100)}).refine(r=>r.ideal>=r.minimum,'O ideal deve ser maior ou igual ao mínimo.')).max(700).refine(rows=>new Set(rows.map(r=>`${r.day}:${r.shift_id}`)).size===rows.length,'Não repita dia e turno.');
@@ -60,7 +60,7 @@ export function employeeEffectiveLimits(employeeId:string,dates:string[],c:Plann
   ?(isCompensableRegime?Math.max(regimeDaily,Math.min(a.daily_minutes,c.rules.daily)):regimeDaily)
   :(!cfg&&a.model==='12x36'?Math.max(c.rules.daily,720):c.rules.daily);
  let maxWeeklyMinutes=regimeWeekly??c.rules.weekly;
- let requiredWorkdays=base;let maxStreak=5;let minRestMinutes=Math.max(c.rules.rest,(a.unit_rules?.min_interjourney_hours??a.unit_rules?.scale_5x2?.interjourney.min_hours??0)*60);let flexibleWorkdays=false;
+ let requiredWorkdays=base;let maxStreak=5;let minRestMinutes=Math.max(c.rules.rest,(a.unit_rules?.min_interjourney_hours??0)*60,(a.unit_rules?.scale_5x2?.interjourney.min_hours??0)*60);let flexibleWorkdays=false;
  if(alternating){const longWeek=weekIndex%2===0;requiredWorkdays=longWeek?Math.min(6,available,base+1):Math.min(4,base);maxStreak=longWeek?6:5;if(longWeek)maxWeeklyMinutes=Math.max(maxWeeklyMinutes,maxDailyMinutes*6);}
  else if(cfg?.regime==='scale_12x36'||(!cfg&&a.model==='12x36')){
   const myPrimaryShift=a.employee_shifts?.[employeeId]?.[0]??'';
@@ -104,6 +104,12 @@ export function employeeEffectiveLimits(employeeId:string,dates:string[],c:Plann
  }
  return {requiredWorkdays:Math.max(0,requiredWorkdays),maxWeeklyMinutes,maxDailyMinutes,maxStreak,minRestMinutes,alternating,flexibleWorkdays,...(historicalWeeklyMinutes ? {historicalWeeklyMinutes} : {})};
 }
+/** A day off in ordinary 5x2 combines 24h rest with the effective interjourney rule. */
+export function offDayRestMinutes(c:PlanningContext,employeeId:string,limits:EmployeeLimits):number {
+ const regime=c.answers.employees_config[employeeId]?.regime;
+ const ordinary5x2=!limits.alternating&&(regime?regime.startsWith('5x2_'):c.answers.model==='5x2');
+ return ordinary5x2?Math.max(2100,1440+limits.minRestMinutes):2100;
+}
 export function netMinutes(a:Pick<PlanAssignment,'starts_at'|'ends_at'|'break_minutes'>):number{return (Date.parse(a.ends_at)-Date.parse(a.starts_at))/60000-a.break_minutes;}
 const overlap=(a:{starts_at:string;ends_at:string},b:{starts_at:string;ends_at:string})=>Date.parse(a.starts_at)<Date.parse(b.ends_at)&&Date.parse(b.starts_at)<Date.parse(a.ends_at);
 /** Apply the configured rotation also when a manager edits a generated schedule. */
@@ -134,6 +140,8 @@ export function assignmentAllowed(a:PlanAssignment,c:PlanningContext,preparedLim
  }
  const specialOverride=c.answers.special_dates?.find(r=>r.date===a.date)?.employee_overrides?.find(o=>o.employee_id===a.employee_id);
  if(specialOverride?.mode==='off')return false;
+ const requiredShifts=specialWorkShiftIds(c.answers,a.date,a.employee_id);
+ if(requiredShifts&&!requiredShifts.includes(a.shift_id))return false;
  if(vacationOverlaps(c.vacations||[],a.employee_id,a.starts_at,a.ends_at,c.timezone))return false;
  if(fixedRestDays(c.answers,a.employee_id).includes(day))return false;
  if((c.rules.restDay==='sabado_domingo'&&(day===5||day===6))||(c.rules.restDay==='domingo'&&day===6)||(c.rules.restDay==='segunda'&&day===0))return false;
@@ -165,7 +173,7 @@ export function analyzePlan(assignments:PlanAssignment[],monday:string,c:Plannin
  const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  const limitsByEmp=new Map(employees.map(e=>[e.id,employeeEffectiveLimits(e.id,dates,c,weekIndex)]));
  issues.push(...restConfigurationIssues(c.answers,employees.map(e=>e.id),new Map(employees.map(e=>[e.id,e.display_name]))));
- issues.push(...specialDateIssues(c.answers));
+ issues.push(...specialDateIssues(c.answers,dates));
  for(const a of assignments){const shift=c.answers.shifts.find(s=>s.id===a.shift_id);const aDay=dates.indexOf(a.date);if(!shift||aDay<0||!employees.some(e=>e.id===a.employee_id)||!c.answers.employee_shifts[a.employee_id]?.includes(a.shift_id)||!isShiftOpenOnDay(c.answers,shift,aDay)){issues.push('Turno, data ou colaborador não pertence à configuração.');continue;}const expected=makeAssignment(a.employee_id,shift,a.date,c.timezone);if(expected.starts_at!==a.starts_at||expected.ends_at!==a.ends_at||expected.break_minutes!==a.break_minutes)issues.push('Horários diferentes do turno configurado.');if(!assignmentAllowed(a,c,limitsByEmp.get(a.employee_id)))issues.push(`${employees.find(e=>e.id===a.employee_id)?.display_name}: conflito de disponibilidade, jornada ou descanso.`);}
  const preferences:PlanResult['preferences']=[];
  for(const e of employees){const rows=assignments.filter(a=>a.employee_id===e.id).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));const days=new Set(rows.map(a=>a.date));const limits=limitsByEmp.get(e.id)!;const required=limits.requiredWorkdays;const maxWeekly=limits.maxWeeklyMinutes;const maxStreak=limits.maxStreak;
@@ -186,13 +194,29 @@ export function analyzePlan(assignments:PlanAssignment[],monday:string,c:Plannin
    if(!proposed.has(previous)&&!proposed.has(current))continue;
    const prevDate=formatInTimeZone(previous.starts_at,c.timezone,'yyyy-MM-dd'),currDate=formatInTimeZone(current.starts_at,c.timezone,'yyyy-MM-dd');
    const dayDiff=Math.round((Date.parse(currDate+'T12:00:00Z')-Date.parse(prevDate+'T12:00:00Z'))/86400000);
-   if(dayDiff>=2&&(Date.parse(current.starts_at)-Date.parse(previous.ends_at))/60000<2100)issues.push(`${e.display_name}: descanso de 35h após folga insuficiente.`);
+   const offRest=offDayRestMinutes(c,e.id,limits);
+   if(dayDiff>=2&&(Date.parse(current.starts_at)-Date.parse(previous.ends_at))/60000<offRest)issues.push(`${e.display_name}: descanso de ${formatPlanHM(offRest)} após folga insuficiente.`);
   }
 let consecutive=0;let last='';let intersectsWeek=false;for(const s of history){const d=formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd');if(d===last)continue;const adjacent=last&&d===format(addDays(parseISO(last),1),'yyyy-MM-dd');consecutive=adjacent?consecutive+1:1;intersectsWeek=Boolean(adjacent&&intersectsWeek)||dates.includes(d);if(consecutive>maxStreak&&intersectsWeek)issues.push(`${e.display_name}: sequência superior a ${maxStreak} dias consecutivos.`);last=d;}
   const off=dates.map((d,i)=>!isPlanningDate(d,c.planningStart)||days.has(d)||vacationOnDate(c.vacations||[],e.id,d)||approvedFullDayOff(c,e.id,d)?-1:i).filter(i=>i>=0);const p=c.answers.preferences[e.id];const requested=p&&(!p.start||(!p.end?false:p.start<=(dates[6]||monday)&&p.end>=(dates[0]||monday)))?p.days.filter(day=>isPlanningDate(dates[day]||monday,c.planningStart)):[];preferences.push({employee_id:e.id,requested,off,met:!requested.length||(p?.mode==='pair'?requested.every(d=>off.includes(d)):requested.some(d=>off.includes(d)))});
+  for(const date of dates.filter(d=>isPlanningDate(d,c.planningStart))){
+   const requiredShifts=specialWorkShiftIds(c.answers,date,e.id);
+   if(requiredShifts&&!rows.some(r=>r.date===date&&requiredShifts.includes(r.shift_id)))issues.push(`${e.display_name}: turno obrigatório de ${date} não atendido.`);
+  }
   if(fixedRestDays(c.answers,e.id).some(d=>days.has(dates[d]||'')))issues.push(`${e.display_name}: folga fixa aprovada não respeitada.`);
   // Require at least one configured continuous weekly rest inside/between the local week boundaries.
-  const restRows=isPartialLaunchWeek(dates,c.planningStart)?[...rows,...existingWeek.filter(s=>!isPlanningDate(formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd'),c.planningStart))].sort((a,b)=>a.starts_at.localeCompare(b.starts_at)):rows;const first=restRows.at(0),lastRow=restRows.at(-1);const boundary=fromZonedTime(`${monday}T00:00:00`,c.timezone).getTime();const end=fromZonedTime(`${format(addDays(parseISO(monday),7),'yyyy-MM-dd')}T00:00:00`,c.timezone).getTime();const gaps=[first?(Date.parse(first.starts_at)-boundary)/60000:10080,...restRows.slice(1).map((a,i)=>{const prev=restRows[i];return prev?(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000:0;}),lastRow?(end-Date.parse(lastRow.ends_at))/60000:10080];if(Math.max(...gaps)<c.rules.weeklyRest)issues.push(`${e.display_name}: repouso semanal contínuo insuficiente.`);
+  const boundary=+fromZonedTime(`${monday}T00:00:00`,c.timezone);
+  const end=+fromZonedTime(`${format(addDays(parseISO(monday),7),'yyyy-MM-dd')}T00:00:00`,c.timezone);
+  // Include overnight shifts crossing either boundary; do not count their
+  // working minutes as uninterrupted rest just because the start date is outside.
+  let cursor=boundary,maxGap=0;
+  for(const row of history){
+   const start=Math.max(boundary,Date.parse(row.starts_at)),finish=Math.min(end,Date.parse(row.ends_at));
+   if(finish<=start)continue;
+   maxGap=Math.max(maxGap,start-cursor);cursor=Math.max(cursor,finish);
+  }
+  maxGap=Math.max(maxGap,end-cursor);
+  if(maxGap/60000<c.rules.weeklyRest)issues.push(`${e.display_name}: repouso semanal contínuo insuficiente.`);
   if(c.rules.restDay==='sabado_domingo'&&(days.has(dates[5]||'')||days.has(dates[6]||'')))issues.push(`${e.display_name}: folgas configuradas para sábado e domingo.`);if(c.rules.restDay==='domingo'&&days.has(dates[6]||''))issues.push(`${e.display_name}: repouso de domingo configurado.`);if(c.rules.restDay==='segunda'&&days.has(dates[0]||''))issues.push(`${e.display_name}: repouso de segunda configurado.`);
  }
  const ruleFindings=unitRuleFindings(assignments,dates,c.answers.unit_rules,new Map(employees.map(e=>[e.id,e.display_name])),c.timezone,c.answers.operating_days.filter(day=>isPlanningDate(dates[day]||monday,c.planningStart)),configuredHolidayDates(c,dates.filter(date=>isPlanningDate(date,c.planningStart))));issues.push(...ruleFindings.filter(f=>f.severity==='block').map(f=>f.message));const warnings=ruleFindings.filter(f=>f.severity!=='block');

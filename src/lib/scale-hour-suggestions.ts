@@ -1,5 +1,5 @@
 import { addDays, format, parseISO, startOfWeek } from 'date-fns';
-import { analyzePlan, assignmentAllowed, configuredHolidayDates, employeeEffectiveLimits, makeAssignment, netMinutes, publicationPauseInsufficient, weekDates, type PlanAssignment, type PlanningContext } from './scale-planning';
+import { analyzePlan, assignmentAllowed, configuredHolidayDates, employeeEffectiveLimits, makeAssignment, netMinutes, offDayRestMinutes, publicationPauseInsufficient, weekDates, type PlanAssignment, type PlanningContext } from './scale-planning';
 import { formatTimeMinutes, parseTimeMinutes, resolveSectorOperatingSchedule, shiftFitsDayOperatingHours } from './scale-operating-engine';
 import { shiftMinutes, shiftDurationDetails, type SetupAnswers } from './scale-setup';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
@@ -115,9 +115,10 @@ export function suggestShiftHourExtensions(c:PlanningContext, assignments:PlanAs
             const oldPrev=oldRows.find(r=>r.date===prev.date&&r.shift_id===prev.shift_id);
             const oldNext=oldRows.find(r=>r.date===a.date&&r.shift_id===a.shift_id);
             const oldGap=oldPrev&&oldNext?(Date.parse(oldNext.starts_at)-Date.parse(oldPrev.ends_at))/60000:Infinity;
-            const limit=employeeEffectiveLimits(e.id,weekDates(weekOf(a.date)),ctx).minRestMinutes;
+            const limits=employeeEffectiveLimits(e.id,weekDates(weekOf(a.date)),ctx);
+            const limit=limits.minRestMinutes;
             const days=(Date.parse(a.date+'T12:00:00Z')-Date.parse(prev.date+'T12:00:00Z'))/86400000;
-            const needed=days>=2?Math.max(limit,2100):limit;
+            const needed=days>=2?offDayRestMinutes(ctx,e.id,limits):limit;
             return gap>=needed||gap>=oldGap;
           });
         });
@@ -248,7 +249,7 @@ export function simulateCollectiveCompensation(c:PlanningContext,assignments:Pla
         const prev=history[i-1]!,next=history[i]!;
         if(!wd.includes(prev.date)&&!wd.includes(next.date))continue;
         const distance=Math.abs(Date.parse(next.date+'T12:00:00Z')-Date.parse(prev.date+'T12:00:00Z'))/86400000;
-        if((Date.parse(next.starts_at)-Date.parse(prev.ends_at))/60000<(distance>=2?Math.max(2100,limits.minRestMinutes):limits.minRestMinutes))return false;
+        if((Date.parse(next.starts_at)-Date.parse(prev.ends_at))/60000<(distance>=2?offDayRestMinutes(c,e.id,limits):limits.minRestMinutes))return false;
       }
       const boundary=+fromZonedTime(week+'T00:00:00',c.timezone);
       const endBoundary=+fromZonedTime(format(addDays(parseISO(week),7),'yyyy-MM-dd')+'T00:00:00',c.timezone);

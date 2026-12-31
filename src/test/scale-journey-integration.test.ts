@@ -173,3 +173,21 @@ describe('Jornada 5x2: API real com persistência simulada',()=>{
   expect(adminRpc).toHaveBeenCalledTimes(1);
  });
 });
+
+
+it('rejeita referências de outra unidade inclusive ao salvar rascunho',async()=>{
+ adminRpc.mockReset();
+ const {request,state}=fixture();
+ const foreign='77777777-7777-4777-8777-777777777777';
+ const generated=await request('generate');
+ const {data}=await generated.json();
+ const rows=data.summary.assignments as PlanAssignment[];
+ const payload={setup_version:3,assignments:[{...rows[0]!,employee_id:foreign},...rows.slice(1)]};
+ expect((await request('save',payload)).status).toBe(400);
+ expect((await request('publish',payload)).status).toBe(400);
+ expect(adminRpc).not.toHaveBeenCalled();
+ state['scale_setup_configs']={status:'completed',version:3,answers:{...answers,unit_rules:{sex:{[foreign]:'F'}}}};
+ const res=await request('generate');
+ expect(res.status).toBe(400);
+ expect((await res.json()).error).toContain('não pertencem à unidade');
+});

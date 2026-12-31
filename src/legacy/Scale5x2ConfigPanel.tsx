@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import {
   calculateAuditableShift,
   computeDailyReference,
-  createDefaultScale5x2Config,
+  createUnitScale5x2Config,
   formatMinutesHM,
   formatReducedHourSeconds,
   validateScale5x2Config,
@@ -51,10 +51,13 @@ function StatusBadge({ status }: { status: ConfirmationStatus }) {
 export interface Scale5x2ConfigPanelProps {
   value: Scale5x2Config | undefined;
   onChange: (next: Scale5x2Config) => void;
+  weeklyMinutes?:number;
+  dailyMinutes?:number;
+  minRestHours?:number;
 }
 
-export default function Scale5x2ConfigPanel({ value, onChange }: Scale5x2ConfigPanelProps) {
-  const cfg = value ?? createDefaultScale5x2Config();
+export default function Scale5x2ConfigPanel({ value, onChange, weeklyMinutes, dailyMinutes, minRestHours }: Scale5x2ConfigPanelProps) {
+  const cfg = value ?? createUnitScale5x2Config(weeklyMinutes,dailyMinutes,minRestHours);
   const isSavedOnUnit = Boolean(value);
 
   const patch = (next: Partial<Scale5x2Config>) => onChange({ ...cfg, ...next });
@@ -156,7 +159,7 @@ export default function Scale5x2ConfigPanel({ value, onChange }: Scale5x2ConfigP
         <div className="flex flex-wrap items-center justify-between gap-2">
           <legend className="text-sm font-semibold">1. Jornada 5x2 e distribuição</legend>
           <div className="flex gap-1.5">
-            <StatusBadge status="confirmado_contadora" />
+            <StatusBadge status={cfg.portaria_enabled?"confirmado_contadora":"configuravel"} />
             <StatusBadge status="configuravel" />
           </div>
         </div>
@@ -295,7 +298,7 @@ export default function Scale5x2ConfigPanel({ value, onChange }: Scale5x2ConfigP
         <div className="flex flex-wrap items-center justify-between gap-2">
           <legend className="text-sm font-semibold">2. Adicional noturno e hora reduzida</legend>
           <div className="flex gap-1.5">
-            <StatusBadge status="confirmado_contadora" />
+            <StatusBadge status={cfg.portaria_enabled?"confirmado_contadora":"configuravel"} />
             {cfg.night_additional.dsr_reflex_policy === "pendente_confirmacao" && (
               <StatusBadge status="pendente_confirmacao" />
             )}
@@ -505,6 +508,11 @@ export default function Scale5x2ConfigPanel({ value, onChange }: Scale5x2ConfigP
         </p>
       </fieldset>
 
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <input type="checkbox" checked={cfg.portaria_enabled} onChange={e=>patch({portaria_enabled:e.target.checked})} />
+        Configurar regras específicas de portaria nesta unidade
+      </label>
+      {cfg.portaria_enabled && <>
       {/* 5. Turno da portaria 18h às 05h */}
       <fieldset className="space-y-2 border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -720,6 +728,8 @@ export default function Scale5x2ConfigPanel({ value, onChange }: Scale5x2ConfigP
         )}
       </fieldset>
 
+      </>}
+
       {/* 7. Vigência */}
       <fieldset className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -814,3 +824,4 @@ export default function Scale5x2ConfigPanel({ value, onChange }: Scale5x2ConfigP
     </section>
   );
 }
+

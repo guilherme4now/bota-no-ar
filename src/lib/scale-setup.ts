@@ -141,6 +141,19 @@ export const setupAnswersSchema = z.object({
  }).default({}),
 });
 export type SetupAnswers = z.infer<typeof setupAnswersSchema>;
+/** All employee references in a setup, not only the selected team. */
+export function scaleSetupEmployeeIds(a: SetupAnswers): string[] {
+ const rules=a.unit_rules;
+ return [...new Set([
+  ...a.employee_ids, ...Object.keys(a.preferences), ...Object.keys(a.employee_shifts),
+  ...Object.keys(a.employees_config), ...Object.keys(a.fixed_rest_days),
+  ...Object.keys(rules.preferred_off_days), ...Object.keys(rules.sex),
+  ...rules.never_off_together.flatMap(g=>g.employee_ids),
+  ...rules.min_present.flatMap(g=>g.employee_ids),
+  ...rules.cover_for.flatMap(g=>g.employee_ids),
+  ...a.special_dates.flatMap(d=>(d.employee_overrides??[]).map(o=>o.employee_id)),
+ ])];
+}
 /** Preset replacement is destructive even before employees have been linked. */
 export function hasConfiguredScaleOperation(a: SetupAnswers): boolean {
  return Boolean(a.sectors.length || a.jobs.length || a.shifts.length || a.coverage.length ||

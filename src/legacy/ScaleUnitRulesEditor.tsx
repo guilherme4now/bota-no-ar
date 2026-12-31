@@ -74,6 +74,9 @@ export default function ScaleUnitRulesEditor({ answers: a, employees, onChange }
 
       <Scale5x2ConfigPanel
         value={rules.scale_5x2}
+        weeklyMinutes={a.weekly_minutes}
+        dailyMinutes={a.daily_minutes}
+        minRestHours={rules.min_interjourney_hours ?? a.union_cct.min_interjourney_hours}
         onChange={(next5x2) => save({ scale_5x2: next5x2 })}
       />
 

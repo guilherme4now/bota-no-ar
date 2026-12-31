@@ -15,3 +15,15 @@ describe('Dated coverage and closures',()=>{
  it('rejects duplicate dates',()=>{const r={date:'2027-04-07',name:'Evento',closed:true,coverage:[]};expect(specialDatesSchema.safeParse([r,r]).success).toBe(false);});
  it('requires coverage for every shift when open',()=>{const c=context();c.answers.special_dates=[{date:'2027-04-07',name:'Evento',closed:false,coverage:[]}];expect(specialDateIssues(c.answers)).toEqual(['2027-04-07: defina a cobertura de todos os turnos.']);});
 });
+
+it('não ignora a obrigação de trabalhar em turno vinculado numa data especial',()=>{
+ const c=context();
+ c.answers.special_dates=[{date:'2027-04-07',name:'Evento',closed:false,coverage:[{shift_id:shift,minimum:0,ideal:0}],employee_overrides:[{employee_id:employee,mode:'work',start:'08:00',end:'17:00',pause:60}]}];
+ const r=generatePlan('2027-04-05',c);
+ expect(r.assignments.some(a=>a.date==='2027-04-07'&&a.shift_id===shift)).toBe(true);
+ expect(analyzePlan(r.assignments.filter(a=>a.date!=='2027-04-07'),'2027-04-05',c).issues).toContain('Aline: turno obrigatório de 2027-04-07 não atendido.');
+ c.answers.special_dates[0]!.employee_overrides![0]!.start='09:30';
+ expect(()=>generatePlan('2027-04-05',c)).toThrow('turno cadastrado');
+ // An outdated special-date reference must not block an unrelated week.
+ expect(generatePlan('2027-04-19',c).issues).toEqual([]);
+});

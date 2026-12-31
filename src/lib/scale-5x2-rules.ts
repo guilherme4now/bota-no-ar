@@ -87,6 +87,8 @@ export const SCALE_5X2_DEFAULTS = {
 } as const;
 
 export const scale5x2ConfigSchema = z.object({
+  // Legacy configurations retain their explicit portaria section; new unit configurations opt in.
+  portaria_enabled: z.boolean().default(true),
   journey: z
     .object({
       workdays_per_week: z.number().int().min(1).max(6).default(SCALE_5X2_DEFAULTS.workdaysPerWeek),
@@ -204,6 +206,17 @@ export function createDefaultScale5x2Config(): Scale5x2Config {
   return scale5x2ConfigSchema.parse({});
 }
 
+/** Blank unit-specific parameters: a case study is not a default for every company. */
+export function createUnitScale5x2Config(weeklyMinutes=2520,dailyMinutes=504,minRestHours=11):Scale5x2Config {
+ return scale5x2ConfigSchema.parse({
+  portaria_enabled:false,
+  journey:{weekly_reference_minutes:weeklyMinutes,daily_reference_minutes:dailyMinutes},
+  interjourney:{min_hours:minRestHours,source_note:'Parâmetro desta unidade; revise a convenção e as regras aplicáveis.'},
+  sunday_work:{men_max_worked_per_month:5,cct_validation_note:'Nenhum limite coletivo específico informado. Configure conforme a CCT desta unidade.'},
+  night_additional:{dsr_reflex_note:'Confirme o tratamento do adicional noturno com o RH ou a contabilidade desta unidade.'},
+  portaria_coverage:{daytime_unmanned_enabled:false,daytime_support_note:'',dawn_gap_note:'Confirme se esta faixa necessita de cobertura nesta unidade.'},
+ });
+}
 export interface Scale5x2ParameterMeta {
   key: string;
   title: string;
@@ -421,6 +434,7 @@ export function validateScale5x2Config(config: Scale5x2Config): Scale5x2Validati
     }
   }
 
+  if(config.portaria_enabled){
   const portStart = parseHHMM(portaria_night_shift.start);
   const portEnd = parseHHMM(portaria_night_shift.end);
   if (!Number.isFinite(portStart) || !Number.isFinite(portEnd) || portStart === portEnd) {
@@ -446,6 +460,8 @@ export function validateScale5x2Config(config: Scale5x2Config): Scale5x2Validati
     }
   }
 
+  }
+
   if (night_additional.dsr_reflex_policy === "pendente_confirmacao") {
     issues.push({
       field: "night_additional.dsr_reflex_policy",
@@ -455,7 +471,7 @@ export function validateScale5x2Config(config: Scale5x2Config): Scale5x2Validati
     });
   }
 
-  if (portaria_night_shift.excess_treatment === "pendente_definicao") {
+  if (config.portaria_enabled && portaria_night_shift.excess_treatment === "pendente_definicao") {
     issues.push({
       field: "portaria_night_shift.excess_treatment",
       severity: "pending",
@@ -464,7 +480,7 @@ export function validateScale5x2Config(config: Scale5x2Config): Scale5x2Validati
     });
   }
 
-  if (portaria_coverage.dawn_gap_status === "pendente_confirmacao") {
+  if (config.portaria_enabled && portaria_coverage.dawn_gap_status === "pendente_confirmacao") {
     issues.push({
       field: "portaria_coverage.dawn_gap_status",
       severity: "pending",
@@ -831,11 +847,11 @@ export function evaluateMonthlySundaysMen(
  */
 export function buildScale5x2ParameterCatalog(config: Scale5x2Config): Scale5x2ParameterMeta[] {
   const daily = computeDailyReference(config);
-  return [
+  const catalog:Scale5x2ParameterMeta[] = [
     {
       key: "journey",
       title: "Jornada 5x2 e distribuição",
-      status: "confirmado_contadora",
+      status: config.portaria_enabled?"confirmado_contadora":"configuravel",
       valueSummary: `${daily.workdaysPerWeek}x${daily.offDaysPerWeek} · ${formatMinutesHM(daily.weeklyMinutes)}/sem · ${formatMinutesHM(daily.effectiveDailyMinutes)}/dia (${config.journey.distribution_mode})`,
       note: daily.formula,
     },
@@ -900,7 +916,7 @@ export function buildScale5x2ParameterCatalog(config: Scale5x2Config): Scale5x2P
     },
     {
       key: "effective_period",
-      title: "Vigência da jornada de 42h",
+      title: `Vigência da jornada de ${formatMinutesHM(daily.weeklyMinutes)}`,
       status:
         config.effective_period.status === "pendente_confirmacao"
           ? "pendente_confirmacao"
@@ -913,6 +929,7 @@ export function buildScale5x2ParameterCatalog(config: Scale5x2Config): Scale5x2P
           : undefined,
     },
   ];
+  return config.portaria_enabled ? catalog : catalog.filter(item=>!item.key.startsWith("portaria_"));
 }
 
 /**
@@ -940,7 +957,7 @@ export function auditScale5x2Schedule(
     },
     config,
   );
-  for (const p of portariaShiftAudit.pendingDecisions) pendingDecisions.add(p);
+  if(config.portaria_enabled)for (const p of portariaShiftAudit.pendingDecisions) pendingDecisions.add(p);
 
   // 2. Auditoria turno a turno dos lançamentos da escala
   const shiftAudits: Array<
@@ -1088,7 +1105,7 @@ export function auditScale5x2Schedule(
   }
 
   // 6. Cobertura da portaria (faixa 05h–06h pendente)
-  if (config.portaria_coverage.dawn_gap_status === "pendente_confirmacao") {
+  if (config.portaria_enabled && config.portaria_coverage.dawn_gap_status === "pendente_confirmacao") {
     const msg = `Portaria (${config.portaria_coverage.dawn_gap_start}–${config.portaria_coverage.dawn_gap_end}): faixa apontada como descoberta na imagem de referência e ainda não esclarecida pela contadora.`;
     pendingDecisions.add(msg);
     findings.push({
@@ -1143,3 +1160,4 @@ export function auditScale5x2Schedule(
     parameterCatalog,
   };
 }
+

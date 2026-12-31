@@ -8,6 +8,7 @@ import { handleScalePlanning } from '../shared/scale-planning-api';
 import { handleScaleVacations } from '../shared/scale-vacations-api';
 import { readEmployeeScale } from '../shared/scale-employee-self';
 import { createScaleEmployee } from '../shared/scale-employee-create';
+import { canActForScaleEmployee, isScopedPublishedShift } from '../shared/scale-unit-access';
 import {
   handleReviewPublishedSwap, handleExecutePublishedSwap,
   handleNotifyPublishedScale,
@@ -823,6 +824,11 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     if(needsPeriod||start!==null||end!==null){
       if(!validInstant(start)||!validInstant(end)||Date.parse(end)<=Date.parse(start))return badRequest("Informe início e fim válidos, com fuso horário explícito.");
     }
+    const requestScope={companyId,unitId,employeeId:requesterEmployeeId,userId:context.userId};
+    if(!await canActForScaleEmployee(context.client,requestScope))return response({error:"Colaborador não pertence à unidade ou não está autorizado."},403);
+    if(body.target_shift_id!=null){
+      if(typeof body.target_shift_id!=="string"||!await isScopedPublishedShift(context.client,requestScope,body.target_shift_id))return badRequest("O turno solicitado deve estar publicado e pertencer ao colaborador desta unidade.");
+    }
     const payload = { company_id: companyId, unit_id: unitId, requester_employee_id: requesterEmployeeId, target_shift_id: body.target_shift_id ?? null, request_type: requestType, requested_starts_at: body.requested_starts_at ?? null, requested_ends_at: body.requested_ends_at ?? null, reason: body.reason ?? null };
     const { data, error } = await context.client.from("scale_shift_requests").insert(payload).select("id, company_id, unit_id, requester_employee_id, target_shift_id, request_type, requested_starts_at, requested_ends_at, reason, status, created_at").maybeSingle();
     if (error) throw error;
@@ -1323,7 +1329,11 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
   if (req.method === "GET" && path === "/scale/confirmations") {
     const unitId = url.searchParams.get("unit_id");
     if (!unitId) return badRequest("unit_id is required");
-    const { data, error } = await context.client.from("scale_shift_confirmations").select("id, shift_id, employee_id, response, message, responded_at").eq("unit_id", unitId).order("responded_at", { ascending: false });
+    const {data:unit,error:unitError}=await context.client.from("company_units").select("company_id").eq("id",unitId).maybeSingle();
+    if(unitError||!unit)return response({error:"Unidade indisponível."},404);
+    const access=await context.client.rpc("has_company_access",{p_company_id:unit.company_id,p_unit_id:unitId,p_manager_only:true});
+    if(access.error||access.data!==true)return response({error:"Apenas gestores desta unidade."},403);
+    const { data, error } = await context.client.from("scale_shift_confirmations").select("id, shift_id, employee_id, response, message, responded_at").eq("company_id",unit.company_id).eq("unit_id", unitId).order("responded_at", { ascending: false });
     if (error) throw error;
     return response({ data: data ?? [] });
   }
@@ -1336,6 +1346,8 @@ async function handle(context: RequestContext, req: Request): Promise<Response> 
     const resp = getString(body.response, "response", 15);
     if (!["available","unavailable","swap","talk_manager"].includes(resp)) return badRequest("Invalid response");
     const msg = body.message === undefined ? null : getString(body.message, "message", 500);
+    const confirmationScope={companyId,unitId,employeeId,userId:context.userId};
+    if(!await canActForScaleEmployee(context.client,confirmationScope)||!await isScopedPublishedShift(context.client,confirmationScope,shiftId))return response({error:"Confirmação inválida para o colaborador, turno ou unidade."},403);
     const { data, error } = await context.client.from("scale_shift_confirmations").upsert({ shift_id: shiftId, employee_id: employeeId, company_id: companyId, unit_id: unitId, response: resp, message: msg, responded_at: new Date().toISOString() }, { onConflict: "shift_id,employee_id" }).select("id, shift_id, employee_id, response, message, responded_at").maybeSingle();
     if (error) throw error;
     return response({ data }, 201);

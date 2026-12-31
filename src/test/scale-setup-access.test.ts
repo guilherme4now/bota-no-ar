@@ -10,7 +10,7 @@ describe('Setup authorization and confirmation',()=>{
  });
  it('requires explicit confirmation for a changed rest preference',async()=>{
   let reads=0;
-  const chain={select:()=>chain,eq:()=>chain,maybeSingle:async()=>({data:++reads===1?{id}:{answers:{preferences:{}}}})};
+  const chain={select:()=>chain,eq:()=>chain,is:()=>chain,maybeSingle:async()=>({data:++reads===1?{id}:{answers:{preferences:{}}}})};
   const client={rpc:async()=>({data:true}),from:()=>chain} as unknown as SupabaseClient;
   const res=await handleScaleSetup(new Request('https://app.test/scale/setup',{method:'POST',body:JSON.stringify({company_id:id,unit_id:id,step:10,version:1,answers:{preferences:{[id]:{days:[0,1,2]}}}})}),client);
   expect(res.status).toBe(400);expect((await res.json()).error).toBe('Confirme a preferência antes de salvar.');
@@ -30,6 +30,7 @@ describe('Setup authorization and confirmation',()=>{
    update:()=>chain,
    insert:()=>chain,
    eq:()=>chain,
+   is:()=>chain,
    in:async()=>({data:[{id:empA},{id:empB}],error:null}),
    maybeSingle:async()=>{
     calls++;
@@ -60,4 +61,22 @@ describe('Setup authorization and confirmation',()=>{
   expect(res.status).toBe(200);
   expect((await res.json()).data).toEqual(savedRecord);
  });
+});
+
+
+it('valida também regras auxiliares, folgas, contratos e datas especiais contra a unidade',async()=>{
+ const foreign='22222222-2222-4222-8222-222222222222';
+ const cases=[
+  {employee_shifts:{[foreign]:[]}}, {employees_config:{[foreign]:{}}}, {fixed_rest_days:{[foreign]:[0]}},
+  {unit_rules:{sex:{[foreign]:'F'}}}, {unit_rules:{min_present:[{employee_ids:[foreign],minimum:1}]}},
+  {special_dates:[{date:'2027-01-01',name:'Evento',closed:true,coverage:[],employee_overrides:[{employee_id:foreign,mode:'off'}]}]},
+ ];
+ for(const answers of cases){
+  let reads=0;
+  const chain={select:()=>chain,eq:()=>chain,is:()=>chain,maybeSingle:async()=>({data:++reads===1?{id}:{answers:{preferences:{}}},error:null}),in:async()=>({data:[],error:null})};
+  const client={rpc:async()=>({data:true}),from:()=>chain} as unknown as SupabaseClient;
+  const r=await handleScaleSetup(new Request('https://app.test/scale/setup',{method:'POST',body:JSON.stringify({company_id:id,unit_id:id,step:0,version:1,answers})}),client);
+  expect(r.status).toBe(400);
+  expect((await r.json()).error).toContain('pertencer a esta unidade');
+ }
 });

@@ -36,3 +36,12 @@ describe("Scale5x2ConfigPanel", () => {
     expect(screen.getByText(/Pendências aguardando confirmação da contadora/i)).toBeInTheDocument();
   });
 });
+
+
+it('uma unidade nova não recebe regras da portaria nem troca contrato de 40h ao ativar os parâmetros',()=>{
+ const onChange=vi.fn();
+ render(<Scale5x2ConfigPanel value={undefined} onChange={onChange} weeklyMinutes={2400} dailyMinutes={480} />);
+ expect(screen.queryByLabelText('Intervalo efetivo do turno da portaria em minutos')).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Ativar parâmetros 5x2 nesta unidade'}));
+ expect(onChange).toHaveBeenCalledWith(expect.objectContaining({portaria_enabled:false,journey:expect.objectContaining({weekly_reference_minutes:2400,daily_reference_minutes:480}),interjourney:expect.objectContaining({min_hours:11})}));
+});

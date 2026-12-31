@@ -81,7 +81,7 @@ describe('processScaleAgentActions', () => {
             update: (payload: SavedSetupUpdate) => {
               savedPayloads.push(payload);
               const u = {
-                eq: () => u,
+                eq: () => u, is: () => u, select: () => u, maybeSingle: async () => ({ data: {id:'cfg-1'}, error: null }),
                 then: (resolve: (v: { error: null }) => unknown) => Promise.resolve({ error: null }).then(resolve),
               };
               return u;
@@ -135,7 +135,7 @@ describe('processScaleAgentActions', () => {
             update: (payload: { answers?: Record<string, unknown> }) => {
               savedPayloads.push(payload);
               if (payload.answers) currentAnswers = payload.answers;
-              const u = { eq: () => u, then: (resolve: (v: { error: null }) => unknown) => Promise.resolve({ error: null }).then(resolve) };
+              const u = { eq: () => u, is: () => u, select: () => u, maybeSingle: async () => ({ data: {id:'cfg-1'}, error: null }), then: (resolve: (v: { error: null }) => unknown) => Promise.resolve({ error: null }).then(resolve) };
               return u;
             },
           };

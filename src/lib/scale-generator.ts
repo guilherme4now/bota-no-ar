@@ -6,8 +6,8 @@ import { detectRuleConflicts, diagnoseScaleFeasibility } from './scale-feasibili
 import { buildPeriodDemandSlicesForDay, isShiftOpenOnDay, intervalCoversDatedSlice } from './scale-operating-engine';
 import { fixedRestDays, restConfigurationIssues } from './scale-rest';
 import { detectUnitRuleConflicts, assignmentCovers } from './scale-unit-rules';
-import { closedDate, coverageForDate, specialDateIssues } from './scale-special-dates';
-import { analyzePlan, assignmentAllowed, employeeEffectiveLimits, publicationPauseInsufficient, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
+import { closedDate, coverageForDate, specialDateIssues, specialWorkShiftIds } from './scale-special-dates';
+import { analyzePlan, assignmentAllowed, employeeEffectiveLimits, offDayRestMinutes, publicationPauseInsufficient, completeCoverage, makeAssignment, netMinutes, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from './scale-planning';
 // Only coverage demand can be relaxed for an unpublishable draft; all staffing and
 // scheduling constraints are identical in both modes.
 class InfeasiblePlanError extends Error {}
@@ -42,7 +42,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  const shortagePenalty=2_000_000;
  const dailyShortfalls=new Map<number,{minimum:number;keys:string[]}>();
  if(!completeCoverage(c.answers))throw new Error('Complete a cobertura de todos os dias e turnos.');
- if(specialDateIssues(c.answers).length)throw new Error('Confira a cobertura das datas especiais.');
+ const specialIssues=specialDateIssues(c.answers,dates);if(specialIssues.length)throw new Error(specialIssues.join(' '));
  const sundayMaxWeeks=c.answers.union_cct?.sunday_rotation_max_weeks??3;
  const candidates=new Map<string,PlanAssignment>();
  const shiftById=new Map(c.answers.shifts.map(s=>[s.id,s]));
@@ -84,7 +84,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  for(const e of employees){
   const limits=limitsByEmp.get(e.id)!;const targetWorkdays=limits.requiredWorkdays;const maxWeeklyMinutes=Math.max(0,limits.maxWeeklyMinutes-(limits.historicalWeeklyMinutes??0));
   model.constraints[`week_${e.id}`]=limits.flexibleWorkdays?{max:targetWorkdays}:{equal:targetWorkdays};model.constraints[`hours_${e.id}`]={max:maxWeeklyMinutes};
-  for(const date of dates){model.constraints[`day_${e.id}_${date}`]={max:1};}
+  for(const date of dates){model.constraints[`day_${e.id}_${date}`]=isPlanningDate(date,c.planningStart)&&specialWorkShiftIds(c.answers,date,e.id)?{equal:1}:{max:1};}
   const allowed=c.answers.employee_shifts[e.id];if(!allowed?.length)throw new Error(`Vincule ${e.display_name} a pelo menos um turno.`);
   // Histórico de domingos trabalhados nas semanas anteriores para aplicar rodízio justo (Lei 10.101/00 / CLT Art. 386).
   const workedPriorDates=historicalDatesByEmp.get(e.id)||new Set<string>();
@@ -106,7 +106,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
    if((c.rules.restDay==='sabado_domingo'&&(d===5||d===6))||(c.rules.restDay==='domingo'&&d===6)||(c.rules.restDay==='segunda'&&d===0))continue;
    for(const shift of c.answers.shifts.filter(s=>allowed.includes(s.id))){if(!isShiftOpenOnDay(c.answers,shift,d))continue;const a=makeAssignment(e.id,shift,date,c.timezone);if(!assignmentAllowed(a,employeeContext,limits))continue;
     // Virada de semana (Súmula 110 TST): se trabalhou sábado e folgou domingo, segunda precisa respeitar >= 35h de descanso.
-    if(d===0&&prevSatShifts.length>0&&prevSunShifts.length===0&&prevSatShifts.some(prev=>(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000<2100))continue;
+    if(d===0&&prevSatShifts.length>0&&prevSunShifts.length===0&&prevSatShifts.some(prev=>(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000<offDayRestMinutes(c,e.id,limits)))continue;
     const key=`x_${e.id}_${d}_${shift.id}`;const cov=`c_${d}_${shift.id}`;const pref=c.answers.preferences[e.id];const rank=pref?.days.indexOf(d)??-1;const applicable=!pref?.start||(pref.start<=date&&(!pref.end||pref.end>=date));
     const shiftRank=allowed.indexOf(shift.id);
     const primaryShiftBonus=shiftRank===0?12:Math.max(0,4-shiftRank*2);
@@ -159,7 +159,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
   const gap=(Date.parse(later.starts_at)-Date.parse(earlier.ends_at))/60000;
   if(gap<(restBy.get(earlier.employee_id)??c.rules.rest)){const k=`rest_${pair++}`;model.constraints[k]={max:1};const vi=model.variables[earlierKey],vj=model.variables[laterKey];if(vi)vi[k]=1;if(vj)vj[k]=1;}
   const dayDiff=Math.round((Date.parse(`${later.date}T12:00:00Z`)-Date.parse(`${earlier.date}T12:00:00Z`))/86_400_000);
-  if(dayDiff===2&&gap<2100){
+  if(dayDiff===2&&gap<offDayRestMinutes(c,earlier.employee_id,limitsByEmp.get(earlier.employee_id)!)){
    // x_{d,s1} + x_{d+2,s2} - sum_s x_{d+1,s} <= 1: se folgar no dia intermediário, exige >= 35h (24h DSR + 11h interjornada).
    const midDate=format(addDays(parseISO(earlier.date),1),'yyyy-MM-dd');
    const midKeys=candidatesByEmpDate.get(`${earlier.employee_id}_${midDate}`)||[];
@@ -190,12 +190,28 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
    const tueKeys=candidatesByEmpDate.get(`${e.id}_${tueDate}`)||[];
    for(const tk of tueKeys){
     const ta=candidates.get(tk);if(!ta)continue;
-    if(prevSun.some(ps=>(Date.parse(ta.starts_at)-Date.parse(ps.ends_at))/60000<2100)){
+    if(prevSun.some(ps=>(Date.parse(ta.starts_at)-Date.parse(ps.ends_at))/60000<offDayRestMinutes(c,e.id,limitsByEmp.get(e.id)!))){
      const k=`dsr35_cross_${dsrPair++}`;model.constraints[k]={max:0};
      const vt=model.variables[tk];if(vt)vt[k]=1;
      for(const mk of monKeys){const vm=model.variables[mk];if(vm)vm[k]=-1;}
     }
    }
+  }
+ }
+ // Future published shifts also constrain the last proposed days, so the solver
+ // can choose another valid shift instead of returning a proposal rejected by review.
+ for(const e of employees){
+  const requiredRest=offDayRestMinutes(c,e.id,limitsByEmp.get(e.id)!);
+  const future=(existingByEmp.get(e.id)||[]).filter(s=>formatInTimeZone(s.starts_at,c.timezone,'yyyy-MM-dd')>dates[6]!);
+  for(const [key,a] of entriesByEmp.get(e.id)||[])for(const next of future){
+   const nextDate=formatInTimeZone(next.starts_at,c.timezone,'yyyy-MM-dd');
+   const dayDiff=Math.round((Date.parse(nextDate+'T12:00:00Z')-Date.parse(a.date+'T12:00:00Z'))/86400000);
+   if(dayDiff!==2||(Date.parse(next.starts_at)-Date.parse(a.ends_at))/60000>=requiredRest)continue;
+   const middle=format(addDays(parseISO(a.date),1),'yyyy-MM-dd');
+   if(historicalDatesByEmp.get(e.id)?.has(middle))continue;
+   const k=`dsr_future_${dsrPair++}`;model.constraints[k]={max:0};
+   model.variables[key]![k]=1;
+   for(const mid of candidatesByEmpDate.get(`${e.id}_${middle}`)||[])model.variables[mid]![k]=-1;
   }
  }
  // Rolling six-day windows (or seven-day for 6x1 alternating week), including known adjacent shifts.
@@ -214,3 +230,4 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  if(!allowCoverageShortfall&&summary.issues.length)throw new InfeasiblePlanError(`Não foi possível gerar uma escala válida: ${summary.issues.join(' ')}`);
  return summary;
 }
+

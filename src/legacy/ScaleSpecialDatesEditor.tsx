@@ -37,7 +37,7 @@ export default function ScaleSpecialDatesEditor({
   function updateEmployeeOverride(
     dateIndex: number,
     employeeId: string,
-    patch: Partial<{ mode: 'default' | 'work' | 'off'; start: string; end: string; pause: number; compensatory_off: boolean }>,
+    patch: Partial<{ mode: 'default' | 'work' | 'off'; start: string | undefined; end: string | undefined; pause: number | undefined; compensatory_off: boolean }>,
   ) {
     const row = rows[dateIndex];
     if (!row) return;
@@ -179,23 +179,20 @@ export default function ScaleSpecialDatesEditor({
                           onChange={(e) => updateEmployeeOverride(index, emp.id, { mode: e.target.value as 'default' | 'work' | 'off' })}
                         >
                           <option value="default">Regra padrão</option>
-                          <option value="work">Trabalha (horário próprio)</option>
+                          <option value="work">Trabalha (turno cadastrado)</option>
                           <option value="off">Folga garantida</option>
                         </select>
                         {mode === 'work' ? (
                           <>
-                            <input
-                              type="time"
-                              aria-label={`Entrada ${emp.display_name}`}
-                              value={ov?.start || '09:00'}
-                              onChange={(e) => updateEmployeeOverride(index, emp.id, { start: e.target.value })}
-                            />
-                            <input
-                              type="time"
-                              aria-label={`Saída ${emp.display_name}`}
-                              value={ov?.end || '15:00'}
-                              onChange={(e) => updateEmployeeOverride(index, emp.id, { end: e.target.value })}
-                            />
+                            <select className="sm:col-span-2" aria-label={`Turno de ${emp.display_name} nesta data`}
+                              value={answers.shifts.find(s=>answers.employee_shifts[emp.id]?.includes(s.id)&&s.start===ov?.start&&s.end===ov?.end&&s.pause===ov?.pause)?.id??''}
+                              onChange={e=>{
+                                const shift=answers.shifts.find(s=>s.id===e.target.value);
+                                updateEmployeeOverride(index,emp.id,{start:shift?.start,end:shift?.end,pause:shift?.pause});
+                              }}>
+                              <option value="">Qualquer turno vinculado</option>
+                              {answers.shifts.filter(s=>answers.employee_shifts[emp.id]?.includes(s.id)).map(s=><option key={s.id} value={s.id}>{s.name} · {s.start}–{s.end} · {s.pause} min</option>)}
+                            </select>
                             <label className="flex items-center gap-1.5">
                               <input
                                 type="checkbox"
@@ -280,3 +277,4 @@ export default function ScaleSpecialDatesEditor({
     </div>
   );
 }
+

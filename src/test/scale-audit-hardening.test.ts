@@ -75,3 +75,16 @@ it('respeita a proibição configurada de trabalho em feriado na virada da meia-
  c.answers.unit_rules=setupAnswersSchema.parse({unit_rules:{holiday_policy:'proibido'}}).unit_rules;
  expect(assignmentAllowed(makeAssignment(emp,shift,'2026-12-24',timezone),c)).toBe(false);
 });
+
+
+it('usa a regra de descanso mais restritiva e soma 24h ao descanso após folga em 5x2',()=>{
+ const c=context();
+ c.answers.unit_rules=setupAnswersSchema.parse({unit_rules:{min_interjourney_hours:12}}).unit_rules;
+ const early={...shift,start:'07:00',end:'15:00'};
+ const late={...shift,start:'11:30',end:'19:30'};
+ // 35h30: suficiente para a referência antiga, mas não quando o descanso entre jornadas é 12h.
+ c.existing=[{...makeAssignment(emp,late,'2026-12-19',timezone),status:'published'}];
+ c.answers.shifts=[early];
+ const row=makeAssignment(emp,early,'2026-12-21',timezone);
+ expect(analyzePlan([row],'2026-12-21',c).issues.some(issue=>issue.includes('36h após folga'))).toBe(true);
+});
