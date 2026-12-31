@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { apiFetch } from './lib/api';
 import { CRM_STAGES, extractCrmMeta, getEmployeeLifecycleStatus } from './lib/scaleCrm';
 import ScaleCrmEditor, { type CrmContact } from './ScaleCrmEditor';
+import type { SetupConfig } from '@/lib/scale-setup';
 import { ScaleSmartImport } from './ScaleSmartImport';
 import PlatformWhatsAppTab from './PlatformWhatsAppTab';
 
@@ -34,6 +35,7 @@ export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmT
       queryClient.invalidateQueries({ queryKey }),
       queryClient.invalidateQueries({ queryKey: ['scale-setup', companyId, unitId] }),
       queryClient.invalidateQueries({ queryKey: ['scale-planning', companyId, unitId] }),
+      queryClient.invalidateQueries({ queryKey: ['scale-setup-team', companyId, unitId] }),
     ]);
   };
 
@@ -48,6 +50,18 @@ export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmT
     },
   });
 
+  const { data: setup } = useQuery<SetupConfig | null>({
+    queryKey: ['scale-setup', companyId, unitId],
+    staleTime: 15000,
+    retry: false,
+    queryFn: async () => {
+      const res = await apiFetch(`/scale/setup?company_id=${companyId}&unit_id=${unitId}`);
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || 'Não foi possível consultar a configuração.');
+      return body.data;
+    },
+  });
+
   const save = useMutation({
     mutationFn: async (values: Record<string, unknown>) => {
       const res = await apiFetch('/scale/crm', { method: 'POST', body: JSON.stringify({ ...values, company_id: companyId, unit_id: unitId }) });
@@ -55,10 +69,12 @@ export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmT
       if (!res.ok) throw new Error(body.error || 'Não foi possível salvar.');
       return { values, body };
     },
-    onSuccess: async ({ values }) => {
+    onSuccess: async ({ values, body }) => {
       await invalidateScaleQueries();
       setEditor(null);
-      if (values['regime_scope'] === 'review_unapproved') {
+      if (body.warning) {
+        setFeedback({ type: 'error', text: body.warning });
+      } else if (values['regime_scope'] === 'review_unapproved') {
         setFeedback({
           type: 'success',
           text: 'Ficha e jornada atualizadas! As novas escalas já usarão a jornada atualizada. Revise eventuais rascunhos futuros ainda não aprovados na aba Planejar Escala.',
@@ -292,7 +308,7 @@ export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmT
       </div>
     )}
 
-    {editor && <ScaleCrmEditor contact={editor.contact} saving={save.isPending} unitSectors={allSectors} onClose={() => setEditor(null)} onSave={async (values) => { await save.mutateAsync(values); }} />}
+    {editor && <ScaleCrmEditor contact={editor.contact} saving={save.isPending} unitSectors={setup?.answers.sectors} unitJobs={setup?.answers.jobs} segment={setup?.answers.segment} defaultRegime={editor.contact ? setup?.answers.employees_config?.[editor.contact.id]?.regime : undefined} configuredSector={editor.contact ? setup?.answers.employees_config?.[editor.contact.id]?.sector : undefined} configuredSex={editor.contact ? setup?.answers.unit_rules?.sex?.[editor.contact.id] : undefined} onClose={() => setEditor(null)} onSave={async (values) => { await save.mutateAsync(values); }} />}
     <ScaleSmartImport open={showImport} onOpenChange={setShowImport} companyId={companyId} unitId={unitId} existingContacts={data} onImported={() => void invalidateScaleQueries()} />
   </section>;
 }

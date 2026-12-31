@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import ScaleJourneySteps from './ScaleJourneySteps';
 import { Button } from '@/components/ui/button';
+import { getSegmentPreset } from '@/lib/scale-segments';
 import { CRM_STAGES, extractCrmMeta, normalizeEmployeePhone } from './lib/scaleCrm';
 
 export const SCALE_REGIMES = {
@@ -18,18 +19,6 @@ export const SCALE_REGIMES = {
   'custom': 'Personalizada',
 } as const;
 
-export const COMMON_SECTORS = [
-  'Cozinha',
-  'Balcão / Atendimento',
-  'Salão',
-  'Caixa',
-  'Produção / Pães',
-  'Reposição / Estoque',
-  'Farmácia / CRF',
-  'Limpeza / Apoio',
-  'Geral',
-] as const;
-
 export interface CrmContact {
   id: string;
   display_name: string;
@@ -41,21 +30,29 @@ export interface CrmContact {
 export interface ScaleCrmEditorProps {
   contact: CrmContact | null;
   saving: boolean;
-  unitSectors?: string[];
-  defaultRegime?: string;
+  unitSectors?: string[] | undefined;
+  defaultRegime?: string | undefined;
+  segment?: string | undefined;
+  configuredSex?: string | undefined;
+  configuredSector?: string | undefined;
+  unitJobs?: string[] | undefined;
   onClose: () => void;
   onSave: (data: Record<string, unknown>) => Promise<void>;
 }
 
-export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRegime, onClose, onSave }: ScaleCrmEditorProps) {
+export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRegime, segment, configuredSex, configuredSector, unitJobs, onClose, onSave }: ScaleCrmEditorProps) {
   const record = contact?.scale_crm_records?.[0];
   const meta = extractCrmMeta(record?.notes || '');
   const initialRegime = meta.regime || defaultRegime || '5x2_8h24';
+  const preset = getSegmentPreset(segment || 'geral');
+  const configuredSectors = (unitSectors || []).filter(Boolean);
   const sectorOptions = Array.from(
     new Set([
-      ...(unitSectors || []).filter(Boolean),
+      ...configuredSectors,
+      ...(configuredSector ? [configuredSector] : []),
       ...(meta.sector ? [meta.sector] : []),
-      ...COMMON_SECTORS,
+      ...(configuredSectors.length ? [] : preset.sectors),
+      'Geral',
     ]),
   );
 
@@ -69,17 +66,17 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
     phone: contact?.phone || '',
     job_title: contact?.job_title || '',
     stage: record?.stage || (contact?.active === false ? 'inactive' : 'active'),
-    sector: meta.sector || unitSectors?.[0] || 'Geral',
+    sector: meta.sector || configuredSector || configuredSectors[0] || 'Geral',
     regime: initialRegime,
-    sex: meta.sex || '',
+    sex: meta.sexRecorded ? meta.sex : configuredSex || '',
     notes: meta.cleanNotes || '',
-    follow_up_at: record?.follow_up_at || '',
+    follow_up_at: record?.follow_up_at?.slice(0, 10) || '',
   });
   const [regimeScope, setRegimeScope] = useState<'new_only' | 'review_unapproved'>('new_only');
   const [step, setStep] = useState(0);
   const confirming = step === 2;
   const [error, setError] = useState('');
-  const update = (field: string, value: string) => { setForm({ ...form, [field]: value }); setError(''); };
+  const update = (field: string, value: string) => { setForm(previous => ({ ...previous, [field]: value })); setError(''); };
   const regimeChanged = Boolean(contact) && form.regime !== initialRegime;
 
   async function submit() {
@@ -93,9 +90,10 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
       const combinedNotes = [
         `[Setor: ${form.sector || 'Geral'}]`,
         `[Escala: ${form.regime || '5x2_8h24'}]`,
-        form.sex ? `[Sexo: ${form.sex}]` : '',
+        `[Sexo: ${form.sex || 'N'}]`,
         form.notes.trim(),
       ].filter(Boolean).join(' ');
+      if (combinedNotes.length > 4000) throw new Error('Reduza as observações: o limite da ficha é de 4.000 caracteres, incluindo setor e jornada.');
 
       await onSave({
         ...form,
@@ -120,7 +118,7 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
       <label>Nome<input required maxLength={160} placeholder="Ex: Aline Silva" value={form.display_name} onChange={(e) => update('display_name', e.target.value)} /></label>
 
 
-      <label>Cargo<input maxLength={160} placeholder="Ex: Atendente" value={form.job_title} onChange={e => update('job_title', e.target.value)} /></label>
+      <label>Cargo<input list="crm-job-options" maxLength={160} placeholder="Selecione ou digite um cargo" value={form.job_title} onChange={e => update('job_title', e.target.value)} /><datalist id="crm-job-options">{Array.from(new Set([...(unitJobs || []), ...preset.jobs])).map(job => <option key={job} value={job} />)}</datalist></label>
       <label>WhatsApp <span className="text-muted-foreground font-normal">(opcional)</span><input type="tel" placeholder="55 11 99999-9999" value={form.phone} onChange={e => update('phone', e.target.value)} /></label>
       </>}
       {step === 1 && <>
@@ -200,7 +198,7 @@ export default function ScaleCrmEditor({ contact, saving, unitSectors, defaultRe
       </>}
       {confirming && <div role="status" className="border border-border rounded-md p-3">
         <strong>Confirmar cadastro do colaborador</strong>
-        <p>{form.display_name} · Setor: <strong>{form.sector}</strong> · {SCALE_REGIMES[form.regime as keyof typeof SCALE_REGIMES]}{form.sex === 'F' ? ' · Domingo 1×1 (CLT Art. 386)' : ''}</p>
+        <p>{form.display_name} · Setor: <strong>{form.sector}</strong> · {SCALE_REGIMES[form.regime as keyof typeof SCALE_REGIMES]}{form.sex === 'F' ? ' · Feminino · Domingo 1×1' : form.sex === 'M' ? ' · Masculino' : ' · Sexo não informado'}</p>
         <p>{form.job_title || 'Sem cargo'} · {form.phone || 'Sem WhatsApp'} · {CRM_STAGES[form.stage as keyof typeof CRM_STAGES]}{form.follow_up_at ? ` · Acompanhamento: ${form.follow_up_at}` : ''}</p>
       </div>}
 

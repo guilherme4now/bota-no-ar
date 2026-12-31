@@ -264,6 +264,44 @@ export function swapCellAssignments(
   return next;
 }
 
+/** Move a day off within its own week, preserving the number of working days.
+ * Reject newly introduced scheduling violations, but surface coverage changes
+ * so the manager can choose whether to retain the draft and arrange coverage.
+ */
+export function moveEmployeeDayOff(
+  rows: PlanAssignment[], employeeId: string, offDate: string, workDate: string,
+  context: PlanningContext, lockedDates: readonly string[] = [],
+): { assignments?: PlanAssignment[]; reason?: string; coverageWarnings: string[] } {
+  const reject = (reason: string) => ({ reason, coverageWarnings: [] });
+  const monday = format(startOfWeek(parseISO(offDate), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  const dates = weekDates(monday);
+  if (!dates.includes(workDate) || offDate === workDate || lockedDates.includes(offDate) || lockedDates.includes(workDate))
+    return reject('Escolha um dia de trabalho editável da mesma semana.');
+  if (rows.some(a => a.employee_id === employeeId && a.date === offDate))
+    return reject('A data de origem não está mais de folga.');
+  const workRows = rows.filter(a => a.employee_id === employeeId && a.date === workDate);
+  if (workRows.length !== 1) return reject('Escolha um dia com exatamente um turno.');
+  const shift = context.answers.shifts.find(s => s.id === workRows[0]?.shift_id);
+  if (!shift || !context.answers.employee_shifts[employeeId]?.includes(shift.id))
+    return reject('Colaborador sem vínculo com o turno.');
+  const next = swapCellAssignments(rows, employeeId, offDate, employeeId, workDate, context);
+  const weekSet = new Set(dates);
+  // Adjacent weeks are treated as history for Sunday/streak/rest checks.
+  const review = (all: PlanAssignment[]) => analyzePlan(all.filter(a => weekSet.has(a.date)), monday, {
+    ...context, existing: [...context.existing, ...all.filter(a => !weekSet.has(a.date)).map(a => ({...a, status: 'published'}))],
+  });
+  const before = review(rows), after = review(next);
+  const previousIssues = new Set(before.issues);
+  const coverageIssues = new Set(after.coverage_issues || []);
+  const newIssues = after.issues.filter(issue => !previousIssues.has(issue));
+  const blocking = newIssues.find(issue => !coverageIssues.has(issue));
+  if (blocking) return reject(blocking);
+  const moved = next.find(a => a.employee_id === employeeId && a.date === offDate);
+  if (!moved || !assignmentAllowed(moved, {...context, existing: [...context.existing, ...rows.filter(a => !weekSet.has(a.date)).map(a => ({...a, status: 'published'}))]}))
+    return reject('O turno não respeita a disponibilidade ou as regras de descanso.');
+  return { assignments: next, coverageWarnings: newIssues.filter(issue => coverageIssues.has(issue)) };
+}
+
 export interface SmartSwapProposal {
   id: string;
   kind: 'day_off_swap' | 'direct_no_overtime' | 'direct_overtime';

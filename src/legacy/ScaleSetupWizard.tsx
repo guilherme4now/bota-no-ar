@@ -823,6 +823,8 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
           contact={null}
           saving={saving}
           unitSectors={answers.sectors}
+          unitJobs={answers.jobs}
+          segment={answers.segment}
           defaultRegime={defaultRegimeFor(answers)}
           onClose={() => setCrm(false)}
           onSave={async (values) => {
@@ -865,6 +867,10 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                   ...answers,
                   employee_ids: Array.from(new Set([...answers.employee_ids, newId])),
                   employees_config: nextEmployeesConfig,
+                  unit_rules: {
+                    ...answers.unit_rules,
+                    sex: { ...answers.unit_rules?.sex, ...(values['sex'] === 'F' || values['sex'] === 'M' ? { [newId]: values['sex'] } : {}) },
+                  },
                   employee_shifts: {
                     ...answers.employee_shifts,
                     [newId]: answers.employee_shifts[newId]?.length ? answers.employee_shifts[newId] : defaultShiftIds,

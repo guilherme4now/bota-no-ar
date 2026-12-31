@@ -14,7 +14,7 @@ import { getNationalHolidaysBR } from '@/lib/scale-holidays';
 import { vacationOnDate } from '@/lib/scale-vacations';
 import { analyzePlan, assignmentAllowed, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
-import { applySmartSwap, applySubstitute, findEligibleSubstitutes, findSmartDayOffSwaps, swapCellAssignments } from '@/lib/scale-substitutes';
+import { applySmartSwap, applySubstitute, findEligibleSubstitutes, findSmartDayOffSwaps, moveEmployeeDayOff, swapCellAssignments } from '@/lib/scale-substitutes';
 import { evaluateWeeklyHoursForPeriod } from '@/lib/scale/scale-transition-rules';
 import { auditScale5x2Schedule, formatMinutesHM } from '@/lib/scale-5x2-rules';
 import {
@@ -95,6 +95,8 @@ export default function ScalePlanPreview({
   const [assistMode, setAssistMode] = useState<'cover' | 'swap'>('cover');
   const [coverDate, setCoverDate] = useState<string>(() => rawDates[0] || monday);
   const [coverEmpId, setCoverEmpId] = useState<string>('');
+  const [moveOff, setMoveOff] = useState<{employeeId:string; name:string; date:string} | null>(null);
+  const [moveDate, setMoveDate] = useState('');
   const [swapEmpA, setSwapEmpA] = useState<string>('');
   const [swapDateA, setSwapDateA] = useState<string>(() => rawDates[0] || monday);
   const [swapEmpB, setSwapEmpB] = useState<string>('');
@@ -280,6 +282,11 @@ export default function ScalePlanPreview({
       )
     : null;
 
+  const moveOptions = moveOff ? rawDates.filter(date => date !== moveOff.date && assignmentIndex.get(moveOff.employeeId)?.has(date)
+    && format(startOfWeek(parseISO(date), {weekStartsOn:1}), 'yyyy-MM-dd') === format(startOfWeek(parseISO(moveOff.date), {weekStartsOn:1}), 'yyyy-MM-dd'))
+    .map(date => ({date, ...moveEmployeeDayOff(summary.assignments, moveOff.employeeId, moveOff.date, date, c, [...lockedDates, ...unknownDates])})) : [];
+  const moveSelected = moveOptions.find(option => option.date === moveDate);
+
   // Mapa visual de cada turno (cores distintas + destaque noturno)
   const shiftVisualMap = new Map(
     c.answers.shifts.map((sh, idx) => [sh.id, { shift: sh, ...getShiftVisual(sh, idx) }]),
@@ -321,6 +328,11 @@ export default function ScalePlanPreview({
             onChange={(event) => {
               const selectedId = event.target.value;
               if (disabled || selectedId === (a?.shift_id || '')) return;
+              if (selectedId === '__move_off__' && !a && offLabel === 'Folga') {
+                setMoveDate('');
+                setMoveOff({employeeId:employee.id, name:employee.display_name, date});
+                return;
+              }
               const nextShift = c.answers.shifts.find(s => s.id === selectedId);
               if (selectedId && (!nextShift || unavailable || (c.answers.employee_shifts[employee.id]?.length && !c.answers.employee_shifts[employee.id]?.includes(selectedId)))) return;
               const rows = summary.assignments.filter(x => !(x.employee_id === employee.id && x.date === date));
@@ -328,6 +340,7 @@ export default function ScalePlanPreview({
             }}
           >
             <option value="">{offLabel}</option>
+            {!a && !disabled && offLabel === 'Folga' && <option value="__move_off__">Mover folga para outro dia…</option>}
             {a && !shift && <option value={a.shift_id}>{hours} · Turno não cadastrado</option>}
             {c.answers.shifts.filter(s => s.id === a?.shift_id || (!unavailable && (!c.answers.employee_shifts[employee.id]?.length || c.answers.employee_shifts[employee.id]?.includes(s.id)))).map(s => (
               <option key={s.id} value={s.id}>{a && s.id === a.shift_id ? hours : `${s.start}–${s.end}`} · {s.name}{shiftVisualMap.get(s.id)?.isNight ? ' · Noturno' : ''}</option>
@@ -1311,6 +1324,26 @@ export default function ScalePlanPreview({
         </Button>
       )}
 
+      <Dialog open={Boolean(moveOff)} onOpenChange={open => {if (!open) setMoveOff(null);}}>
+        <DialogContent className="sm:max-w-lg max-h-[85dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Mover folga</DialogTitle>
+            <DialogDescription>{moveOff && `${moveOff.name} · Folga atual: ${format(parseISO(moveOff.date), 'dd/MM/yyyy')}`}. O turno do dia escolhido será transferido para a data atual, mantendo a quantidade de dias trabalhados.</DialogDescription>
+          </DialogHeader>
+          {moveOptions.length ? <label className="grid gap-2 text-sm">Nova data de folga
+            <select className="admin-select w-full" value={moveDate} onChange={e => setMoveDate(e.target.value)}>
+              <option value="">Escolha outro dia da semana</option>
+              {moveOptions.map(o => <option key={o.date} value={o.date} disabled={!o.assignments}>{format(parseISO(o.date), 'dd/MM/yyyy')}{o.reason ? ' · indisponível' : o.coverageWarnings.length ? ' · cobertura a revisar' : ''}</option>)}
+            </select>
+          </label> : <p className="text-sm text-muted-foreground">Não há outro dia trabalhado editável nesta semana.</p>}
+          {moveOptions.filter(o => o.reason).map(o => <p key={o.date} className="text-xs text-muted-foreground">{format(parseISO(o.date),'dd/MM')}: {o.reason}</p>)}
+          {Boolean(moveSelected?.coverageWarnings.length) && <div role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">A troca deixará cobertura pendente. Revise antes de publicar.<ul className="list-disc pl-5">{moveSelected?.coverageWarnings.map(w => <li key={w}>{w}</li>)}</ul></div>}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setMoveOff(null)}>Cancelar</Button>
+            <Button disabled={locked || published || !moveSelected?.assignments} onClick={() => {if (!locked && !published && moveSelected?.assignments) {onChange(moveSelected.assignments); setMoveOff(null);}}}>Confirmar mudança</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <Dialog open={assistOpen} onOpenChange={setAssistOpen}>
         <DialogContent className="sm:max-w-lg max-h-[85dvh] overflow-y-auto">
           <DialogHeader>

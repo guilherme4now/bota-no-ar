@@ -338,8 +338,8 @@ export const BUSINESS_SEGMENTS: Record<string, SegmentPreset> = {
       end: '16:00',
       label: 'Horário comercial pleno',
     },
-    sectors: ['Operacional', 'Atendimento', 'Apoio'],
-    jobs: ['Colaborador', 'Assistente', 'Coordenador'],
+    sectors: ['Operacional', 'Atendimento', 'Apoio', 'Administrativo', 'Financeiro', 'Comercial / Vendas', 'Serviços Gerais', 'Logística / Transporte', 'Portaria', 'Manutenção', 'Geral'],
+    jobs: ['Colaborador', 'Assistente', 'Coordenador', 'Auxiliar administrativo', 'Financeiro', 'Serviços gerais', 'Vendedor', 'Motorista', 'Recepcionista', 'Porteiro', 'Estoquista', 'Atendente', 'Auxiliar de manutenção'],
     suggestedShifts: [
       { name: 'Comercial 5x2 (8h24)', sector: 'Operacional', start: '08:00', end: '17:24', pause: 60 },
       { name: 'Comercial 8h', sector: 'Atendimento', start: '08:30', end: '17:30', pause: 60 },

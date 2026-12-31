@@ -27,6 +27,7 @@ function createMockSupabase(options: {
   vacationsCount?: number;
   setupAnswers?: Record<string, unknown>;
   onSetupUpdate?: (payload: Record<string, unknown>) => void;
+  setupUpdateError?: boolean;
   concurrentSetupAnswers?: Record<string, unknown>;
   onSetupVersionCheck?: (version: unknown) => void;
   onEmployeeDelete?: () => void;
@@ -51,6 +52,7 @@ function createMockSupabase(options: {
         },
         eq: (key: string, value: unknown) => { if (key === 'version') state.version = value; return chain; },
         order: () => chain,
+        is: () => chain,
         delete: () => {
           state.mode = 'delete';
           return chain;
@@ -79,6 +81,7 @@ function createMockSupabase(options: {
           }
           if (table === 'scale_setup_configs') {
             if (state.mode === 'update') {
+              if (options.setupUpdateError) return { data: null, error: {code:'42501'} };
               options.onSetupVersionCheck?.(state.version);
               if (setupVersion === 1 && options.concurrentSetupAnswers) {
                 setupVersion = 2;
@@ -225,6 +228,42 @@ describe('Employee CRM rules', () => {
     const synced = (updatedSetup as { answers: { employees_config: Record<string, { regime: string; weekly_hours: number }> } } | null)?.answers.employees_config[EMP_ID];
     expect(synced?.regime).toBe('5x2_8h');
     expect(synced?.weekly_hours).toBe(40);
+  });
+
+  it('persists explicit sex changes in both CRM and the planning rules, including clearing a stale female rule', async () => {
+    const onSetupUpdate = vi.fn();
+    const client = createMockSupabase({
+      setupAnswers: {employee_ids:[EMP_ID], employees_config:{[EMP_ID]:{regime:'5x2_8h24', sunday_rotation_1x1:true}}, unit_rules:{sex:{[EMP_ID]:'F',[EMP_ID_2]:'M'}}},
+      onSetupUpdate,
+    });
+    const response = await handleScaleCrm(new Request('https://app.test/scale/crm', {method:'POST', body:JSON.stringify({
+      company_id:COMPANY_ID,unit_id:UNIT_ID,employee_id:EMP_ID,display_name:'Douglas',stage:'active',confirmed:true,
+      regime:'5x2_8h24',sector:'Portaria',sex:'',notes:'[Sexo: F] [Escala: 5x2_8h] Observação',
+    })}),client,'manager');
+    expect(response.status).toBe(200);
+    expect(client.rpc).toHaveBeenCalledWith('save_scale_crm_contact',expect.objectContaining({p_notes:'[Setor: Portaria] [Escala: 5x2_8h24] [Sexo: N] Observação'}));
+    expect(onSetupUpdate.mock.calls[0]?.[0]?.answers).toMatchObject({
+      employees_config:{[EMP_ID]:{sunday_rotation_1x1:false,weekly_hours:42}},unit_rules:{sex:{[EMP_ID_2]:'M'}},
+    });
+    expect(onSetupUpdate.mock.calls[0]?.[0]?.answers.unit_rules.sex[EMP_ID]).toBeUndefined();
+  });
+
+  it('reports a partial save rather than falsely claiming the planning configuration was updated', async () => {
+    const client = createMockSupabase({setupUpdateError:true});
+    const response = await handleScaleCrm(new Request('https://app.test/scale/crm',{method:'POST',body:JSON.stringify({
+      company_id:COMPANY_ID,unit_id:UNIT_ID,employee_id:EMP_ID,display_name:'Douglas',stage:'active',confirmed:true,sex:'M',regime:'5x2_8h24',
+    })}),client,'manager');
+    expect(response.status).toBe(200);
+    expect((await response.json()).warning).toContain('ainda não foi sincronizada');
+  });
+
+  it('offers generic jobs and respects the sectors configured by the unit', () => {
+    render(createElement(ScaleCrmEditor,{contact:null,saving:false,onClose:()=>{},onSave:vi.fn(),unitSectors:['Portaria','Limpeza'],segment:'geral'}));
+    expect(document.querySelector('#crm-job-options option[value="Motorista"]')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Nome'),{target:{value:'Nova pessoa'}});
+    fireEvent.click(screen.getByRole('button',{name:'Continuar para jornada'}));
+    const sector = screen.getByLabelText('Setor de Atuação') as HTMLSelectElement;
+    expect(Array.from(sector.options).map(o=>o.value)).toEqual(['Portaria','Limpeza','Geral']);
   });
 
   it('defers draft updates only for newly created employees in the guided setup', async () => {

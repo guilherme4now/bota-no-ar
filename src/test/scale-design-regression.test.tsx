@@ -5,6 +5,7 @@ import ScalePrintReport from '../legacy/ScalePrintReport';
 import ScalePlanPreview from '../legacy/ScalePlanPreview';
 import {buildResultsCoverage} from '../legacy/ScaleResultsOverview';
 import { setupAnswersSchema } from '../lib/scale-setup';
+import { moveEmployeeDayOff } from '../lib/scale-substitutes';
 import { analyzePlan, makeAssignment, type PlanningContext } from '../lib/scale-planning';
 
 const emp='11111111-1111-4111-8111-111111111111';
@@ -21,6 +22,17 @@ const ctx:PlanningContext={
   rules:{daily:480,weekly:2400,rest:660,pause:60,weeklyRest:1440,restDay:'flexible'},
 };
 describe('Regressões de interface da escala',()=>{
+  it('moves a day off atomically within a week and previews newly missing coverage',()=>{
+    const dates=['2027-01-04','2027-01-05','2027-01-06','2027-01-07','2027-01-08'];
+    const rows=dates.map(date=>makeAssignment(emp,ctx.answers.shifts[0]!,date,ctx.timezone));
+    const moved=moveEmployeeDayOff(rows,emp,'2027-01-09','2027-01-08',ctx);
+    expect(moved.assignments).toHaveLength(5);
+    expect(moved.assignments?.some(a=>a.date==='2027-01-09')).toBe(true);
+    expect(moved.assignments?.some(a=>a.date==='2027-01-08')).toBe(false);
+    expect(moved.coverageWarnings.join(' ')).toContain('2027-01-08');
+    expect(moveEmployeeDayOff(rows,emp,'2027-01-09','2027-01-08',ctx,['2027-01-08']).assignments).toBeUndefined();
+    expect(moveEmployeeDayOff(rows,emp,'2027-01-09','2027-01-11',ctx).assignments).toBeUndefined();
+  });
   it('abre editor em portal e mantém controles de navegação fora da área rolável',()=>{
     const onClose=vi.fn();
     const {container}=render(<ScaleCoverageEditor context={ctx} saving={false} onSave={vi.fn()} onClose={onClose}/>);

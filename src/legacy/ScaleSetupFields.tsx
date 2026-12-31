@@ -2323,6 +2323,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                 weekly_hours: fallbackRegime.weeklyHours,
                 sunday_rotation_1x1: crmMeta.sex === 'F' || a.unit_rules?.sex?.[e.id] === 'F',
               };
+              const femaleSundayRule = (crmMeta.sex || a.unit_rules?.sex?.[e.id]) === 'F';
               const requiredFixedRest = a.rest_mode === 'fixed' ? 2 : a.rest_mode === 'mixed' ? 1 : 0;
               const empFixedRest = a.fixed_rest_days[e.id] || [];
               const fixedRestPending = requiredFixedRest > 0 && empFixedRest.length !== requiredFixedRest;
@@ -2665,16 +2666,10 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                           <input
                             type="checkbox"
                             aria-label={`Folga domingo 1×1 (CLT Art. 386) para ${e.display_name}`}
-                            checked={empConfig.sunday_rotation_1x1 === true || a.unit_rules?.sex?.[e.id] === 'F'}
+                            checked={empConfig.sunday_rotation_1x1 === true || femaleSundayRule}
+                            disabled={femaleSundayRule}
                             onChange={(ev) => {
                               const checked = ev.target.checked;
-                              const curSex = a.unit_rules?.sex || {};
-                              const nextSex = { ...curSex };
-                              if (checked) {
-                                nextSex[e.id] = 'F';
-                              } else if (nextSex[e.id] === 'F') {
-                                delete nextSex[e.id];
-                              }
                               onChange({
                                 ...a,
                                 employees_config: {
@@ -2684,16 +2679,12 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                                     sunday_rotation_1x1: checked,
                                   },
                                 },
-                                unit_rules: {
-                                  ...a.unit_rules,
-                                  sex: nextSex,
-                                },
                               });
                             }}
                           />
                           <span className="text-foreground">
                             Folga domingo <strong>1×1</strong>{' '}
-                            <span className="text-muted-foreground">(CLT Art. 386 · escala feminina)</span>
+                            <span className="text-muted-foreground">{femaleSundayRule ? '(regra da ficha · altere o sexo somente no cadastro)' : '(revezamento adicional opcional)'}</span>
                           </span>
                         </label>
                       )}

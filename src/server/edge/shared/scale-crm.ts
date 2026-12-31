@@ -38,6 +38,20 @@ async function removeEmployeeFromSetup(client: SupabaseClient, companyId: string
         }
       }
 
+      const unitRules = answers['unit_rules'];
+      if (unitRules && typeof unitRules === 'object' && !Array.isArray(unitRules)) {
+        const rules = { ...(unitRules as Record<string, unknown>) };
+        for (const key of ['sex', 'preferred_off_days']) {
+          const raw = rules[key];
+          if (raw && typeof raw === 'object' && employeeId in raw) {
+            const map = { ...(raw as Record<string, unknown>) };
+            delete map[employeeId];
+            rules[key] = map;
+            changed = true;
+          }
+        }
+        answers['unit_rules'] = rules;
+      }
       if (!changed) return;
       const { data: updated, error } = await client
           .from('scale_setup_configs')
@@ -58,17 +72,20 @@ async function syncEmployeeConfigToSetup(
   companyId: string,
   unitId: string,
   employeeId: string,
-  params: { sector?: string; regime?: string; sex?: string; stage: string; includeInScale?: boolean },
+  params: { sector?: string | undefined; regime?: string | undefined; sex?: string | undefined; stage: string; includeInScale?: boolean },
 ) {
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const { data: setup } = await client
+      const { data: setup, error: readError } = await client
         .from('scale_setup_configs')
         .select('id, answers, version')
         .eq('company_id', companyId)
         .eq('unit_id', unitId)
+        .is('deleted_at', null)
         .maybeSingle();
-      if (!setup || !setup.answers || typeof setup.answers !== 'object' || Array.isArray(setup.answers)) return;
+      if (readError) return 'failed';
+      if (!setup) return 'not_configured';
+      if (!setup.answers || typeof setup.answers !== 'object' || Array.isArray(setup.answers)) return 'failed';
 
       const answers = { ...(setup.answers as Record<string, unknown>) };
       const rawConfigs = answers['employees_config'];
@@ -81,7 +98,9 @@ async function syncEmployeeConfigToSetup(
       const validRegime = params.regime && params.regime in SCALE_REGIME_HOURS
         ? params.regime
         : (typeof prev['regime'] === 'string' ? prev['regime'] : '5x2_8h24');
-      const hours = SCALE_REGIME_HOURS[validRegime] ?? { daily_hours: 8.4, weekly_hours: 42 };
+      const hours = validRegime === 'custom' && prev['regime'] === 'custom'
+        ? { daily_hours: prev['daily_hours'] ?? 8.4, weekly_hours: prev['weekly_hours'] ?? 42 }
+        : SCALE_REGIME_HOURS[validRegime] ?? { daily_hours: 8.4, weekly_hours: 42 };
       const sector = params.sector || (typeof prev['sector'] === 'string' ? prev['sector'] : 'Geral');
 
       existingConfigs[employeeId] = {
@@ -90,9 +109,18 @@ async function syncEmployeeConfigToSetup(
         regime: validRegime,
         daily_hours: hours.daily_hours,
         weekly_hours: hours.weekly_hours,
-        ...(params.sex === 'F' ? { sunday_rotation_1x1: true } : params.sex === 'M' ? { sunday_rotation_1x1: false } : {}),
+        ...(params.sex === 'F' ? { sunday_rotation_1x1: true } : (params.sex === 'M' || params.sex === '') &&
+          ((answers['unit_rules'] as { sex?: Record<string, string> } | undefined)?.sex?.[employeeId] === 'F' || prev['sunday_rotation_1x1'] === undefined)
+          ? { sunday_rotation_1x1: false } : {}),
       };
       answers['employees_config'] = existingConfigs;
+      if (params.sex !== undefined) {
+        const rules = { ...(answers['unit_rules'] as Record<string, unknown> || {}) };
+        const sex = { ...(rules['sex'] as Record<string, unknown> || {}) };
+        if (params.sex === 'F' || params.sex === 'M') sex[employeeId] = params.sex;
+        else delete sex[employeeId];
+        answers['unit_rules'] = { ...rules, sex };
+      }
 
       // Ensure inactive employees are excluded from future setup selection without touching published shifts
       if (params.stage === 'inactive' && Array.isArray(answers['employee_ids'])) {
@@ -117,11 +145,8 @@ async function syncEmployeeConfigToSetup(
           const matchingShiftIds = rawShifts
             .filter((sh) => typeof sh.id === 'string' && typeof sh.sector === 'string' && sh.sector.toLocaleLowerCase('pt-BR') === sectorNorm)
             .map((sh) => sh.id as string);
-          const fallbackShiftId = rawShifts.find((sh) => typeof sh.id === 'string')?.id as string | undefined;
           if (matchingShiftIds.length > 0) {
             empShifts[employeeId] = matchingShiftIds;
-          } else if (fallbackShiftId) {
-            empShifts[employeeId] = [fallbackShiftId];
           }
           answers['employee_shifts'] = empShifts;
         }
@@ -131,14 +156,17 @@ async function syncEmployeeConfigToSetup(
         .from('scale_setup_configs')
         .update({ answers: answers as Json })
         .eq('id', setup.id)
+        .is('deleted_at', null)
         .eq('version', setup.version)
         .select('id')
         .maybeSingle();
-      if (error || updated) return;
+      if (error) return 'failed';
+      if (updated) return 'synced';
     }
   } catch {
-    // Non-fatal if unit does not have a setup config yet.
+    return 'failed';
   }
+  return 'failed';
 }
 
 export async function handleScaleEmployeeDelete(
@@ -317,12 +345,23 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
     if (req.method !== 'POST') return json({ error: 'Método não permitido.' }, 405);
     if (body['confirmed'] !== true) return json({ error: 'Confirme o resumo antes de salvar.' }, 400);
     const name = typeof body['display_name'] === 'string' ? body['display_name'].trim() : '';
-    const notes = typeof body['notes'] === 'string' ? body['notes'].trim() : '';
+    let notes = typeof body['notes'] === 'string' ? body['notes'].trim() : '';
     const job = typeof body['job_title'] === 'string' ? body['job_title'].trim() : '';
     if (!name || name.length > 160 || notes.length > 4000 || job.length > 160 || typeof body['stage'] !== 'string' || !(body['stage'] in CRM_STAGES)) return json({ error: 'Confira nome, cargo e etapa.' }, 400);
+    // Explicit CRM fields are authoritative; callers cannot accidentally keep stale metadata in notes.
+    const incomingMeta = extractCrmMeta(notes);
+    const regimeValue = typeof body['regime'] === 'string' ? body['regime'] : incomingMeta.regime;
+    const sectorValue = typeof body['sector'] === 'string' ? body['sector'].trim() : incomingMeta.sector;
+    const sexValue = typeof body['sex'] === 'string' ? body['sex'] : incomingMeta.sexRecorded ? incomingMeta.sex : undefined;
+    if (regimeValue && !Object.hasOwn(SCALE_REGIME_HOURS, regimeValue)) return json({ error: 'Jornada inválida.' }, 400);
+    if (sexValue !== undefined && !['', 'M', 'F'].includes(sexValue)) return json({ error: 'Sexo inválido.' }, 400);
+    if (sectorValue.includes(']') || sectorValue.length > 160) return json({ error: 'Setor inválido.' }, 400);
+    notes = [sectorValue && `[Setor: ${sectorValue}]`, regimeValue && `[Escala: ${regimeValue}]`, sexValue !== undefined && `[Sexo: ${sexValue || 'N'}]`, incomingMeta.cleanNotes].filter(Boolean).join(' ');
+    if (notes.length > 4000) return json({ error: 'As observações ultrapassam o limite da ficha.' }, 400);
     const phone = normalizeEmployeePhone(typeof body['phone'] === 'string' ? body['phone'] : '');
     if (!body['employee_id']) {
-      const { data: existing } = await client.from('scale_employees').select('id,display_name').eq('company_id', companyId).eq('unit_id', unitId);
+      const { data: existing, error: duplicateCheckError } = await client.from('scale_employees').select('id,display_name').eq('company_id', companyId).eq('unit_id', unitId);
+      if (duplicateCheckError) return json({ error: 'Não foi possível conferir cadastros existentes. Tente novamente.' }, 503);
       if (existing?.some(e => e.display_name.trim().toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) return json({ error: 'Já existe um colaborador com este nome nesta unidade. Abra a ficha existente no CRM.' }, 409);
     }
     const followUp = body['follow_up_at'] || null;
@@ -330,7 +369,12 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
     if (body['employee_id'] && (typeof body['employee_id'] !== 'string' || !UUID_RE.test(body['employee_id']))) return json({ error: 'Funcionário inválido.' }, 400);
     // One database transaction prevents a partially saved contact/follow-up.
     const { data, error } = await client.rpc('save_scale_crm_contact', { p_company_id: companyId, p_unit_id: unitId, p_employee_id: body['employee_id'] || null, p_name: name, p_phone: phone, p_job: job, p_stage: body['stage'], p_notes: notes, p_follow_up: followUp });
-    if (error) return json({ error: error.code === '23505' ? 'Este WhatsApp já está cadastrado nesta unidade.' : 'Não foi possível salvar a ficha.' }, 400);
+    if (error) {
+      if (error.code === '23505') return json({ error: 'Já existe um cadastro com os mesmos dados nesta unidade. Confira o WhatsApp e o nome.' }, 409);
+      if (error.code === '42501') return json({ error: 'O banco não autorizou a gravação da ficha. Confira as permissões da unidade.' }, 403);
+      if (error.code === 'PGRST202' || error.code === '42883') return json({ error: 'A função de cadastro não está disponível no banco. Solicite a atualização do ambiente.' }, 503);
+      return json({ error: 'Não foi possível salvar a ficha no banco. Nenhum cadastro foi confirmado. Tente novamente.' }, 400);
+    }
 
     const savedEmployeeId = typeof data === 'string' && UUID_RE.test(data)
       ? data
@@ -338,15 +382,16 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
         ? body['employee_id']
         : null;
 
+    let warning: string | undefined;
     if (savedEmployeeId) {
-      const meta = extractCrmMeta(notes);
-      const regime = typeof body['regime'] === 'string' && body['regime'] ? body['regime'] : meta.regime;
-      const sector = typeof body['sector'] === 'string' && body['sector'] ? body['sector'] : meta.sector;
-      const sex = typeof body['sex'] === 'string' && body['sex'] ? body['sex'] : meta.sex;
+      const regime = regimeValue;
+      const sector = sectorValue;
+      const sex = sexValue;
 
       // Clear archived flag if reactivating/saving via CRM editor
       if (body['stage'] !== 'inactive') {
-        await client.from('scale_crm_records').update({ deleted_at: null }).eq('employee_id', savedEmployeeId);
+        const { error: reactivateError } = await client.from('scale_crm_records').update({ deleted_at: null }).eq('employee_id', savedEmployeeId).eq('company_id', companyId);
+        if (reactivateError) warning = 'Ficha salva, mas não foi possível atualizar o estado de arquivamento.';
       }
 
       // The guided wizard saves the selected new employee and its local answers
@@ -354,16 +399,21 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
       // would increment the version behind the wizard's back. Never defer edits
       // to existing employees from the standalone CRM.
       const deferSetupSync = body['defer_setup_sync'] === true && !body['employee_id'] && body['include_in_scale'] !== true;
-      if (!deferSetupSync) await syncEmployeeConfigToSetup(client, companyId, unitId, savedEmployeeId, {
+      if (!deferSetupSync) {
+        const sync = await syncEmployeeConfigToSetup(client, companyId, unitId, savedEmployeeId, {
         sector,
         regime,
         sex,
         stage: body['stage'],
         includeInScale: body['include_in_scale'] === true,
-      });
+        });
+        if (sync === 'failed') warning = 'Ficha salva, mas a jornada ainda não foi sincronizada com a escala. Reabra a ficha e salve novamente antes de gerar a escala.';
+      }
+    } else {
+      warning = 'A gravação retornou sem identificação do colaborador. Atualize a lista antes de tentar novamente.';
     }
 
-    return json({ data });
+    return json({ data, ...(warning ? { warning } : {}) });
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : 'Não foi possível carregar o CRM.' }, 400);
   }

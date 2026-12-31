@@ -23,18 +23,19 @@ export function isArchivedCrmRecord(record?: { notes?: string | null; deleted_at
 export function extractCrmMeta(notes: string) {
   const sectorMatch = notes.match(/\[Setor:\s*([^\]]+)\]/i);
   const regimeMatch = notes.match(/\[Escala:\s*([^\]]+)\]/i);
-  const sexMatch = notes.match(/\[Sexo:\s*([FM])\]/i);
+  const sexMatch = notes.match(/\[Sexo:\s*([FMN])\]/i);
   const archived = /\[Arquivado\]/i.test(notes);
   const clean = notes
     .replace(/\[Setor:\s*[^\]]+\]\s*/gi, '')
     .replace(/\[Escala:\s*[^\]]+\]\s*/gi, '')
-    .replace(/\[Sexo:\s*[FM]\]\s*/gi, '')
+    .replace(/\[Sexo:\s*[FMN]\]\s*/gi, '')
     .replace(/\[Arquivado\]\s*/gi, '')
     .trim();
   return {
     sector: sectorMatch ? sectorMatch[1]?.trim() || '' : '',
     regime: regimeMatch ? regimeMatch[1]?.trim() || '' : '',
-    sex: sexMatch ? (sexMatch[1]?.toUpperCase() as 'F' | 'M') : '',
+    sex: sexMatch && sexMatch[1]?.toUpperCase() !== 'N' ? (sexMatch[1]?.toUpperCase() as 'F' | 'M') : '',
+    sexRecorded: Boolean(sexMatch),
     archived,
     cleanNotes: clean,
   };
