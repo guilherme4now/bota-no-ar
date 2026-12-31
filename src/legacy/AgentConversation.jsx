@@ -57,7 +57,7 @@ export default function AgentConversation({
     moduleContext === 'escala'
       ? [
           { label: 'Resumo da escala 5x2', text: 'Me dá um resumo da escala 5x2, equipe e regras atuais.' },
-          { label: 'Sugerir turnos por segmento', text: 'Trabalho em padaria. Quais turnos 5x2 (manhã, tarde, noite) você recomenda?' },
+          { label: 'Sugerir turnos por segmento', text: 'Considerando os setores e turnos cadastrados na minha unidade, quais melhorias de cobertura você recomenda? Não altere meus cadastros.' },
           { label: 'Transição 44h → 42h → 40h', text: 'Me explique como planejar a transição para 42h e 40h na minha equipe.' },
         ]
       : [
@@ -224,3 +224,4 @@ export default function AgentConversation({
     </div>
   );
 }
+

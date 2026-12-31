@@ -55,13 +55,23 @@ async function buildScaleContext(client: any, userId: string, requestedUnitId?: 
     };
   }
 
-  const membership = memberships[0];
+  const membership = requestedUnitId
+    ? memberships.find((m: any) => relationRows(m.company_units).some((u: any) => u.id === requestedUnitId))
+    : memberships.length === 1 ? memberships[0] : null;
+  if (!membership) return {
+    text: "DADOS DE ESCALA: selecione uma unidade autorizada antes de consultar ou gravar. Não invente setores, turnos ou colaboradores.\n\n",
+    companyId: null, unitId: null, isManager: false,
+  };
   const companyId = membership.company_id;
   const isManager = ["owner", "admin", "manager"].includes(membership.role);
   const companyName = membership.companies?.name ?? "Organização";
   const units = relationRows(membership.company_units);
   const matchedUnit = requestedUnitId ? units.find((u: any) => u.id === requestedUnitId) : null;
-  const activeUnitId: string | null = matchedUnit?.id ?? units[0]?.id ?? null;
+  const activeUnitId: string | null = matchedUnit?.id ?? (!requestedUnitId && units.length === 1 ? units[0]?.id : null) ?? null;
+  if (!activeUnitId) return {
+    text: "DADOS DE ESCALA: selecione a unidade correta antes de consultar ou gravar. Não invente setores, turnos ou colaboradores.\n\n",
+    companyId: null, unitId: null, isManager: false,
+  };
 
   // Fetch employees for this company/unit
   let empQuery = client
@@ -447,3 +457,4 @@ export const handler = (async (req: Request) => {
     return json({ error: "Unable to process request" }, 500);
   }
 });
+

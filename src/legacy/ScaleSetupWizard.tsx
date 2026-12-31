@@ -10,22 +10,17 @@ import {
   setupAnswersSchema,
   shiftDurationDetails,
   WEEK_DAYS,
-  type DayOperatingSchedule,
   type SetupAnswers,
   type SetupConfig,
 } from '@/lib/scale-setup';
 import {
-  defaultIntervalsFromLegacy,
   estimateMinimumTeamSize,
   formatCompactOperatingSummary,
   formatEngineHoursMinutes,
   isShiftOpenOnDay,
-  rebalanceShiftsForWorkload,
   resolveOperatingSchedule,
   resolveSectorOperatingSchedule,
 } from '@/lib/scale-operating-engine';
-import { getSegmentPreset } from '@/lib/scale-segments';
-import { readLatestScaleOnboardingSeed } from '@/lib/onboarding/onboarding-modules';
 import { applyFeasibilityAlternative, diagnoseScaleFeasibility } from '@/lib/scale-feasibility';
 import { optimizeScaleStrategically } from '@/lib/scale-strategy';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
@@ -135,68 +130,16 @@ interface SetupSessionProps extends ScaleSetupWizardProps {
   employees: SetupEmployee[];
 }
 
-function buildInitialAnswers(initial: SetupConfig | null, companyId: string, userId?: string): SetupAnswers {
-  // Se já existe rascunho/configuração salva para ESTA empresa/unidade, carrega exatamente ela.
-  if (initial?.answers) return setupAnswersSchema.parse(initial.answers);
-
-  // Para uma unidade nova, reaproveita segmento e jornada escolhidos no onboarding concluído do mesmo usuário e empresa.
-  const seed = readLatestScaleOnboardingSeed(companyId, userId);
-  if (seed) {
-    const preset = getSegmentPreset(seed.segmentId);
-    const baseDaily = Math.round(preset.cctGuidelines.dailyHours * 60);
-    const rawShifts = preset.suggestedShifts.map((s) => ({
-      id: crypto.randomUUID(),
-      name: s.name,
-      sector: s.sector,
-      start: s.start,
-      end: s.end,
-      pause: s.pause,
-    }));
-    const { shifts } = rebalanceShiftsForWorkload(rawShifts, baseDaily, seed.dailyMinutes);
-    const coverage = shifts.flatMap((s) =>
-      preset.defaultOperatingDays.map((day) => ({ day, shift_id: s.id, minimum: 1, ideal: 1 })),
-    );
-    const intervals = defaultIntervalsFromLegacy({
-      opening_time: preset.defaultOpening,
-      closing_time: preset.defaultClosing,
-      lunch_break_enabled: preset.closesForLunch,
-      lunch_break_start: preset.defaultLunchStart || '12:00',
-      lunch_break_end: preset.defaultLunchEnd || '13:00',
-    });
-    const operating_schedule: DayOperatingSchedule[] = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
-      day,
-      enabled: preset.defaultOperatingDays.includes(day),
-      intervals: intervals.map((iv) => ({ ...iv })),
-    }));
-    return setupAnswersSchema.parse({
-      model: '5x2',
-      segment: preset.id,
-      opening_time: preset.defaultOpening,
-      closing_time: preset.defaultClosing,
-      operating_days: preset.defaultOperatingDays,
-      operating_schedule,
-      holidays: preset.defaultHolidays,
-      lunch_break_enabled: preset.closesForLunch,
-      lunch_break_start: preset.defaultLunchStart || '12:00',
-      lunch_break_end: preset.defaultLunchEnd || '13:00',
-      peak_hours_start: preset.peakHours.start,
-      peak_hours_end: preset.peakHours.end,
-      sectors: preset.sectors,
-      jobs: preset.jobs,
-      shifts,
-      coverage,
-      daily_minutes: seed.dailyMinutes,
-      weekly_minutes: seed.weeklyMinutes,
-    });
-  }
-
-  return setupAnswersSchema.parse({});
+export function buildInitialAnswers(initial: SetupConfig | null): SetupAnswers {
+  // Onboarding is company-scoped, not unit-scoped. Its examples must never
+  // become operational data in a different unit.
+  return setupAnswersSchema.parse(initial?.answers ?? {});
 }
 
-function SetupSession({ companyId, userId, unitId, companyName, initialMode, onClose, onComplete, initial, employees }: SetupSessionProps) {
+function SetupSession({ companyId, unitId, companyName, initialMode, onClose, onComplete, initial, employees }: SetupSessionProps) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<'visual' | 'chat'>(() => initialMode ?? 'visual');
-  const [answers, setAnswers] = useState(() => buildInitialAnswers(initial, companyId, userId));
+  const [answers, setAnswers] = useState(() => buildInitialAnswers(initial));
   const [step, setStep] = useState(() => Math.max(0, Math.min(initial?.step ?? 0, 4)));
   const [version, setVersion] = useState(initial?.version || 0);
   const versionRef = useRef(initial?.version || 0);

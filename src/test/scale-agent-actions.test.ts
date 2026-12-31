@@ -168,3 +168,35 @@ describe('processScaleAgentActions', () => {
     expect(secSched?.['Cozinha']).toHaveLength(7);
   });
 });
+
+
+describe('proteção dos dados operacionais da unidade', () => {
+  const tag = '[[SCALE_ACTION:{"type":"set_segment","segment":"padaria"}]]';
+  it('não substitui a configuração existente por um modelo comercial', async () => {
+    const update = vi.fn(), insert = vi.fn();
+    const admin = { from(table: string) {
+      const chain = { select: () => chain, eq: () => chain, is: () => chain, update, insert,
+        maybeSingle: async () => ({ data: table === 'company_units' ? { id: unitB } : { id: 'config', answers: { sectors: ['Portaria', 'Limpeza'] } }, error: null }) };
+      return chain;
+    }};
+    expect(await processScaleAgentActions(admin, companyId, true, tag, unitB)).toContain('foram preservados');
+    expect(update).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+  });
+  it('não usa outra unidade quando a unidade solicitada não existe', async () => {
+    const from = vi.fn(() => {
+      const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: null, error: null }) };
+      return chain;
+    });
+    expect(await processScaleAgentActions({ from }, companyId, true, tag, unitB)).toContain('Nenhuma alteração realizada');
+    expect(from.mock.calls).toHaveLength(1);
+  });
+  it('não escolhe a primeira unidade quando há mais de uma', async () => {
+    const from = vi.fn(() => {
+      const chain = { select: () => chain, eq: () => chain, order: () => chain, limit: async () => ({ data: [{ id: unitB }, { id: 'outra' }], error: null }) };
+      return chain;
+    });
+    expect(await processScaleAgentActions({ from }, companyId, true, tag)).toContain('Nenhuma alteração realizada');
+    expect(from.mock.calls).toHaveLength(1);
+  });
+});

@@ -1,8 +1,8 @@
 // @ts-nocheck
 import { z } from 'zod';
-import { getSegmentPreset } from '../../../lib/scale-segments';
+import { BUSINESS_SEGMENTS } from '../../../lib/scale-segments';
 import { dayOperatingScheduleSchema, setupAnswersSchema } from '../../../lib/scale-setup';
-import { defaultIntervalsFromLegacy, rebalanceShiftsForUnitWorkload } from '../../../lib/scale-operating-engine';
+import { rebalanceShiftsForUnitWorkload } from '../../../lib/scale-operating-engine';
 import { normalizeEmployeePhone } from '../../../legacy/lib/scaleCrm';
 
 const actionSchema = z.discriminatedUnion('type', [
@@ -62,21 +62,21 @@ export function stripScaleActionTags(reply: string): { cleanReply: string; rawAc
 
 async function resolveCompanyAndUnit(admin: any, companyId: string, preferredUnitId?: string | null) {
   if (preferredUnitId) {
-    const { data: unit } = await admin
+    const { data: unit, error } = await admin
       .from('company_units')
       .select('id')
       .eq('company_id', companyId)
       .eq('id', preferredUnitId)
       .maybeSingle();
-    if (unit?.id) return unit.id;
+    return error ? null : unit?.id ?? null;
   }
-  const { data: units } = await admin
+  const { data: units, error } = await admin
     .from('company_units')
     .select('id, name')
     .eq('company_id', companyId)
     .order('created_at', { ascending: true })
-    .limit(1);
-  return units?.[0]?.id ?? null;
+    .limit(2);
+  return !error && units?.length === 1 ? units[0].id : null;
 }
 
 async function executeOneAction(admin: any, companyId: string, rawJson: string, preferredUnitId?: string | null): Promise<string> {
@@ -92,7 +92,7 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
   }
 
   const unitId = await resolveCompanyAndUnit(admin, companyId, preferredUnitId);
-  if (!unitId) return 'Nenhuma unidade encontrada para esta organização.';
+  if (!unitId) return 'Selecione uma unidade válida da organização antes de gravar. Nenhuma alteração realizada.';
 
   const act = parsed.data;
 
@@ -175,81 +175,34 @@ async function executeOneAction(admin: any, companyId: string, rawJson: string, 
   }
 
   if (act.type === 'set_segment') {
-    const preset = getSegmentPreset(act.segment);
-    const { data: current } = await admin
+    const preset = Object.values(BUSINESS_SEGMENTS).find((item) => item.id === act.segment);
+    if (!preset) return 'Segmento inválido. Escolha um segmento na configuração visual.';
+    const { data: current, error: currentError } = await admin
       .from('scale_setup_configs')
       .select('id, answers, step, version, status')
+      .eq('company_id', companyId)
       .eq('unit_id', unitId)
       .is('deleted_at', null)
       .maybeSingle();
+    if (currentError) return 'Não foi possível consultar a configuração. Nenhuma alteração realizada.';
 
-    const baseAnswers = setupAnswersSchema.parse(current?.answers || {});
-    const generatedShifts = preset.suggestedShifts.map((s) => ({
-      id: crypto.randomUUID(),
-      name: s.name,
-      sector: s.sector,
-      start: s.start,
-      end: s.end,
-      pause: s.pause,
-    }));
-    const generatedCoverage = generatedShifts.flatMap((s) =>
-      preset.defaultOperatingDays.map((day) => ({ day, shift_id: s.id, minimum: 1, ideal: 1 })),
-    );
-
-    const segIntervals = defaultIntervalsFromLegacy({
-      opening_time: preset.defaultOpening,
-      closing_time: preset.defaultClosing,
-      lunch_break_enabled: preset.closesForLunch,
-      lunch_break_start: preset.defaultLunchStart || '12:00',
-      lunch_break_end: preset.defaultLunchEnd || '13:00',
-    });
-    const operating_schedule = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
-      day,
-      enabled: preset.defaultOperatingDays.includes(day),
-      intervals: segIntervals.map((iv) => ({ ...iv })),
-    }));
-
-    const nextAnswers = setupAnswersSchema.parse({
-      ...baseAnswers,
-      segment: preset.id,
-      opening_time: preset.defaultOpening,
-      closing_time: preset.defaultClosing,
-      operating_days: preset.defaultOperatingDays,
-      operating_schedule,
-      holidays: preset.defaultHolidays,
-      lunch_break_enabled: preset.closesForLunch,
-      lunch_break_start: preset.defaultLunchStart || '12:00',
-      lunch_break_end: preset.defaultLunchEnd || '13:00',
-      peak_hours_start: preset.peakHours.start,
-      peak_hours_end: preset.peakHours.end,
-      sectors: preset.sectors,
-      jobs: preset.jobs,
-      shifts: generatedShifts,
-      coverage: generatedCoverage,
-      daily_minutes: Math.round(preset.cctGuidelines.dailyHours * 60),
-      weekly_minutes: Math.round(preset.cctGuidelines.weeklyHours * 60),
-    });
-
+    // Classifying a unit is not authorization to replace its operational data.
+    // Templates can be explicitly applied in the visual configuration.
     if (current) {
-      const { error: updErr } = await admin
-        .from('scale_setup_configs')
-        .update({ answers: nextAnswers })
-        .eq('id', current.id)
-        .eq('version', current.version);
-      if (updErr) return 'Não foi possível atualizar o segmento na configuração.';
-    } else {
-      const { error: insErr } = await admin
-        .from('scale_setup_configs')
-        .insert({
-          company_id: companyId,
-          unit_id: unitId,
-          answers: nextAnswers,
-          step: 1,
-          status: 'draft',
-        });
-      if (insErr) return 'Não foi possível salvar o segmento inicial.';
+      return 'A unidade já possui configuração. Setores, turnos e horários foram preservados. Para alterar o segmento, use a configuração visual e escolha Alterar apenas o segmento.';
     }
-    return `Segmento "${preset.name}" aplicado com ${preset.sectors.length} setores e ${generatedShifts.length} turnos sugeridos.`;
+    const nextAnswers = setupAnswersSchema.parse({ segment: preset.id });
+    const { error: insErr } = await admin
+      .from('scale_setup_configs')
+      .insert({
+        company_id: companyId,
+        unit_id: unitId,
+        answers: nextAnswers,
+        step: 0,
+        status: 'draft',
+      });
+    if (insErr) return 'Não foi possível salvar o segmento inicial.';
+    return `Segmento "${preset.name}" salvo. Nenhum setor ou turno foi criado automaticamente; configure os horários da unidade.`;
   }
 
   if (act.type === 'add_shift') {
@@ -474,3 +427,4 @@ export async function processScaleAgentActions(
   }
   return `${cleanReply}\n\n${results.join('\n')}`.trim();
 }
+

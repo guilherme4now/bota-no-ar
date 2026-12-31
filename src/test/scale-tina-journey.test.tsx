@@ -95,3 +95,22 @@ describe('Tina: texto e ditado no fluxo de configuração',()=>{
     expect((screen.getByRole('textbox') as HTMLInputElement).disabled).toBe(false);
   });
 });
+
+
+it('não substitui os turnos existentes ao selecionar outro segmento no chat', async () => {
+  const { save } = mount(createScaleDemoContext().answers);
+  fireEvent.click(screen.getByRole('button', { name: /1\. Segmento/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Padaria/ }));
+  expect(await screen.findByText(/Mantive todos os setores, turnos e horários/)).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it('não mistura setores explícitos de uma nova unidade com o exemplo de padaria', async () => {
+  const { save } = mount(setupAnswersSchema.parse({}));
+  send('Sou uma padaria. Setores: Portaria e Limpeza.');
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  const [saved] = save.mock.calls[0]!;
+  expect(saved.sectors).toEqual(['Portaria', 'Limpeza']);
+  expect(saved.shifts.every((shift) => saved.sectors.includes(shift.sector))).toBe(true);
+  expect(saved.coverage.every((row) => saved.shifts.some((shift) => shift.id === row.shift_id))).toBe(true);
+});

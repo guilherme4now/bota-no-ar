@@ -3,7 +3,7 @@ import { Check, CheckCheck, MessageCircle, Mic, MicOff, Send, Sparkles, UserPlus
 import { Button } from '@/components/ui/button';
 import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
-import { completionIssues, defaultPrimaryShiftId, WEEK_DAYS, type DayOperatingSchedule, type SetupAnswers } from '@/lib/scale-setup';
+import { completionIssues, defaultPrimaryShiftId, hasConfiguredScaleOperation, WEEK_DAYS, type DayOperatingSchedule, type SetupAnswers } from '@/lib/scale-setup';
 import { defaultIntervalsFromLegacy, rebalanceShiftsForUnitWorkload } from '@/lib/scale-operating-engine';
 import { isExplicit40HourChoice, interpretTinaMessage, type TinaExtraction } from '@/lib/scale-tina-nlu';
 import { defaultRegimeFor, syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
@@ -164,7 +164,7 @@ export default function ScaleSetupChatMode({
   onSwitchToVisual,
   onComplete,
 }: ScaleSetupChatModeProps) {
-  const initialStage: Stage = answers.segment && answers.segment !== 'geral' && answers.shifts.length > 0 ? 'schedule' : 'segment';
+  const initialStage: Stage = hasConfiguredScaleOperation(answers) ? 'schedule' : 'segment';
   const [stage, setStage] = useState<Stage>(initialStage);
   const [input, setInput] = useState('');
   const [listening, setListening] = useState(false);
@@ -234,8 +234,13 @@ export default function ScaleSetupChatMode({
   const activeEmployees = employees.filter((e) => e.active !== false);
 
   async function selectSegment(segmentId: string, userLabel?: string, customSegment?: string) {
-    const updated = applySegmentToAnswers(answers, segmentId, customSegment);
     const preset = getSegmentPreset(segmentId);
+    if (hasConfiguredScaleOperation(answers)) {
+      pushMessages(userLabel || preset.name, 'Sua unidade já possui configuração. Mantive todos os setores, turnos e horários. Para mudar o segmento ou aplicar outro modelo, use a configuração visual e escolha se deseja preservar os cadastros.');
+      setStage('schedule');
+      return;
+    }
+    const updated = applySegmentToAnswers(answers, segmentId, customSegment);
     onChange(updated);
     if (!(await onSaveNow(updated, 1))) return;
     const daysText = preset.defaultOperatingDays.map((d) => WEEK_DAYS[d]?.slice(0, 3) ?? '').join(', ');
@@ -410,12 +415,25 @@ export default function ScaleSetupChatMode({
     let next: SetupAnswers = { ...answers };
 
     if (ext.segmentId || ext.segmentCustom) {
+      if (hasConfiguredScaleOperation(answers)) {
+        pushMessages(raw, 'Sua unidade já possui configuração. Não substituí os setores, turnos nem horários. Para mudar o segmento, use a configuração visual. Para outros ajustes, envie uma nova mensagem sem solicitar a troca de segmento.');
+        return true;
+      }
       next = applySegmentToAnswers(next, ext.segmentId || 'geral', ext.segmentCustom || undefined);
     }
 
     if (ext.sectors && ext.sectors.length > 0) {
-      const mergedSectors = Array.from(new Set([...next.sectors, ...ext.sectors.map((s) => s.trim()).filter(Boolean)]));
-      next = { ...next, sectors: mergedSectors };
+      const explicitSectors = Array.from(new Set(ext.sectors.map((s) => s.trim()).filter(Boolean)));
+      if (!hasConfiguredScaleOperation(answers)) {
+        // Explicitly provided sectors take precedence over a generic segment example.
+        // Keep only matching suggested shifts; other shifts must be configured.
+        const shifts = next.shifts.filter((shift) => explicitSectors.some((sector) =>
+          sector.toLocaleLowerCase('pt-BR') === shift.sector.toLocaleLowerCase('pt-BR')));
+        const shiftIds = new Set(shifts.map((shift) => shift.id));
+        next = { ...next, sectors: explicitSectors, shifts, coverage: next.coverage.filter((row) => shiftIds.has(row.shift_id)) };
+      } else {
+        next = { ...next, sectors: Array.from(new Set([...next.sectors, ...explicitSectors])) };
+      }
     }
 
     const validTime = (t?: string | null) => Boolean(t && /^([01]\d|2[0-3]):[0-5]\d$/.test(t));

@@ -141,6 +141,13 @@ export const setupAnswersSchema = z.object({
  }).default({}),
 });
 export type SetupAnswers = z.infer<typeof setupAnswersSchema>;
+/** Preset replacement is destructive even before employees have been linked. */
+export function hasConfiguredScaleOperation(a: SetupAnswers): boolean {
+ return Boolean(a.sectors.length || a.jobs.length || a.shifts.length || a.coverage.length ||
+  a.employee_ids.length || Object.keys(a.employee_shifts).length || Object.keys(a.employees_config).length ||
+  a.operating_schedule.length || Object.keys(a.sector_schedules).length || a.period_demands.length ||
+  a.special_dates.length || Object.keys(a.fixed_rest_days).length || Object.keys(a.preferences).length);
+}
 export interface SetupConfig { id: string; company_id: string; unit_id: string; status: 'draft'|'completed'; step: number; answers: SetupAnswers; version: number }
 export const SETUP_QUESTIONS = ['Empresa','Modelo','Funcionamento','Folgas','Jornada diária','Jornada semanal','Setores','Cargos','Turnos','Equipe','Preferências'] as const;
 export function completionIssues(a: SetupAnswers): string[] {
@@ -176,3 +183,4 @@ export function resolveEmployeeShiftIds(a: Pick<SetupAnswers, 'shifts' | 'sector
  const fallback = defaultPrimaryShiftId(a, employeeId);
  return fallback ? [fallback] : [];
 }
+

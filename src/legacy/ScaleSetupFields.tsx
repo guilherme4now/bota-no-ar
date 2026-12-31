@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import {
   WEEK_DAYS,
   defaultPrimaryShiftId,
+  hasConfiguredScaleOperation,
   resolveEmployeeShiftIds,
   shiftDurationDetails,
   type DayOperatingSchedule,
@@ -850,8 +851,7 @@ function PeriodDemandsEditor({ answers: a, onChange }: { answers: SetupAnswers; 
 }
 
 function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onChange: (a: SetupAnswers) => void }) {
-  const hasConfiguredSegment = a.sectors.length > 0 || a.shifts.length > 0;
-  const hasLinkedTeam = a.employee_ids.length > 0;
+  const hasConfiguredSegment = hasConfiguredScaleOperation(a);
   const currentSegment = hasConfiguredSegment ? a.segment || 'geral' : a.segment || '';
   const [pendingSegment, setPendingSegment] = useState<string | null>(null);
 
@@ -913,10 +913,9 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
   }
 
   function requestApplySegment(segmentId: string, synchronize = false) {
-    // Só pede confirmação se a unidade já tem equipe vinculada aos setores/turnos atuais;
-    // ao criar/configurar uma unidade nova, trocar o segmento aplica imediatamente.
+    // Mesmo sem equipe, os horários e setores já cadastrados pertencem à unidade.
     if (hasConfiguredSegment && segmentId === currentSegment && !synchronize) return;
-    if (hasConfiguredSegment && (hasLinkedTeam || synchronize)) {
+    if (hasConfiguredSegment) {
       setPendingSegment(segmentId);
       return;
     }
@@ -928,7 +927,7 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
       <div>
         <h4 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-2">
           1. Qual é o segmento da sua empresa?
-          <HelpTip text="Ao escolher o segmento, o Atentai já preenche automaticamente horários típicos, setores, cargos e turnos recomendados. Você pode editar tudo depois." />
+          <HelpTip text="Em uma unidade nova, escolher um modelo preenche sugestões. Em unidades configuradas, é possível mudar apenas o segmento sem substituir horários, setores e turnos." />
         </h4>
         <p className="text-sm text-muted-foreground mb-4">
           A inteligência artificial analisa o segmento e sugere horários de pico, turnos e convenções coletivas típicas.
@@ -945,7 +944,15 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
               {a.sectors.length} setor(es) e {a.shifts.length} turno(s) configurados atualmente.
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" onClick={() => applySegment(pendingSegment)}>
+              {pendingSegment !== currentSegment && (
+                <Button type="button" size="sm" onClick={() => {
+                  onChange({ ...a, segment: pendingSegment, segment_custom: pendingSegment === 'geral' ? a.segment_custom : '' });
+                  setPendingSegment(null);
+                }}>
+                  Alterar apenas o segmento
+                </Button>
+              )}
+              <Button type="button" size="sm" variant="outline" onClick={() => applySegment(pendingSegment)}>
                 Substituir com este modelo
               </Button>
               <Button type="button" size="sm" variant="outline" onClick={() => setPendingSegment(null)}>

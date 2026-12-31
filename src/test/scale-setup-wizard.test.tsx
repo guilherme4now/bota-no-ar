@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { setupAnswersSchema, type SetupAnswers } from '../lib/scale-setup';
 import ScaleSetupFields, { type SetupEmployee } from '../legacy/ScaleSetupFields';
-import ScaleSetupWizard from '../legacy/ScaleSetupWizard';
+import ScaleSetupWizard, { buildInitialAnswers } from '../legacy/ScaleSetupWizard';
+import { loadOnboardingProgress, saveOnboardingProgress, readLatestScaleOnboardingSeed } from '../lib/onboarding/onboarding-modules';
 
 const mockApiFetch = vi.fn();
 vi.mock('../legacy/lib/api', () => ({
@@ -375,4 +376,34 @@ it('preserva o contrato individual de 40h e não amplia um turno automaticamente
   render(<ScaleSetupFields step={1} answers={answers} employees={sampleEmployees} onChange={onChange} onCrm={vi.fn()} onPreference={vi.fn()}/>);
   fireEvent.click(screen.getByRole('button',{name:/42h\/sem.*8h 24min\/dia/}));
   expect(onChange).toHaveBeenCalledWith(expect.objectContaining({daily_minutes:504,weekly_minutes:2520,employees_config:answers.employees_config,shifts:answers.shifts}));
+});
+
+
+describe('Isolamento dos modelos por unidade', () => {
+  it('não importa o exemplo de padaria do onboarding da empresa para uma nova unidade', () => {
+    const user = 'gestor';
+    const progress = loadOnboardingProgress(user, 'scale', { companyId });
+    progress.completed = true;
+    progress.answers.segmentId = 'padaria';
+    saveOnboardingProgress(user, progress, companyId);
+    try {
+      expect(readLatestScaleOnboardingSeed(companyId, user)?.segmentId).toBe('padaria');
+      const initial = buildInitialAnswers(null);
+      expect(initial.sectors).toEqual([]);
+      expect(initial.shifts).toEqual([]);
+      expect(initial.weekly_minutes).toBe(2520);
+      const saved = buildSampleAnswers();
+      expect(buildInitialAnswers({ id: 'config', company_id: companyId, unit_id: unitId, status: 'draft', step: 2, version: 1, answers: saved })).toEqual(saved);
+    } finally { localStorage.clear(); }
+  });
+
+  it('preserva turnos mesmo antes de vincular colaboradores ao mudar o segmento', () => {
+    const answers = { ...buildSampleAnswers(), employee_ids: [], employee_shifts: {}, employees_config: {} };
+    const onChange = vi.fn();
+    render(<ScaleSetupFields step={0} answers={answers} employees={[]} onChange={onChange} onCrm={vi.fn()} onPreference={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Padaria/ }));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Alterar apenas o segmento' }));
+    expect(onChange).toHaveBeenCalledWith({ ...answers, segment: 'padaria', segment_custom: '' });
+  });
 });
