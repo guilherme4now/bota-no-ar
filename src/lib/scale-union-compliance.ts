@@ -100,6 +100,29 @@ type NightMinutes = {
   nightExtensionReducedMinutes: number;
 };
 const nightMinutesCache = new Map<string, NightMinutes>();
+// Candidate shifts often differ by a single minute. Reuse unit-local
+// classification for the same absolute minute without approximating DST.
+const localMinuteCache = new Map<string, {hour:number;date:string}>();
+const LOCAL_MINUTE_CACHE_LIMIT = 50000;
+const localFormatters = new Map<string, Intl.DateTimeFormat>();
+function localMinuteInfo(t:number,timezone:string){
+  const minute=Math.floor(t/60000);
+  const key=timezone+'|'+minute;
+  const cached=localMinuteCache.get(key);
+  if(cached)return cached;
+  let formatter=localFormatters.get(timezone);
+  if(!formatter){
+    formatter=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'});
+    localFormatters.set(timezone,formatter);
+  }
+  const parts=formatter.formatToParts(minute*60000);
+  const get=(type:string)=>parts.find(p=>p.type===type)?.value??'';
+  const value={hour:Number(get('hour')),date:get('year')+'-'+get('month')+'-'+get('day')};
+  if(localMinuteCache.size>=LOCAL_MINUTE_CACHE_LIMIT)localMinuteCache.delete(localMinuteCache.keys().next().value!);
+  localMinuteCache.set(key,value);
+  return value;
+}
+
 const NIGHT_CACHE_LIMIT = 2048;
 
 function contractRegime(employeeId: string, regimes: Record<string, EmployeeContractRegime>, rules?: PlanningRules): EmployeeContractRegime {
@@ -150,12 +173,11 @@ export function calculateNightReducedMinutes(
     const isBreakSlice = safeBreakMinutes > 0 && t >= breakStartMs && next <= breakEndMs;
     if (!isBreakSlice) {
       // Unit-local hour, independent of the server or browser timezone.
-      const h = Number(formatInTimeZone(t, timezone, 'H'));
+      const {hour:h,date:curDateLocal} = localMinuteInfo(t,timezone);
       const sliceMin = (next - t) / 60_000;
       if (h >= 22 || h < 5) {
         rawNightMinutes += sliceMin;
       } else if (h >= 5 && h < 12) {
-        const curDateLocal = formatInTimeZone(t, timezone, 'yyyy-MM-dd');
         if (curDateLocal !== startDateLocal) {
           post5amMinutes += sliceMin;
         }
@@ -778,3 +800,4 @@ export function auditUnionCompliance(
       : `Atenção: foram identificadas ${errors} pendência(s) trabalhista(s) crítica(s) e ${warnings} aviso(s). Conferir CCT e folha.`,
   };
 }
+

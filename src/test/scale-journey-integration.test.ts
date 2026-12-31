@@ -191,3 +191,60 @@ it('rejeita referências de outra unidade inclusive ao salvar rascunho',async()=
  expect(res.status).toBe(400);
  expect((await res.json()).error).toContain('não pertencem à unidade');
 });
+
+it('Janeiro de 2027: sugestões noturnas, cinco semanas salvas/publicadas e saldo equivalente de 42h',async()=>{
+ const {request,state,client}=fixture();
+ adminRpc.mockReset();
+ const {generateMonthlyPlan}=await import('../lib/scale-monthly');
+ const {suggestShiftHourExtensions}=await import('../lib/scale-hour-suggestions');
+ const {effectiveCltMinutes}=await import('../lib/scale-union-compliance');
+ const {weekDates,netMinutes}=await import('../lib/scale-planning');
+ const shift2='88888888-8888-4888-8888-888888888888';
+ const cfg=setupAnswersSchema.parse({...answers,sectors:['Portaria'],daily_minutes:504,weekly_minutes:2520,
+  shifts:[{id:SHIFT,name:'Portaria 1',sector:'Portaria',start:'17:00',end:'00:00',pause:60},{id:shift2,name:'Portaria 2',sector:'Portaria',start:'00:00',end:'06:00',pause:60}],
+  employee_shifts:{[EMP]:[SHIFT],[OTHER]:[shift2]},
+  operating_schedule:[0,1,2,3,4,5,6].map(day=>({day,enabled:true,intervals:[{start:'00:00',end:'24:00'}]})),
+  coverage:[0,1,2,3,4].flatMap(day=>[SHIFT,shift2].map(shift_id=>({day,shift_id,minimum:1,ideal:1}))),
+ });
+ state.scale_setup_configs={status:'completed',version:3,answers:cfg};
+ state.scale_employees=[{id:EMP,display_name:'Douglas (teste)',active:true},{id:OTHER,display_name:'Thiago (teste)',active:true}];
+ const context=async()=>{
+  const r=await handleScalePlanning(new Request('https://test.invalid/scale/planning?company_id='+COMPANY+'&unit_id='+UNIT+'&planning_month=2027-01'),client,EMP);
+  expect(r.status).toBe(200);return (await r.json()).data.context;
+ };
+ const initial=await context();
+ const original=generateMonthlyPlan('2027-01',initial);
+ const week='2027-01-04';
+ const suggestions=suggestShiftHourExtensions(initial,original.weeklySummaries[week]!.assignments,weekDates(week),'Portaria');
+ const shifts=cfg.shifts.map(sh=>{
+  const suggestion=suggestions.find(s=>s.original.id===sh.id&&s.people.every(p=>p.recommendedEquivalentMinutes===2520));
+  expect(suggestion).toBeDefined();return suggestion!.proposed;
+ });
+ state.scale_setup_configs={status:'completed',version:4,answers:{...cfg,shifts}};
+ const c=await context(),month=generateMonthlyPlan('2027-01',c);
+ expect(month.dates).toHaveLength(31);
+ expect(month.mondays).toHaveLength(5);
+ expect(month.overallCoveragePercent).toBe(100);
+ expect(month.issues).toEqual([]);
+ for(const [i,monday] of month.mondays.entries()){
+  const rows=month.weeklySummaries[monday]!.assignments;
+  for(const employee of [EMP,OTHER]){
+   const work=rows.filter(a=>a.employee_id===employee);
+   expect(work).toHaveLength(5);
+   expect(work.reduce((n,a)=>n+effectiveCltMinutes(a,c.timezone),0)).toBe(2520);
+   expect(work.reduce((n,a)=>n+netMinutes(a),0)).toBeLessThan(2520);
+  }
+  const id='66666666-6666-4666-8666-66666666666'+i;
+  const payload={period_start:monday,setup_version:4,assignments:rows,week_index:i};
+  state.scale_weekly_plans=[];
+  adminRpc.mockResolvedValueOnce({data:id,error:null});
+  expect((await request('save',payload)).status).toBe(200);
+  state.scale_weekly_plans=[{id,period_start:monday,status:'draft',version:1,deleted_at:null}];
+  adminRpc.mockResolvedValueOnce({data:id,error:null});
+  expect((await request('publish',{...payload,plan_id:id,version:1})).status).toBe(200);
+  state.scale_shifts=[...(state.scale_shifts as unknown[]),...rows.map(row=>({...row,status:'published'}))];
+  state.scale_weekly_plans=[{id,period_start:monday,status:'published',version:2,deleted_at:null}];
+  expect((await request('publish',{...payload,plan_id:id,version:1})).status).toBe(400);
+ }
+ expect(adminRpc).toHaveBeenCalledTimes(10);
+},20000);

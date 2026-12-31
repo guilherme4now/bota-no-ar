@@ -2,6 +2,7 @@ import { describe,it,expect } from 'vitest';
 import { createScaleDemoContext } from '@/lib/scale-demo';
 import { setupAnswersSchema } from '@/lib/scale-setup';
 import { assignmentAllowed, employeeEffectiveLimits, makeAssignment,weekDates } from '@/lib/scale-planning';
+import { effectiveCltMinutes } from '@/lib/scale-union-compliance';
 import { suggestShiftHourExtensions, simulateCollectiveCompensation } from '@/lib/scale-hour-suggestions';
 import { createHourCoverageModel } from '@/lib/scale-hour-coverage';
 import { rebalanceShiftsForUnitWorkload } from '@/lib/scale-operating-engine';
@@ -41,8 +42,10 @@ describe('Jornada padrão e sugestões de ampliação',()=>{
     c.answers={...c.answers,sectors:['Portaria'],shifts:[night],operating_schedule:[0,1,2,3,4,5,6].map(day=>({day,enabled:true,intervals:[{start:'00:00',end:'24:00'}]}))};
     const rows=dates.slice(0,5).map(d=>makeAssignment(emp.id,night,d,c.timezone));
     const suggestion=suggestShiftHourExtensions(c,rows,dates)[0];
-    expect(suggestion?.people[0]).toMatchObject({currentMinutes:1620,recommendedMinutes:2520,limitMinutes:2520});
-    expect(suggestion?.addedMinutesPerDay).toBe(180);
+    expect(suggestion?.people[0]).toMatchObject({currentMinutes:1620,limitMinutes:2520});
+    expect(suggestion?.people[0]?.recommendedEquivalentMinutes).toBeLessThanOrEqual(2520);
+    expect(suggestion?.people[0]?.recommendedMinutes).toBeLessThan(2520);
+    expect(suggestion?.addedMinutesPerDay).toBeLessThan(180);
     expect(suggestion?.nightReview).toBe(true);
   });
   it('não ampliará turno compartilhado por um contrato de 40h',()=>{
@@ -193,5 +196,56 @@ describe('Auditoria de cobertura horária e contratos',()=>{
     expect(assignmentAllowed(makeAssignment(emp.id,{...shift,end:'17:24'},dates[0]!,c.timezone),c)).toBe(false);
     delete c.answers.employees_config[emp.id];
     expect(employeeEffectiveLimits(emp.id,weekDates('2027-12-20'),c)).toMatchObject({maxDailyMinutes:480,maxWeeklyMinutes:2400});
+  });
+});
+
+describe('Jornada noturna: saldo computado e não apenas horas de relógio',()=>{
+  it.each([['Douglas','17:00','00:00'],['Thiago','00:00','06:00']])('limita todas as sugestões de %s a 8h24 e 42h computadas', (name,start,end)=>{
+    const {c,emp,shift}=fixture();
+    const original={...shift,name:'Portaria',sector:'Portaria',start,end,pause:60};
+    c.employees=[{...emp,display_name:name}];
+    c.answers={...c.answers,sectors:['Portaria'],shifts:[original],operating_schedule:[0,1,2,3,4,5,6].map(day=>({day,enabled:true,intervals:[{start:'00:00',end:'24:00'}]}))};
+    const rows=dates.slice(0,5).map(d=>makeAssignment(emp.id,original,d,c.timezone));
+    const suggestions=suggestShiftHourExtensions(c,rows,dates,'Portaria');
+    expect(suggestions.length).toBeGreaterThan(0);
+    for (const suggestion of suggestions){
+      const proposed=dates.slice(0,5).map(d=>makeAssignment(emp.id,suggestion.proposed,d,c.timezone));
+      const computed=proposed.map(a=>effectiveCltMinutes(a,c.timezone));
+      expect(computed.every(n=>n<=504)).toBe(true);
+      expect(suggestion.people[0]?.recommendedEquivalentMinutes).toBe(computed.reduce((a,b)=>a+b,0));
+      expect(suggestion.people[0]?.recommendedEquivalentMinutes).toBeLessThanOrEqual(2520);
+      expect(suggestion.people[0]?.recommendedMinutes).toBeLessThan(2520);
+      expect(suggestion.proposed.pause).toBeGreaterThanOrEqual(60);
+    }
+    expect(Math.max(...suggestions.map(s=>s.people[0]!.recommendedEquivalentMinutes))).toBeGreaterThanOrEqual(2510);
+  });
+  it('compensação noturna mantém os limites de 10h/dia e 42h/semana computadas',()=>{
+    const {c,emp,shift}=fixture();
+    const original={...shift,start:'17:00',end:'00:00',pause:60};
+    c.answers={...c.answers,shifts:[original],operating_schedule:[0,1,2,3,4,5,6].map(day=>({day,enabled:true,intervals:[{start:'00:00',end:'24:00'}]})),period_demands:[{day:2,start:'00:00',end:'04:00',minimum:1,sector:'Atendimento'}]};
+    const rows=dates.slice(0,5).map(d=>makeAssignment(emp.id,original,d,c.timezone));
+    const agreement={employeeId:emp.id,instrument:'ACT exemplo',validFrom:dates[0]!,validUntil:dates[6]!,dailyMaxMinutes:600,confirmed:true};
+    const simulations=simulateCollectiveCompensation(c,rows,dates,agreement);
+    expect(simulations.length).toBeGreaterThan(0);
+    for(const s of simulations){
+      const computed=s.days.map(d=>effectiveCltMinutes(makeAssignment(emp.id,d.proposed,d.date,c.timezone),c.timezone));
+      expect(computed.every(n=>n<=600)).toBe(true);
+      expect(s.proposedEquivalentMinutes).toBe(computed.reduce((a,b)=>a+b,0));
+      expect(s.proposedEquivalentMinutes).toBeLessThanOrEqual(2520);
+      expect(s.days.some(d=>d.equivalentMinutes>504)).toBe(true);
+    }
+  });
+  it('usa a mesma configuração de prorrogação noturna da auditoria',()=>{
+    const {c,emp,shift}=fixture();
+    const original={...shift,start:'22:00',end:'05:00',pause:60};
+    c.answers={...c.answers,shifts:[original],union_cct:{...c.answers.union_cct,apply_night_extension_sumula_60:true},operating_schedule:[0,1,2,3,4,5,6].map(day=>({day,enabled:true,intervals:[{start:'00:00',end:'24:00'}]}))};
+    const rows=dates.slice(0,5).map(d=>makeAssignment(emp.id,original,d,c.timezone));
+    const suggestions=suggestShiftHourExtensions(c,rows,dates);
+    expect(suggestions.length).toBeGreaterThan(0);
+    for(const s of suggestions){
+      const totals=dates.slice(0,5).map(d=>effectiveCltMinutes(makeAssignment(emp.id,s.proposed,d,c.timezone),c.timezone,true));
+      expect(totals.every(n=>n<=504)).toBe(true);
+      expect(s.people[0]?.recommendedEquivalentMinutes).toBe(totals.reduce((a,b)=>a+b,0));
+    }
   });
 });
