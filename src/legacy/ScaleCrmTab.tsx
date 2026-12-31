@@ -7,6 +7,7 @@ import { apiFetch } from './lib/api';
 import { CRM_STAGES, extractCrmMeta, getEmployeeLifecycleStatus } from './lib/scaleCrm';
 import ScaleCrmEditor, { type CrmContact } from './ScaleCrmEditor';
 import type { SetupConfig } from '@/lib/scale-setup';
+import { defaultRegimeFor } from './ScaleSetupFields';
 import { ScaleSmartImport } from './ScaleSmartImport';
 import PlatformWhatsAppTab from './PlatformWhatsAppTab';
 
@@ -50,9 +51,10 @@ export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmT
     },
   });
 
-  const { data: setup } = useQuery<SetupConfig | null>({
+  const { data: setup, isPending: setupPending, isFetching: setupFetching, isFetchedAfterMount: setupFresh, error: setupError, refetch: refetchSetup } = useQuery<SetupConfig | null>({
     queryKey: ['scale-setup', companyId, unitId],
     staleTime: 15000,
+    refetchOnMount: 'always',
     retry: false,
     queryFn: async () => {
       const res = await apiFetch(`/scale/setup?company_id=${companyId}&unit_id=${unitId}`);
@@ -74,6 +76,8 @@ export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmT
       setEditor(null);
       if (body.warning) {
         setFeedback({ type: 'error', text: body.warning });
+      } else if (body.setup_sync === 'not_configured') {
+        setFeedback({ type: 'success', text: 'Ficha salva. A jornada ficará disponível ao configurar a escala desta unidade.' });
       } else if (values['regime_scope'] === 'review_unapproved') {
         setFeedback({
           type: 'success',
@@ -120,11 +124,13 @@ export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmT
   });
 
   function getEmployeeSector(c: CrmContact): string {
-    return extractCrmMeta(c.scale_crm_records?.[0]?.notes || '').sector || 'Geral';
+    return setup?.answers.employees_config?.[c.id]?.sector || extractCrmMeta(c.scale_crm_records?.[0]?.notes || '').sector || 'Geral';
   }
 
   function getEmployeeRegime(c: CrmContact): string {
-    const code = extractCrmMeta(c.scale_crm_records?.[0]?.notes || '').regime || '5x2_8h24';
+    const config = setup?.answers.employees_config?.[c.id];
+    const meta = extractCrmMeta(c.scale_crm_records?.[0]?.notes || '');
+    const code = config?.regime || meta.regime || '5x2_8h24';
     if (code === '5x2_8h48') return '5x2 (44h · Histórico)';
     if (code === '5x2_8h24') return '5x2 (42h)';
     if (code === '5x2_8h') return '5x2 (40h)';
@@ -136,7 +142,10 @@ export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmT
     if (code === 'part_time_30h') return 'Parcial 30h';
     if (code === 'scale_4x3_36h') return '4x3 (36h)';
     if (code === 'scale_12x36') return '12x36';
-    if (code === 'custom') return 'Personalizada';
+    if (code === 'custom') {
+      const hours = config || meta.customHours;
+      return hours ? `Personalizada (${hours.weekly_hours}h/sem · ${hours.daily_hours}h/dia)` : 'Personalizada (revisar horas)';
+    }
     return '5x2 (42h)';
   }
 
@@ -308,7 +317,9 @@ export default function ScaleCrmTab({ companyId, unitId, onContinue }: ScaleCrmT
       </div>
     )}
 
-    {editor && <ScaleCrmEditor contact={editor.contact} saving={save.isPending} unitSectors={setup?.answers.sectors} unitJobs={setup?.answers.jobs} segment={setup?.answers.segment} defaultRegime={editor.contact ? setup?.answers.employees_config?.[editor.contact.id]?.regime : undefined} configuredSector={editor.contact ? setup?.answers.employees_config?.[editor.contact.id]?.sector : undefined} configuredSex={editor.contact ? setup?.answers.unit_rules?.sex?.[editor.contact.id] : undefined} onClose={() => setEditor(null)} onSave={async (values) => { await save.mutateAsync(values); }} />}
+    {editor && (setupPending || (!setupFresh && setupFetching)) && <p role="status">Carregando jornada do colaborador…</p>}
+    {editor && setupError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">Não foi possível consultar a jornada atual. <Button type="button" variant="outline" onClick={() => void refetchSetup()}>Tentar novamente</Button><Button type="button" variant="ghost" onClick={() => setEditor(null)}>Cancelar</Button></div>}
+    {editor && !setupPending && (setupFresh || !setupFetching) && !setupError && <ScaleCrmEditor contact={editor.contact} saving={save.isPending} unitSectors={setup?.answers.sectors} unitJobs={setup?.answers.jobs} segment={setup?.answers.segment} defaultRegime={setup ? defaultRegimeFor(setup.answers) : undefined} configuredSector={editor.contact ? setup?.answers.employees_config?.[editor.contact.id]?.sector : undefined} configuredContract={editor.contact ? setup?.answers.employees_config?.[editor.contact.id] : undefined} configuredSex={editor.contact ? setup?.answers.unit_rules?.sex?.[editor.contact.id] : undefined} onClose={() => setEditor(null)} onSave={async (values) => { await save.mutateAsync(values); }} />}
     <ScaleSmartImport open={showImport} onOpenChange={setShowImport} companyId={companyId} unitId={unitId} existingContacts={data} onImported={() => void invalidateScaleQueries()} />
   </section>;
 }

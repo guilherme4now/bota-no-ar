@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { setupAnswersSchema, type SetupAnswers } from '../lib/scale-setup';
-import ScaleSetupFields, { type SetupEmployee } from '../legacy/ScaleSetupFields';
+import ScaleSetupFields, { employeeConfigFromCrm, type SetupEmployee } from '../legacy/ScaleSetupFields';
 import ScaleSetupWizard, { buildInitialAnswers } from '../legacy/ScaleSetupWizard';
 import { loadOnboardingProgress, saveOnboardingProgress, readLatestScaleOnboardingSeed } from '../lib/onboarding/onboarding-modules';
 
@@ -409,7 +409,7 @@ describe('Isolamento dos modelos por unidade', () => {
 });
 
 describe('Guided setup version regression', () => {
-  it('adds a 42h employee and reaches review without a self-inflicted version conflict', async () => {
+  it.each([['5x2_8h24',42,8.4], ['custom',24,8]] as const)('adds a %s employee and reaches review without a self-inflicted version conflict', async (regime, weekly, daily) => {
     const newId = '77777777-7777-4777-8777-777777777777';
     let version = 4;
     let answers = buildSampleAnswers();
@@ -444,7 +444,11 @@ describe('Guided setup version regression', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Novo colaborador' }));
     fireEvent.change(screen.getByPlaceholderText('Ex: Aline Silva'), { target: { value: 'Ana QA' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continuar para jornada' }));
-    fireEvent.change(screen.getByLabelText(/Tipo de Escala/), { target: { value: '5x2_8h24' } });
+    fireEvent.change(screen.getByLabelText(/Tipo de Escala/), { target: { value: regime } });
+    if (regime === 'custom') {
+      fireEvent.change(screen.getByLabelText('Jornada semanal (h)'), {target:{value:String(weekly)}});
+      fireEvent.change(screen.getByLabelText('Limite diário (h)'), {target:{value:String(daily)}});
+    }
     fireEvent.change(screen.getByLabelText(/Sexo \(regras/), { target: { value: 'F' } });
     fireEvent.click(screen.getByRole('button', { name: 'Revisar alterações' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar e salvar' }));
@@ -453,7 +457,7 @@ describe('Guided setup version regression', () => {
     await screen.findByText('Etapa 5 de 5 — Revisar e Gerar');
     expect(createdWithDefer).toBe(true);
     expect(answers.employee_ids).toContain(newId);
-    expect(answers.employees_config[newId]).toMatchObject({ weekly_hours: 42, daily_hours: 8.4, sunday_rotation_1x1: true });
+    expect(answers.employees_config[newId]).toMatchObject({ regime, weekly_hours: weekly, daily_hours: daily, sunday_rotation_1x1: true });
     expect(screen.queryByText(/mudou em outra janela/)).not.toBeInTheDocument();
   });
 
@@ -477,5 +481,29 @@ describe('Guided setup version regression', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Revisar configuração' }));
     await screen.findByText('Etapa 5 de 5 — Revisar e Gerar');
     expect(savedVersion).toBe(5);
+  });
+});
+
+describe('CRM and guided setup share employee settings', () => {
+  it('materializes custom 24h/8h from CRM notes when selecting an employee with no saved unit config', () => {
+    const e: SetupEmployee = { id: empId, display_name:'Pessoa QA', job_title:'Porteiro', active:true, phone:null,
+      scale_crm_records:[{stage:'active',notes:'[Setor: Portaria] [Escala: custom] [Sexo: F] [Horas semanais: 24] [Limite diário: 8]',follow_up_at:null}] };
+    const a = {...buildSampleAnswers(), employee_ids:[], employee_shifts:{}, employees_config:{}};
+    const onChange = vi.fn<(a:SetupAnswers)=>void>();
+    render(<ScaleSetupFields step={3} answers={a} employees={[e]} onChange={onChange} onCrm={vi.fn()} onPreference={vi.fn()}/>);
+    fireEvent.click(screen.getByRole('checkbox',{name:/Pessoa QA/}));
+    expect(onChange.mock.calls[0]?.[0].employees_config[empId]).toMatchObject({regime:'custom',weekly_hours:24,daily_hours:8,sunday_rotation_1x1:true});
+    expect(employeeConfigFromCrm({...a, employees_config:{[empId]:{regime:'custom',sector:'Portaria',weekly_hours:20,daily_hours:5}}},e)).toMatchObject({weekly_hours:20,daily_hours:5});
+  });
+
+  it('offers generic segment suggestions without automatically changing existing sectors or roles', () => {
+    const a = {...buildSampleAnswers(),segment:'geral'};
+    const onChange = vi.fn<(a:SetupAnswers)=>void>();
+    render(<ScaleSetupFields step={2} answers={a} employees={sampleEmployees} onChange={onChange} onCrm={vi.fn()} onPreference={vi.fn()}/>);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('button',{name:'Motorista'})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Motorista'}));
+    expect(onChange.mock.calls[0]?.[0].jobs).toEqual(['Porteiro','Motorista']);
+    expect(onChange.mock.calls[0]?.[0].sectors).toEqual(a.sectors);
   });
 });

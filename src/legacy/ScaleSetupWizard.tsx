@@ -25,7 +25,8 @@ import { applyFeasibilityAlternative, diagnoseScaleFeasibility } from '@/lib/sca
 import { optimizeScaleStrategically } from '@/lib/scale-strategy';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { apiFetch } from './lib/api';
-import ScaleSetupFields, { defaultRegimeFor, type SetupEmployee } from './ScaleSetupFields';
+import { customContractHours } from './lib/scaleCrm';
+import ScaleSetupFields, { defaultRegimeFor, employeeConfigFromCrm, type SetupEmployee } from './ScaleSetupFields';
 import ScalePreferenceEditor from './ScalePreferenceEditor';
 import ScaleCrmEditor from './ScaleCrmEditor';
 import ScaleSetupChatMode, { formatMinutesLabel } from './ScaleSetupChatMode';
@@ -62,7 +63,16 @@ async function read<T>(path: string): Promise<T> {
   return body.data;
 }
 
-function normalizeSelectedEmployeeShifts(a: SetupAnswers): SetupAnswers {
+function normalizeSelectedEmployeeShifts(a: SetupAnswers, employees: SetupEmployee[]): SetupAnswers {
+  const configs = { ...a.employees_config };
+  let hasMissingConfig = false;
+  for (const e of employees) {
+    if (a.employee_ids.includes(e.id) && !configs[e.id]) {
+      configs[e.id] = employeeConfigFromCrm(a, e);
+      hasMissingConfig = true;
+    }
+  }
+  if (hasMissingConfig) a = { ...a, employees_config: configs };
   if (!a.shifts.length) return a;
   const validIds = new Set(a.shifts.map((s) => s.id));
   let changed = false;
@@ -176,7 +186,7 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
     setSaving(true);
     setError('');
     try {
-      const normalized = normalizeSelectedEmployeeShifts(a);
+      const normalized = normalizeSelectedEmployeeShifts(a, employees);
       const parsed = setupAnswersSchema.parse(normalized);
       const res = await apiFetch('/scale/setup', {
         method: 'POST',
@@ -848,13 +858,14 @@ function SetupSession({ companyId, unitId, companyName, initialMode, onClose, on
                     ? (values['regime'] as SetupAnswers['employees_config'][string]['regime'])
                     : defaultRegimeFor(answers);
                 const regimePreset = DEFAULT_REGIMES[chosenRegimeKey] ?? DEFAULT_REGIMES['5x2_8h24'];
+                const customHours = chosenRegimeKey === 'custom' ? customContractHours(values['weekly_hours'], values['daily_hours']) : null;
                 const nextEmployeesConfig: SetupAnswers['employees_config'] = {
                   ...answers.employees_config,
                   [newId]: {
                     sector: chosenSector,
                     regime: chosenRegimeKey,
-                    daily_hours: regimePreset?.dailyHours ?? 8.4,
-                    weekly_hours: regimePreset?.weeklyHours ?? 42,
+                    daily_hours: customHours?.daily_hours ?? regimePreset?.dailyHours ?? 8.4,
+                    weekly_hours: customHours?.weekly_hours ?? regimePreset?.weeklyHours ?? 42,
                     ...(values['sex'] === 'F' ? { sunday_rotation_1x1: true } : values['sex'] === 'M' ? { sunday_rotation_1x1: false } : {}),
                   },
                 };

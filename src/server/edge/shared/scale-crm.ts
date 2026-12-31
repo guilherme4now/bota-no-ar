@@ -7,6 +7,9 @@ import {
   extractCrmMeta,
   normalizeEmployeePhone,
   SCALE_REGIME_HOURS,
+  customContractHours,
+  customContractNotes,
+  type CustomContractHours,
 } from '../../../legacy/lib/scaleCrm';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -72,7 +75,7 @@ async function syncEmployeeConfigToSetup(
   companyId: string,
   unitId: string,
   employeeId: string,
-  params: { sector?: string | undefined; regime?: string | undefined; sex?: string | undefined; stage: string; includeInScale?: boolean },
+  params: { sector?: string | undefined; regime?: string | undefined; sex?: string | undefined; stage: string; includeInScale?: boolean; customHours?: CustomContractHours | null },
 ) {
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -98,7 +101,9 @@ async function syncEmployeeConfigToSetup(
       const validRegime = params.regime && params.regime in SCALE_REGIME_HOURS
         ? params.regime
         : (typeof prev['regime'] === 'string' ? prev['regime'] : '5x2_8h24');
-      const hours = validRegime === 'custom' && prev['regime'] === 'custom'
+      const hours = validRegime === 'custom' && params.customHours
+        ? params.customHours
+        : validRegime === 'custom' && prev['regime'] === 'custom'
         ? { daily_hours: prev['daily_hours'] ?? 8.4, weekly_hours: prev['weekly_hours'] ?? 42 }
         : SCALE_REGIME_HOURS[validRegime] ?? { daily_hours: 8.4, weekly_hours: 42 };
       const sector = params.sector || (typeof prev['sector'] === 'string' ? prev['sector'] : 'Geral');
@@ -354,9 +359,16 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
     const sectorValue = typeof body['sector'] === 'string' ? body['sector'].trim() : incomingMeta.sector;
     const sexValue = typeof body['sex'] === 'string' ? body['sex'] : incomingMeta.sexRecorded ? incomingMeta.sex : undefined;
     if (regimeValue && !Object.hasOwn(SCALE_REGIME_HOURS, regimeValue)) return json({ error: 'Jornada inválida.' }, 400);
+    const hasExplicitHours = Object.hasOwn(body, 'weekly_hours') || Object.hasOwn(body, 'daily_hours');
+    const customHours = regimeValue === 'custom'
+      ? (hasExplicitHours ? customContractHours(body['weekly_hours'], body['daily_hours']) : incomingMeta.customHours)
+      : null;
+    if (regimeValue === 'custom' && !customHours) {
+      return json({ error: 'Informe a jornada semanal (4 a 60h) e o limite diário (1 a 24h) da jornada personalizada.' }, 400);
+    }
     if (sexValue !== undefined && !['', 'M', 'F'].includes(sexValue)) return json({ error: 'Sexo inválido.' }, 400);
     if (sectorValue.includes(']') || sectorValue.length > 160) return json({ error: 'Setor inválido.' }, 400);
-    notes = [sectorValue && `[Setor: ${sectorValue}]`, regimeValue && `[Escala: ${regimeValue}]`, sexValue !== undefined && `[Sexo: ${sexValue || 'N'}]`, incomingMeta.cleanNotes].filter(Boolean).join(' ');
+    notes = [sectorValue && `[Setor: ${sectorValue}]`, regimeValue && `[Escala: ${regimeValue}]`, sexValue !== undefined && `[Sexo: ${sexValue || 'N'}]`, customHours && customContractNotes(customHours), incomingMeta.cleanNotes].filter(Boolean).join(' ');
     if (notes.length > 4000) return json({ error: 'As observações ultrapassam o limite da ficha.' }, 400);
     const phone = normalizeEmployeePhone(typeof body['phone'] === 'string' ? body['phone'] : '');
     if (!body['employee_id']) {
@@ -383,6 +395,7 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
         : null;
 
     let warning: string | undefined;
+    let setupSync: 'synced' | 'failed' | 'not_configured' | 'deferred' | undefined;
     if (savedEmployeeId) {
       const regime = regimeValue;
       const sector = sectorValue;
@@ -399,21 +412,24 @@ export async function handleScaleCrm(req: Request, client: SupabaseClient, userI
       // would increment the version behind the wizard's back. Never defer edits
       // to existing employees from the standalone CRM.
       const deferSetupSync = body['defer_setup_sync'] === true && !body['employee_id'] && body['include_in_scale'] !== true;
-      if (!deferSetupSync) {
+      if (deferSetupSync) setupSync = 'deferred';
+      else {
         const sync = await syncEmployeeConfigToSetup(client, companyId, unitId, savedEmployeeId, {
         sector,
         regime,
         sex,
+        customHours,
         stage: body['stage'],
         includeInScale: body['include_in_scale'] === true,
         });
+        setupSync = sync;
         if (sync === 'failed') warning = 'Ficha salva, mas a jornada ainda não foi sincronizada com a escala. Reabra a ficha e salve novamente antes de gerar a escala.';
       }
     } else {
       warning = 'A gravação retornou sem identificação do colaborador. Atualize a lista antes de tentar novamente.';
     }
 
-    return json({ data, ...(warning ? { warning } : {}) });
+    return json({ data, ...(setupSync ? { setup_sync: setupSync } : {}), ...(warning ? { warning } : {}) });
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : 'Não foi possível carregar o CRM.' }, 400);
   }

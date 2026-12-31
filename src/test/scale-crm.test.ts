@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import {
   normalizeEmployeePhone,
   canManageScale,
@@ -507,5 +507,69 @@ describe('Employee CRM rules', () => {
     expect(new Set(portariaShifts.map((a) => a.starts_at.slice(0, 10))).size).toBe(7);
     expect(portariaShifts.filter((a) => a.employee_id === EMP_ID).length).toBe(5);
     expect(portariaShifts.filter((a) => a.employee_id === EMP_ID_2).length).toBe(5);
+  });
+});
+describe('CRM contract round trip — custom hours and sex', () => {
+  const contact = {
+    id: EMP_ID, display_name: 'Pessoa QA', phone: null, job_title: 'Porteiro', active: true,
+    scale_crm_records: [{ stage: 'active', notes: '[Setor: Geral] [Escala: 5x2_8h24] [Sexo: N]', follow_up_at: null }],
+  };
+
+  it('shows the actual saved custom 24h/8h and sex instead of stale CRM metadata; saves changed hours', async () => {
+    const onSave = vi.fn(async (_values: Record<string, unknown>) => {});
+    render(createElement(ScaleCrmEditor, {
+      contact, saving: false, onClose: vi.fn(), onSave, configuredSector: 'Portaria',
+      configuredContract: { regime: 'custom', weekly_hours: 24, daily_hours: 8 }, configuredSex: 'F',
+      unitSectors: ['Portaria'],
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar para jornada' }));
+    expect(screen.getByLabelText(/Tipo de Escala/)).toHaveValue('custom');
+    expect(screen.getByLabelText('Setor de Atuação')).toHaveValue('Portaria');
+    expect(screen.getByLabelText('Jornada semanal (h)')).toHaveValue(24);
+    expect(screen.getByLabelText('Limite diário (h)')).toHaveValue(8);
+    expect(screen.getByLabelText(/Sexo \(regras/)).toHaveValue('F');
+    fireEvent.change(screen.getByLabelText('Jornada semanal (h)'), { target: { value: '20' } });
+    fireEvent.change(screen.getByLabelText(/Sexo \(regras/), { target: { value: 'M' } });
+    expect(screen.getByText('Aplicação da nova jornada')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar alterações' }));
+    expect(screen.getByText(/20h\/sem · limite 8h\/dia/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar e salvar' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0]?.[0]).toMatchObject({ regime: 'custom', weekly_hours: 20, daily_hours: 8, sex: 'M', sector: 'Portaria' });
+  });
+
+  it('persists a freshly registered custom contract in CRM notes and generator configuration', async () => {
+    const onSetupUpdate = vi.fn();
+    const client = createMockSupabase({ onSetupUpdate, setupAnswers: { employee_ids: [], employees_config: {} } });
+    const response = await handleScaleCrm(new Request('https://app.test/scale/crm', {
+      method: 'POST', body: JSON.stringify({ company_id: COMPANY_ID, unit_id: UNIT_ID, display_name: 'Pessoa QA',
+        stage: 'active', regime: 'custom', weekly_hours: 24, daily_hours: 8, sector: 'Portaria', sex: 'F', confirmed: true,
+        notes: '[Escala: 5x2_8h24] [Horas semanais: 42] [Limite diário: 8.4] [Sexo: M] Observação' }),
+    }), client, 'manager');
+    expect(response.status).toBe(200);
+    const savedNotes = '[Setor: Portaria] [Escala: custom] [Sexo: F] [Horas semanais: 24] [Limite diário: 8] Observação';
+    expect(client.rpc).toHaveBeenCalledWith('save_scale_crm_contact', expect.objectContaining({ p_notes: savedNotes }));
+    expect(extractCrmMeta(savedNotes)).toMatchObject({ regime: 'custom', sex: 'F', customHours: {weekly_hours:24,daily_hours:8}, cleanNotes: 'Observação' });
+    expect(onSetupUpdate.mock.calls[0]?.[0]?.answers).toMatchObject({ employees_config: { [EMP_ID]: { regime: 'custom', weekly_hours: 24, daily_hours: 8, sunday_rotation_1x1: true } }, unit_rules: {sex: {[EMP_ID]:'F'}} });
+  });
+
+  it('rejects incomplete custom contract before writing any contact', async () => {
+    const client = createMockSupabase({});
+    const res = await handleScaleCrm(new Request('https://app.test/scale/crm', {
+      method:'POST', body: JSON.stringify({ company_id:COMPANY_ID,unit_id:UNIT_ID,display_name:'Pessoa QA',stage:'active',regime:'custom',weekly_hours:24,confirmed:true }),
+    }), client, 'manager');
+    expect(res.status).toBe(400);
+    expect(client.rpc).not.toHaveBeenCalledWith('save_scale_crm_contact', expect.anything());
+  });
+
+  it.each([['5x2_8h', 40, 8, 'M'], ['5x2_36h', 36, 7.2, 'F']] as const)('preserves the non-default contract %s and sex %s in the database payload', async (regime, weekly, daily, sex) => {
+    const onSetupUpdate = vi.fn();
+    const client = createMockSupabase({ onSetupUpdate, setupAnswers: { employee_ids: [EMP_ID], employees_config:{[EMP_ID]:{regime:'5x2_8h24',weekly_hours:42,daily_hours:8.4}},unit_rules:{sex:{[EMP_ID]: 'F'}} } });
+    const response = await handleScaleCrm(new Request('https://app.test/scale/crm', {
+      method:'POST', body:JSON.stringify({company_id:COMPANY_ID,unit_id:UNIT_ID,employee_id:EMP_ID,display_name:'Pessoa QA',stage:'active',regime,sex,sector:'Portaria',confirmed:true,notes:'[Escala: 5x2_8h24] [Sexo: N]'}),
+    }), client, 'manager');
+    expect(response.status).toBe(200);
+    expect(client.rpc).toHaveBeenCalledWith('save_scale_crm_contact', expect.objectContaining({p_notes:`[Setor: Portaria] [Escala: ${regime}] [Sexo: ${sex}]`}));
+    expect(onSetupUpdate.mock.calls[0]?.[0]?.answers).toMatchObject({employees_config:{[EMP_ID]:{regime,weekly_hours:weekly,daily_hours:daily}},unit_rules:{sex:{[EMP_ID]:sex}}});
   });
 });

@@ -15,6 +15,21 @@ export const SCALE_REGIME_HOURS: Record<string, { daily_hours: number; weekly_ho
   'custom': { daily_hours: 8.4, weekly_hours: 42 },
 };
 
+export interface CustomContractHours { weekly_hours: number; daily_hours: number }
+
+/** The same input range as the guided setup. These are contract inputs,
+ * not authorization to exceed applicable labour rules. */
+export function customContractHours(weekly: unknown, daily: unknown): CustomContractHours | null {
+  return typeof weekly === 'number' && Number.isFinite(weekly) && weekly >= 4 && weekly <= 60 &&
+    typeof daily === 'number' && Number.isFinite(daily) && daily >= 1 && daily <= 24 && daily <= weekly
+    ? { weekly_hours: weekly, daily_hours: daily }
+    : null;
+}
+
+export function customContractNotes(hours: CustomContractHours): string {
+  return `[Horas semanais: ${hours.weekly_hours}] [Limite diário: ${hours.daily_hours}]`;
+}
+
 export function isArchivedCrmRecord(record?: { notes?: string | null; deleted_at?: string | null } | null): boolean {
   if (!record) return false;
   return Boolean(record.deleted_at) || /\[Arquivado\]/i.test(record.notes || '');
@@ -24,11 +39,19 @@ export function extractCrmMeta(notes: string) {
   const sectorMatch = notes.match(/\[Setor:\s*([^\]]+)\]/i);
   const regimeMatch = notes.match(/\[Escala:\s*([^\]]+)\]/i);
   const sexMatch = notes.match(/\[Sexo:\s*([FMN])\]/i);
+  const weeklyMatch = notes.match(/\[Horas semanais:\s*(\d+(?:[.,]\d+)?)\]/i);
+  const dailyMatch = notes.match(/\[Limite di[áa]rio:\s*(\d+(?:[.,]\d+)?)\]/i);
+  const customHours = customContractHours(
+    weeklyMatch ? Number(weeklyMatch[1]?.replace(',', '.')) : null,
+    dailyMatch ? Number(dailyMatch[1]?.replace(',', '.')) : null,
+  );
   const archived = /\[Arquivado\]/i.test(notes);
   const clean = notes
     .replace(/\[Setor:\s*[^\]]+\]\s*/gi, '')
     .replace(/\[Escala:\s*[^\]]+\]\s*/gi, '')
     .replace(/\[Sexo:\s*[FMN]\]\s*/gi, '')
+    .replace(/\[Horas semanais:[^\]]*\]\s*/gi, '')
+    .replace(/\[Limite di[áa]rio:[^\]]*\]\s*/gi, '')
     .replace(/\[Arquivado\]\s*/gi, '')
     .trim();
   return {
@@ -36,6 +59,7 @@ export function extractCrmMeta(notes: string) {
     regime: regimeMatch ? regimeMatch[1]?.trim() || '' : '',
     sex: sexMatch && sexMatch[1]?.toUpperCase() !== 'N' ? (sexMatch[1]?.toUpperCase() as 'F' | 'M') : '',
     sexRecorded: Boolean(sexMatch),
+    customHours,
     archived,
     cleanNotes: clean,
   };

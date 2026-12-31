@@ -28,6 +28,7 @@ import { BUSINESS_SEGMENTS, getSegmentPreset } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { SCALE_REGIMES } from './ScaleCrmEditor';
+import { extractCrmMeta } from './lib/scaleCrm';
 import ScaleCoverageMatrix from './ScaleCoverageMatrix';
 import ScaleUnitRulesEditor from './ScaleUnitRulesEditor';
 
@@ -42,18 +43,28 @@ export interface SetupEmployee {
   scale_crm_records?: { stage: string; notes: string; follow_up_at: string | null }[];
 }
 
-function extractCrmEmployeeMeta(e: SetupEmployee): { sector?: string; regime?: string; sex?: 'F' | 'M' } {
-  const notes = e.scale_crm_records?.[0]?.notes || '';
-  const sectorMatch = notes.match(/\[Setor:\s*([^\]]+)\]/i);
-  const regimeMatch = notes.match(/\[Escala:\s*([^\]]+)\]/i);
-  const sexMatch = notes.match(/\[Sexo:\s*([FM])\]/i);
-  const sector = e.sector || sectorMatch?.[1]?.trim();
-  const regime = e.regime || regimeMatch?.[1]?.trim();
-  const sex = sexMatch ? (sexMatch[1]?.toUpperCase() as 'F' | 'M') : undefined;
+function extractCrmEmployeeMeta(e: SetupEmployee) {
+  const meta = extractCrmMeta(e.scale_crm_records?.[0]?.notes || '');
+  return { ...meta, sector: e.sector || meta.sector, regime: e.regime || meta.regime };
+}
+
+/** Materialize the actual CRM contract instead of merely displaying a fallback.
+ * A saved unit configuration always wins over older CRM metadata. */
+export function employeeConfigFromCrm(a: SetupAnswers, e: SetupEmployee, defaultSector = a.sectors[0] || 'Geral'): SetupAnswers['employees_config'][string] {
+  const saved = a.employees_config[e.id];
+  if (saved) return saved;
+  const meta = extractCrmEmployeeMeta(e);
+  const regime = Object.hasOwn(DEFAULT_REGIMES, meta.regime)
+    ? meta.regime as SetupAnswers['employees_config'][string]['regime']
+    : defaultRegimeFor(a);
+  const preset = DEFAULT_REGIMES[regime] ?? DEFAULT_REGIMES['5x2_8h24']!;
+  const custom = regime === 'custom' ? meta.customHours : null;
+  const sector = meta.sector && (!a.sectors.length || a.sectors.includes(meta.sector)) ? meta.sector : defaultSector;
   return {
-    ...(sector ? { sector } : {}),
-    ...(regime ? { regime } : {}),
-    ...(sex ? { sex } : {}),
+    sector, regime,
+    daily_hours: custom?.daily_hours ?? preset.dailyHours,
+    weekly_hours: custom?.weekly_hours ?? preset.weeklyHours,
+    sunday_rotation_1x1: (a.unit_rules?.sex?.[e.id] ?? meta.sex) === 'F',
   };
 }
 
@@ -1087,8 +1098,9 @@ function SegmentSelector({ answers: a, onChange }: { answers: SetupAnswers; onCh
   );
 }
 
-function Names({ label, values, onChange }: { label: string; values: string[]; onChange: (v: string[]) => void }) {
+function Names({ label, values, onChange, suggestions = [] }: { label: string; values: string[]; onChange: (v: string[]) => void; suggestions?: string[] }) {
   const [name, setName] = useState('');
+  const available = suggestions.filter(s => !values.some(v => v.toLocaleLowerCase('pt-BR') === s.toLocaleLowerCase('pt-BR')));
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
@@ -1099,6 +1111,9 @@ function Names({ label, values, onChange }: { label: string; values: string[]; o
           </Button>
         ))}
       </div>
+      {available.length > 0 && <div className="space-y-1"><p className="text-xs text-muted-foreground">Sugestões do segmento</p><div className="flex flex-wrap gap-1.5">
+        {available.map(s => <Button key={s} type="button" size="sm" variant="ghost" onClick={() => onChange([...values, s])}><Plus className="h-3 w-3" />{s}</Button>)}
+      </div></div>}
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -2072,7 +2087,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             1. Setores participantes
             <HelpTip text="Áreas da empresa que precisam de escala (ex.: Vendas, Caixa, Cozinha). Clique em um setor para remover ou digite para adicionar." />
           </h4>
-          <Names label="Nome do setor (ex: Cozinha, Balcão, Caixa)" values={a.sectors} onChange={(v) => set('sectors', v)} />
+          <Names label="Nome do setor" values={a.sectors} onChange={(v) => set('sectors', v)} suggestions={getSegmentPreset(a.segment || 'geral').sectors} />
           <details className="mt-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Horários diferentes por setor (opcional)</summary><div className="mt-3"><SectorSchedulesPanel answers={a} onChange={onChange} /></div></details>
         </div>
         <div className="border-t border-border pt-4">
@@ -2080,7 +2095,7 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             2. Cargos da equipe
             <HelpTip text="Funções dos colaboradores (ex.: Vendedor, Operador de Caixa, Padeiro)." />
           </h4>
-          <Names label="Nome do cargo" values={a.jobs} onChange={(v) => set('jobs', v)} />
+          <Names label="Nome do cargo" values={a.jobs} onChange={(v) => set('jobs', v)} suggestions={getSegmentPreset(a.segment || 'geral').jobs} />
         </div>
         <div className="border-t border-border pt-4">
           <h4 className="text-sm font-semibold mb-2">
@@ -2214,6 +2229,13 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
     const selectedActiveIds = a.employee_ids.filter((id) => activeIdsSet.has(id));
     const inactiveCount = employees.length - activeEmployees.length;
 
+    const configsFor = (ids: string[]) => {
+      const configs = { ...a.employees_config };
+      for (const employee of activeEmployees) {
+        if (ids.includes(employee.id) && !configs[employee.id]) configs[employee.id] = employeeConfigFromCrm(a, employee);
+      }
+      return configs;
+    };
     const linkShiftsFor = (ids: string[], configs = a.employees_config) => {
       const nextShifts = { ...a.employee_shifts };
       const validIds = new Set(a.shifts.map((s) => s.id));
@@ -2267,7 +2289,8 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
               className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground transition hover:border-primary hover:text-foreground"
               onClick={() => {
                 const ids = chip.ids();
-                onChange({ ...a, employee_ids: ids, employee_shifts: linkShiftsFor(ids) });
+                const configs = configsFor(ids);
+                onChange({ ...a, employee_ids: ids, employees_config: configs, employee_shifts: linkShiftsFor(ids, configs) });
               }}
             >
               {chip.label}
@@ -2305,25 +2328,8 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             .map((e) => {
               const isSelected = a.employee_ids.includes(e.id);
               const crmMeta = extractCrmEmployeeMeta(e);
-              const unitDefaultRegimeKey = defaultRegimeFor(a);
-              const crmRegimeKey =
-                crmMeta.regime && Object.prototype.hasOwnProperty.call(DEFAULT_REGIMES, crmMeta.regime)
-                  ? (crmMeta.regime as EmployeeRegime)
-                  : unitDefaultRegimeKey;
-              const fallbackRegime = DEFAULT_REGIMES[crmRegimeKey] ?? DEFAULT_REGIMES[unitDefaultRegimeKey];
-              if (!fallbackRegime) return null;
-              const fallbackSector =
-                crmMeta.sector && a.sectors.includes(crmMeta.sector)
-                  ? crmMeta.sector
-                  : a.sectors[0] || 'Geral';
-              const empConfig = a.employees_config[e.id] || {
-                sector: fallbackSector,
-                regime: crmRegimeKey,
-                daily_hours: fallbackRegime.dailyHours,
-                weekly_hours: fallbackRegime.weeklyHours,
-                sunday_rotation_1x1: crmMeta.sex === 'F' || a.unit_rules?.sex?.[e.id] === 'F',
-              };
-              const femaleSundayRule = (crmMeta.sex || a.unit_rules?.sex?.[e.id]) === 'F';
+              const empConfig = employeeConfigFromCrm(a, e);
+              const femaleSundayRule = (a.unit_rules?.sex?.[e.id] ?? crmMeta.sex) === 'F';
               const requiredFixedRest = a.rest_mode === 'fixed' ? 2 : a.rest_mode === 'mixed' ? 1 : 0;
               const empFixedRest = a.fixed_rest_days[e.id] || [];
               const fixedRestPending = requiredFixedRest > 0 && empFixedRest.length !== requiredFixedRest;
@@ -2370,8 +2376,9 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
                         onChange={(v) => {
                           const checked = v.target.checked;
                           const nextIds = checked ? [...a.employee_ids, e.id] : a.employee_ids.filter((id) => id !== e.id);
-                          const nextShifts = checked ? linkShiftsFor([e.id]) : a.employee_shifts;
-                          onChange({ ...a, employee_ids: nextIds, employee_shifts: nextShifts });
+                          const configs = checked ? configsFor([e.id]) : a.employees_config;
+                          const nextShifts = checked ? linkShiftsFor([e.id], configs) : a.employee_shifts;
+                          onChange({ ...a, employee_ids: nextIds, employees_config: configs, employee_shifts: nextShifts });
                         }}
                       />
                       <span className="min-w-0">

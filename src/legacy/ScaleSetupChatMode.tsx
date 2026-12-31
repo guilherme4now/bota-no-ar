@@ -6,7 +6,7 @@ import { getAvailableMonthOptions } from '@/lib/scale-monthly';
 import { completionIssues, defaultPrimaryShiftId, hasConfiguredScaleOperation, WEEK_DAYS, type DayOperatingSchedule, type SetupAnswers } from '@/lib/scale-setup';
 import { defaultIntervalsFromLegacy, rebalanceShiftsForUnitWorkload } from '@/lib/scale-operating-engine';
 import { isExplicit40HourChoice, interpretTinaMessage, type TinaExtraction } from '@/lib/scale-tina-nlu';
-import { defaultRegimeFor, syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
+import { defaultRegimeFor, employeeConfigFromCrm, syncCoverageWithDays, type SetupEmployee } from './ScaleSetupFields';
 
 interface ChatMessage {
   id: string;
@@ -337,11 +337,9 @@ export default function ScaleSetupChatMode({
       if (!nextConfigs[id]) {
         const sector = targetSectors[assignIdx % targetSectors.length] || 'Geral';
         assignIdx += 1;
-        nextConfigs[id] = {
-          sector,
-          regime,
-          daily_hours: dailyHours,
-          weekly_hours: weeklyHours,
+        const existing = employees.find(e => e.id === id);
+        nextConfigs[id] = existing ? employeeConfigFromCrm(answers, existing, sector) : {
+          sector, regime, daily_hours: dailyHours, weekly_hours: weeklyHours,
         };
       }
     }
