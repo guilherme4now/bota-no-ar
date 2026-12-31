@@ -77,7 +77,7 @@ describe('Regressões de interface da escala',()=>{
     expect(period.days.map(d=>d.state)).toEqual(['gap','unknown','closed']);
   });
   it('mostra cartões com horários, turno completo e folga; edita apenas os dias da semana selecionada',()=>{
-    const dates=['2026-12-16','2026-12-17','2026-12-18','2026-12-21'];
+    const dates=['2026-12-16','2026-12-17','2026-12-18','2026-12-23'];
     const longName='Operacional de atendimento até 17 horas';
     const c:PlanningContext={...ctx,answers:{...ctx.answers,shifts:[{...ctx.answers.shifts[0]!,name:longName}]}};
     const a=makeAssignment(emp,c.answers.shifts[0]!,dates[0]!,c.timezone);
@@ -97,14 +97,14 @@ describe('Regressões de interface da escala',()=>{
     expect(times).toHaveTextContent('Saída17:00');
     const off=within(grid).getByLabelText('Pessoa teste em 2026-12-17');
     expect(off.closest('[data-cell-state="off"]')?.querySelector('.scale-calendar-card-heading')).toHaveTextContent('Folga');
-    expect(within(grid).queryByLabelText('Pessoa teste em 2026-12-21')).not.toBeInTheDocument();
+    expect(within(grid).queryByLabelText('Pessoa teste em 2026-12-23')).not.toBeInTheDocument();
     fireEvent.change(off,{target:{value:shift}});
     expect(onChange).toHaveBeenCalledWith([a, expect.objectContaining({employee_id:emp,date:'2026-12-17',shift_id:shift})]);
-    fireEvent.click(screen.getByRole('button',{name:'21/12 – 21/12'}));
+    fireEvent.click(screen.getByRole('button',{name:'23/12 – 23/12'}));
     expect(within(grid).queryByLabelText('Pessoa teste em 2026-12-16')).not.toBeInTheDocument();
-    expect(within(grid).getByLabelText('Pessoa teste em 2026-12-21')).toBeInTheDocument();
+    expect(within(grid).getByLabelText('Pessoa teste em 2026-12-23')).toBeInTheDocument();
     rerender(<ScalePlanPreview summary={summary} context={c} monday="2026-12-14" datesOverride={dates} isMonthly locked={false} published={true} onChange={onChange}/>);
-    expect(within(grid).getByLabelText('Pessoa teste em 2026-12-21')).toBeDisabled();
+    expect(within(grid).getByLabelText('Pessoa teste em 2026-12-23')).toBeDisabled();
     expect(grid).toHaveTextContent('Somente leitura');
   });
   it('abre o dia correto no Kanban e oferece solução sem editar automaticamente',()=>{

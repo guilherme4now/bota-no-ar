@@ -60,7 +60,7 @@ export const unitRulesSchema = z.object({
 export type UnitRules = z.infer<typeof unitRulesSchema>;
 
 export interface RuleAssignment { employee_id: string; date: string; starts_at: string; ends_at: string; break_minutes?: number }
-export interface RuleFinding { severity: RuleSeverity; source: RuleSource; message: string }
+export interface RuleFinding { severity: RuleSeverity; source: RuleSource; message: string; category?: "adicional_noturno" }
 
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const label = (names: Map<string, string>, id: string) => names.get(id) || 'Colaborador';
@@ -92,7 +92,7 @@ export function workRuleOn(rules: UnitRules | undefined, date: string) {
 export function unitRuleFindings(assignments: RuleAssignment[], dates: string[], rules: UnitRules | undefined, names: Map<string, string>, timezone: string, operatingDays?: number[], holidays: string[] = []): RuleFinding[] {
   if (!rules) return [];
   const out: RuleFinding[] = [];
-  const add = (severity: RuleSeverity, source: RuleSource, message: string) => out.push({ severity, source, message });
+  const add = (severity: RuleSeverity, source: RuleSource, message: string, category?: RuleFinding["category"]) => out.push({ severity, source, message, ...(category ? {category} : {}) });
   const worked = (id: string, date: string) => assignments.some((a) => a.employee_id === id && a.date === date);
   const active = (i: number) => !operatingDays || operatingDays.includes(i);
   dates.forEach((date, i) => {
@@ -132,7 +132,7 @@ export function unitRuleFindings(assignments: RuleAssignment[], dates: string[],
     }
     if (rules.night_notice && !rules.scale_5x2) for (const a of assignments.filter((x) => x.date === date)) {
       const n = nightMinutes(a, timezone);
-      if (n > 0) add('legal', 'lei', `${date}: ${label(names, a.employee_id)} trabalha ${n} min entre 22h e 05h; incide adicional noturno e hora reduzida (52min30s). Validar com a contadora.`);
+      if (n > 0) add('legal', 'lei', `${date}: ${label(names, a.employee_id)} trabalha ${n} min entre 22h e 05h; incide adicional noturno e hora reduzida (52min30s). Validar com a contadora.`, "adicional_noturno");
     }
   });
   if (rules.min_interjourney_hours && !rules.scale_5x2) {
@@ -149,7 +149,7 @@ export function unitRuleFindings(assignments: RuleAssignment[], dates: string[],
   }
   if (rules.scale_5x2) {
     const audit5x2 = auditScale5x2Schedule(assignments, dates, rules.scale_5x2, names, timezone, rules.sex);
-    for (const f of audit5x2.findings) add(f.severity, f.source, f.message);
+    for (const f of audit5x2.findings) add(f.severity, f.source, f.message, f.category === "adicional_noturno" ? f.category : undefined);
   }
   for (const [id, pref] of Object.entries(rules.preferred_off_days)) {
     if (!pref.length || !assignments.some((a) => a.employee_id === id)) continue;

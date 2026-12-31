@@ -26,6 +26,7 @@ import {
 } from '@/lib/scale-operating-engine';
 import { BUSINESS_SEGMENTS, getSegmentPreset, getSegmentJobSuggestions, getSegmentSectorSuggestions } from '@/lib/scale-segments';
 import { getAvailableMonthOptions } from '@/lib/scale-monthly';
+import { SCALE_PLANNING_START } from '@/lib/scale-planning-period';
 import { DEFAULT_REGIMES } from '@/lib/scale-union-compliance';
 import { SCALE_REGIMES } from './ScaleCrmEditor';
 import { extractCrmMeta } from './lib/scaleCrm';
@@ -1818,8 +1819,9 @@ export default function ScaleSetupFields({ step, answers: a, employees, onChange
             </label>
           ) : (
             <label className="block text-sm pt-1">
-              Segunda-feira da semana
-              <input type="date" className="w-full mt-1" value={a.planning_week || ''} onChange={(e) => set('planning_week', e.target.value)} />
+              Data de referência da semana
+              <input type="date" min={SCALE_PLANNING_START} className="w-full mt-1" value={a.planning_week || ''} onChange={(e) => set('planning_week', e.target.value)} />
+              <span className="block text-xs text-muted-foreground mt-1">Escolha qualquer dia do período. O cálculo e a publicação usam a semana de segunda a domingo.</span>
             </label>
           )}
         </div>

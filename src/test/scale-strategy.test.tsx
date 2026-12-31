@@ -548,7 +548,7 @@ describe('Strategic Zero-Hire Scale Optimization Engine', () => {
       existing: [], availability: [], absences: [], vacations: [],
       timezone: 'America/Sao_Paulo', setup_version: 1, rules: baseRules(),
     };
-    const dates = ['2026-12-01', '2026-12-07'];
+    const dates = ['2026-12-01', '2026-12-08'];
     const summary = {
       ...analyzePlan([], '2026-11-30', ctx),
       coverage: dates.flatMap(date => [
@@ -559,18 +559,18 @@ describe('Strategic Zero-Hire Scale Optimization Engine', () => {
     };
     render(<ScalePlanPreview summary={summary} context={ctx} monday="2026-11-30" datesOverride={dates} isMonthly locked={false} published={false} onChange={() => {}} />);
     const weeks = screen.getByRole('group', { name: 'Selecionar semana do mês' });
-    fireEvent.click(within(weeks).getByRole('button', { name: '07/12 – 07/12' }));
-    expect(within(weeks).getByRole('button', { name: '07/12 – 07/12' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(weeks).getByRole('button', { name: '08/12 – 08/12' }));
+    expect(within(weeks).getByRole('button', { name: '08/12 – 08/12' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
     const board = screen.getByLabelText('Kanban de cobertura');
-    expect(within(board).getByText('07/12/2026 · 2 turno(s)')).toBeInTheDocument();
+    expect(within(board).getByText('08/12/2026 · 2 turno(s)')).toBeInTheDocument();
     expect(within(board).getByText('Precisa de cobertura')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Filtrar por turno'), { target: { value: SHIFT_A } });
-    expect(within(board).getByText('07/12/2026 · 1 turno(s)')).toBeInTheDocument();
+    expect(within(board).getByText('08/12/2026 · 1 turno(s)')).toBeInTheDocument();
     expect(within(board).queryByText('Precisa de cobertura')).not.toBeInTheDocument();
     expect(within(board).getByText('Todos os turnos exibidos atendidos')).toBeInTheDocument();
     fireEvent.click(within(board).getByRole('button', { name: 'Editar na grade' }));
     expect(screen.getByRole('button', { name: 'Grade por Dia' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(weeks).getByRole('button', { name: '07/12 – 07/12' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(weeks).getByRole('button', { name: '08/12 – 08/12' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

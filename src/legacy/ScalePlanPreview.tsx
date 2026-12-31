@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { format, parseISO, startOfWeek } from 'date-fns';
+import { differenceInCalendarDays, addDays, format, parseISO, startOfWeek } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
 import { AlertTriangle, Clock, Filter, FileText, Moon, Copy, Check, ArrowLeftRight, UserCheck, Sparkles, Users, Table2, CheckCircle2, ChevronDown, Coffee, CalendarDays } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -14,9 +14,10 @@ import { plannedShiftTimes } from '@/lib/scale/shift-times';
 import ScaleResultsOverview, { expectedCoverageRows } from './ScaleResultsOverview';
 import { getNationalHolidaysBR } from '@/lib/scale-holidays';
 import { vacationOnDate } from '@/lib/scale-vacations';
-import { analyzePlan, assignmentAllowed, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
+import { analyzePlan, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { applySmartSwap, applySubstitute, findEligibleSubstitutes, findSmartDayOffSwaps, moveEmployeeDayOff, swapCellAssignments } from '@/lib/scale-substitutes';
+import { findCoverageRepairs } from '@/lib/scale-coverage-repair';
 import { evaluateWeeklyHoursForPeriod } from '@/lib/scale/scale-transition-rules';
 import { auditScale5x2Schedule, formatMinutesHM } from '@/lib/scale-5x2-rules';
 import {
@@ -132,7 +133,10 @@ export default function ScalePlanPreview({
   const gapFilterActive=onlyGaps&&scheduleView==='kanban';
   const dates=gapFilterActive?filteredDates.filter(date=>gapDates.has(date)):filteredDates;
   const activeDay = dates.includes(mobileDate) ? mobileDate : dates[0] || '';
-  const weekOf = (date: string) => format(startOfWeek(parseISO(date), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  const weekOf = (date: string) => {
+    const first = parseISO(rawDates[0] || date);
+    return format(addDays(first, Math.floor(differenceInCalendarDays(parseISO(date), first) / 7) * 7), 'yyyy-MM-dd');
+  };
   const visibleWeeks = [...new Set(dates.map(weekOf))];
   const activeWeek = activeDay ? weekOf(activeDay) : '';
   const gridDates = isMonthly ? dates.filter(date => weekOf(date) === activeWeek) : dates;
@@ -442,46 +446,10 @@ export default function ScalePlanPreview({
     filteredEmployeeIds.has(s.employeeId),
   );
 
-  // Only move a surplus assignment within the same week. Never remove another
-  // minimum coverage slot, add workdays, or apply a suggestion automatically.
   const gapSuggestions = useMemo(() => {
     if (!gapTarget || batchLocked || published) return [];
-    const {date, shiftId} = gapTarget;
-    const shift = c.answers.shifts.find(sh => sh.id === shiftId);
-    const target = summary.coverage.find(row => row.date === date && row.shift_id === shiftId);
-    if (!shift || !target || target.actual >= target.minimum) return [];
-    const week = format(startOfWeek(parseISO(date), {weekStartsOn:1}), 'yyyy-MM-dd');
-    const weekSet = new Set(weekDates(week));
-    const adjacent = summary.assignments.filter(a => !weekSet.has(a.date));
-    const ctx = {...c, existing:[...c.existing,...adjacent.map(a=>({...a,status:'published'}))]};
-    const baseline = analyzePlan(summary.assignments.filter(a=>weekSet.has(a.date)),week,ctx);
-    const results: {employeeId:string;from:string;rows:PlanAssignment[]}[] = [];
-    for (const source of summary.assignments) {
-      if (source.shift_id !== shiftId || source.date === date || !weekSet.has(source.date)) continue;
-      if (!c.answers.employee_ids.includes(source.employee_id) || !c.employees.some(e=>e.id===source.employee_id&&e.active) || !c.answers.employee_shifts[source.employee_id]?.includes(shiftId)) continue;
-      if (summary.assignments.some(a=>a.employee_id===source.employee_id&&a.date===date)) continue;
-      const origin = baseline.coverage.find(row=>row.date===source.date&&row.shift_id===shiftId);
-      if (!origin || origin.actual <= origin.minimum) continue;
-      const next = makeAssignment(source.employee_id,shift,date,c.timezone);
-      if (!assignmentAllowed(next,ctx) || approvedFullDayOff(c,source.employee_id,date) || vacationOnDate(c.vacations || [],source.employee_id,date)) continue;
-      const rows = [...summary.assignments.filter(a=>a!==source),next];
-      const after = analyzePlan(rows.filter(a=>weekSet.has(a.date)),week,ctx);
-      // Coverage messages change as a deficit shrinks; compare those numerically below.
-      const coverageMessages = (plan: typeof baseline) => new Set(plan.coverage
-        .filter(row => row.actual < row.minimum)
-        .map(row => `${row.date} · ${c.answers.shifts.find(sh => sh.id === row.shift_id)?.name}: faltam ${row.minimum-row.actual} pessoa(s) para a cobertura mínima.`));
-      const beforeCoverageMessages = coverageMessages(baseline);
-      const afterCoverageMessages = coverageMessages(after);
-      const beforeIssues = baseline.issues.filter(issue => !beforeCoverageMessages.has(issue));
-      const afterIssues = after.issues.filter(issue => !afterCoverageMessages.has(issue));
-      if (afterIssues.some(issue => afterIssues.filter(x => x === issue).length > beforeIssues.filter(x => x === issue).length)) continue;
-      if ((after.warnings??[]).some(w=>!(baseline.warnings??[]).some(old=>old.message===w.message&&old.severity===w.severity))) continue;
-      if (after.coverage.some(row=>Math.max(0,row.minimum-row.actual)>Math.max(0,row.minimum-(baseline.coverage.find(old=>old.date===row.date&&old.shift_id===row.shift_id)?.actual??0)))) continue;
-      results.push({employeeId:source.employee_id,from:source.date,rows});
-      if(results.length>=5) break;
-    }
-    return results;
-  }, [gapTarget, batchLocked, published, c, summary]);
+    return findCoverageRepairs(summary.assignments, gapTarget, c);
+  }, [gapTarget, batchLocked, published, c, summary.assignments]);
 
   return (
     <div className={cn("space-y-4",printEnabled&&"scale-print-area")}>
@@ -884,7 +852,7 @@ export default function ScalePlanPreview({
 
       {/* As semanas limitam a visualização, não a validação nem os totais. */}
       {isMonthly && scheduleView !== 'employee' && <div className="rounded-xl border border-border bg-card p-3 space-y-2 no-print" aria-label="Visão mensal por semanas">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Semana do mês</h3><span className="text-xs text-muted-foreground">Indicadores consideram o mês inteiro</span></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Períodos de 7 dias</h3><span className="text-xs text-muted-foreground">Visualização do mês · validação por semana de referência</span></div>
         {visibleWeeks.length ? <div className="flex flex-wrap gap-1.5" role="group" aria-label="Selecionar semana do mês">
           {visibleWeeks.map(week => {
             const days = rawDates.filter(date => weekOf(date) === week);
@@ -1585,13 +1553,19 @@ export default function ScalePlanPreview({
       <Dialog open={Boolean(gapTarget)} onOpenChange={open=>{if(!open)setGapTarget(null);}}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogHeader><DialogTitle>Tina · Sugestões de cobertura</DialogTitle><DialogDescription>{gapTarget && `${c.answers.shifts.find(sh=>sh.id===gapTarget.shiftId)?.name || 'Turno'} · ${format(parseISO(gapTarget.date),'dd/MM/yyyy')}`}</DialogDescription></DialogHeader>
-          <p className="text-sm text-muted-foreground">Buscamos mover um turno excedente da mesma semana, sem criar nova falta de cobertura ou novos alertas na análise semanal.</p>
-          {!gapSuggestions.length && <p className="rounded-lg border p-3 text-sm">Nenhuma troca simples encontrada com estes critérios. Revise a equipe ou use a ferramenta de troca manual.</p>}
-          {gapSuggestions.map(proposal=><div key={proposal.employeeId+proposal.from} className="rounded-xl border p-3 space-y-2">
-            <strong>{c.employees.find(e=>e.id===proposal.employeeId)?.display_name}</strong>
-            <p className="text-sm">Mover turno de {format(parseISO(proposal.from),'dd/MM')} para {gapTarget && format(parseISO(gapTarget.date),'dd/MM')}.</p>
+          <p className="text-sm text-muted-foreground">Buscamos trocas entre turnos autorizados, inclusive em cadeia, mantendo a cobertura dos demais postos, as folgas e as regras de jornada.</p>
+          {!gapSuggestions.length && <p className="rounded-lg border p-3 text-sm">Não encontramos uma troca segura entre os colaboradores vinculados. A falta pode exigir outra distribuição de folgas, disponibilidade adicional ou reforço da equipe. Nenhum posto será descoberto para cobrir outro.</p>}
+          {gapSuggestions.map((proposal,index)=><div key={index} className="rounded-xl border p-3 space-y-3">
+            <strong>{proposal.moves.length === 1 ? 'Troca de turno' : `Troca encadeada · ${proposal.moves.length} colaboradores`}</strong>
+            {proposal.moves.map(({from,to})=><div key={to.employee_id} className="rounded-lg bg-muted/40 p-2 text-sm">
+              <strong>{c.employees.find(e=>e.id===to.employee_id)?.display_name}</strong>
+              <p>{format(parseISO(from.date),'dd/MM')} · {c.answers.shifts.find(sh=>sh.id===from.shift_id)?.name} → {format(parseISO(to.date),'dd/MM')} · {c.answers.shifts.find(sh=>sh.id===to.shift_id)?.name}</p>
+              <p className="text-muted-foreground">{c.answers.shifts.find(sh=>sh.id===to.shift_id)?.start}–{c.answers.shifts.find(sh=>sh.id===to.shift_id)?.end}</p>
+            </div>)}
+            {proposal.payrollNotices.length>0 && <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs"><strong>Conferir adicional noturno e hora reduzida</strong>{proposal.payrollNotices.map(notice=><p key={notice} className="mt-1">{notice}</p>)}</div>}
             <Button disabled={batchLocked||published} onClick={()=>{onChange(proposal.rows);setGapTarget(null);}}>Aplicar ao rascunho</Button>
           </div>)}
+
         </DialogContent>
       </Dialog>
     </div>

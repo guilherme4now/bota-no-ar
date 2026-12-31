@@ -70,6 +70,11 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
   // Semana selecionada
   const [monday, setMonday] = useState(() => mondayForDate(format(addDays(new Date(), 7), 'yyyy-MM-dd')) || SCALE_PLANNING_FIRST_MONDAY);
 
+  const [referenceDate, setReferenceDate] = useState(() => planningDateForWeek(monday));
+  useEffect(() => {
+    setReferenceDate(date => mondayForDate(date) === monday ? date : planningDateForWeek(monday));
+  }, [monday]);
+
   const [coverage, setCoverage] = useState(false);
   const [operationEditor, setOperationEditor] = useState(false);
   const [operationPage, setOperationPage] = useState<"shifts" | "hours">("shifts");
@@ -626,7 +631,7 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
     if (ans.planning_mode) setPlanningMode(ans.planning_mode);
     if (ans.planning_month && monthOptions.some(option => option.value === ans.planning_month)) setSelectedMonth(ans.planning_month);
     const configuredMonday = mondayForDate(ans.planning_week || '');
-    if (configuredMonday) setMonday(configuredMonday);
+    if (configuredMonday) { setMonday(configuredMonday); setReferenceDate(ans.planning_week && isPlanningDate(ans.planning_week,SCALE_PLANNING_START) ? ans.planning_week : planningDateForWeek(configuredMonday)); }
     setSyncedSetup(true);
   }, [query.data, syncedSetup, autoCalculate, query.isFetching]);
 
@@ -699,7 +704,7 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
       const coverage=results.flatMap(r=>r.coverage).filter(row=>dates.includes(row.date));
       const minutes=draft.assignments.filter(a=>dates.includes(a.date)).reduce((sum,a)=>sum+(Date.parse(a.ends_at)-Date.parse(a.starts_at))/60000-a.break_minutes,0);
       const summary:PlanResult={assignments:draft.assignments,context:ctx,issues:[...new Set(results.flatMap(r=>r.issues))],warnings:results.flatMap(r=>r.warnings??[]),coverage,coverage_issues:results.flatMap(r=>r.coverage_issues??[]),preferences:results.flatMap(r=>r.preferences),total_minutes:minutes,coverage_percent:minimumCoveragePercent(coverage)};
-      setPlanningMode(draft.mode);setSelectedMonth(draft.month);setMonday(draft.monday);setSetupVersion(draft.setupVersion);
+      setPlanningMode(draft.mode);setSelectedMonth(draft.month);setMonday(draft.monday);setReferenceDate(planningDateForWeek(draft.monday));setSetupVersion(draft.setupVersion);
       setPreviewContext(ctx);setPreview(summary);setCalculationResult(null);setConfirmation(null);setCompletion(null);
       setSaveMarker(null);setAutoSave(false);setStrategicReport(null);setSelectedScenarioId(null);
       setStored(draft.mode==='week'?snapshot.plans.find(p=>p.period_start===draft.monday&&p.status==='draft')??null:null);
@@ -753,6 +758,7 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
     setStrategicReport(null);
     setSelectedScenarioId(null);
     setMonday(p.period_start);
+    setReferenceDate(planningDateForWeek(p.period_start));
     setPlanningMode('week');
     setMonthlyPreview(null);
     setStored(p);
@@ -850,6 +856,7 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
             setCompletion(null);
             if (planningMode === 'month') return;
             setPlanningMode('month');
+            setSelectedMonth(referenceDate.slice(0,7));
             setStrategicReport(null);
             setSelectedScenarioId(null);
             setDemo(null);
@@ -927,18 +934,20 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
         ) : (
           <>
             <label className="flex-1 min-w-0 sm:min-w-44 text-sm">
-              <span className="font-medium text-foreground block mb-1">Semana começando em</span>
+              <span className="font-medium text-foreground block mb-1">Data de referência da semana</span>
               <input
-                aria-label="Semana começando em"
+                aria-label="Data de referência da semana"
                 type="date"
                 className="w-full"
-                value={planningDateForWeek(monday)}
+                value={referenceDate}
                 min={SCALE_PLANNING_START}
                 disabled={busy || applyingStrategy}
                 aria-describedby="scale-week-help"
                 onChange={(e) => {
                   const next = mondayForDate(e.target.value);
-                  if (!next || next === monday) return;
+                  if (!next || !isPlanningDate(e.target.value,SCALE_PLANNING_START)) return;
+                  setReferenceDate(e.target.value);
+                  if (next === monday) return;
                   setCompletion(null);
                   setError('');
                   setDemo(null);
@@ -952,7 +961,7 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
                 }}
               />
               <span id="scale-week-help" className="mt-1 block text-xs text-muted-foreground">
-                O planejamento começa em 16/12/2026. Período: {format(parseISO(planningDateForWeek(monday)), 'dd/MM')} a {format(addDays(parseISO(monday), 6), 'dd/MM/yyyy')} (semana de referência).
+                Semana de cálculo e publicação: {format(parseISO(planningDateForWeek(monday)), 'dd/MM')} a {format(addDays(parseISO(monday), 6), 'dd/MM/yyyy')} (segunda a domingo). Para visualizar blocos de 7 dias a partir do primeiro dia do mês, selecione Mês inteiro.
               </span>
             </label>
             {selectedWeekPlans.length === 1 && <Button variant="outline" type="button" disabled={busy || applyingStrategy} onClick={() => openStoredPlan(selectedWeekPlans[0]!)}>{selectedWeekPlans[0]?.status === 'published' ? 'Abrir escala publicada' : 'Retomar rascunho salvo'}</Button>}
