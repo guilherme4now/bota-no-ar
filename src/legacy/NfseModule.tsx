@@ -456,6 +456,24 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     }
   }
 
+  async function checkSavedCertificate() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await nfseApiFetch('/certificate/check', {
+        method: 'POST', body: JSON.stringify({ company_id: companyId }),
+      });
+      const body = await res.json();
+      if (!res.ok || body.verified !== true) throw new Error(body.error || 'Não foi possível verificar o certificado armazenado.');
+      setNotice('Certificado armazenado conferido com sucesso. Nenhuma nota fiscal foi enviada.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao conferir certificado.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function issueInvoice(e: React.FormEvent) {
     e.preventDefault();
     if (issueLock.current || busy) return;
@@ -1303,9 +1321,17 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 />
               </label>
             </div>
-            <Button type="submit" variant="outline" disabled={busy || !pfxFile || !pfxPassword || !config}>
-              <Upload className="h-4 w-4 mr-1" /> Validar e salvar certificado A1
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="outline" disabled={busy || !pfxFile || !pfxPassword || !config || !signerReady}>
+                <Upload className="h-4 w-4 mr-1" /> Validar e salvar certificado A1
+              </Button>
+              {config?.has_certificate && (
+                <Button type="button" variant="outline" disabled={busy || !signerReady} onClick={() => void checkSavedCertificate()}>
+                  Verificar certificado salvo
+                </Button>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">A validação confere identidade, senha e vigência. Não transmite uma nota nem confirma habilitação fiscal municipal.</p>
           </form>
         </div>
       )}

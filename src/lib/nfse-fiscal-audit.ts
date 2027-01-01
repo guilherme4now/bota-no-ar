@@ -2,6 +2,7 @@
 // Rule: Never mark a check as VALIDADO unless it was actually verified.
 
 import { addDays, format } from 'date-fns';
+import { brasiliaDate } from './nfse-dps';
 import {
   formatCentsBRL,
   formatCpfCnpj,
@@ -72,7 +73,7 @@ export interface IbsCbsCheckResult {
 
 /**
  * Monitoramento da Reforma Tributária — IBS e CBS (EC 132/2023 / LC 214/2025).
- * Simples Nacional / MEI tem transição de destaque obrigatório a partir de 01/01/2027.
+ * Bloqueio conservador do produto, não determinação de obrigatoriedade tributária por operação.
  * Nunca presume alíquotas nem marca conformidade quando há incompatibilidade de leiaute.
  */
 export function evaluateIbsCbsCompliance(params: {
@@ -82,25 +83,19 @@ export function evaluateIbsCbsCompliance(params: {
 }): IbsCbsCheckResult {
   const opDate = params.operationDate || format(new Date(), 'yyyy-MM-dd');
   const isSimples = params.simplesOption === '2' || params.simplesOption === '3';
-  const requiresIbsCbsHighlight = !isSimples || opDate >= '2027-01-01';
+  const needsHomologation = !isSimples || opDate >= '2027-01-01';
 
-  if (!requiresIbsCbsHighlight) {
+  if (!needsHomologation) {
     return {
       state: 'VALIDADO',
-      detail: 'CONFORMIDADE VERIFICADA PARA A OPERAÇÃO (Simples Nacional/MEI dispensado de destaque IBS/CBS em 2026)',
+      detail: 'Prévia no escopo legado de 2026; não comprova enquadramento ou conformidade tributária.',
     };
   }
 
-  if (params.ibsCbsLayoutSupported) {
-    return {
-      state: 'VALIDADO',
-      detail: 'CONFORMIDADE VERIFICADA PARA A OPERAÇÃO (leiaute IBS/CBS ativo)',
-    };
-  }
-
+  // A boolean alone is not evidence of XSD validation or government acceptance.
   return {
     state: 'BLOQUEADO',
-    detail: 'INCOMPATÍVEL COM EXIGÊNCIA IBS/CBS',
+    detail: 'Leiaute 1.02 e regras IBS/CBS aguardando homologação',
     blockingMessage:
       'Identifiquei uma possível incompatibilidade entre o leiaute fiscal configurado e as exigências atuais de IBS/CBS. A emissão foi suspensa até a validação.',
   };
@@ -200,9 +195,11 @@ export function runFiscalAudit(params: {
   }
 
   // 6. IBS e CBS (Reforma Tributária)
+  const competenceDate = params.operation.scheduledDate || params.operation.competenceDate || brasiliaDate(now);
+  const auditDate = brasiliaDate(now);
   const ibs = evaluateIbsCbsCompliance({
     simplesOption: params.issuer.simplesOption,
-    operationDate: params.operation.scheduledDate || params.operation.competenceDate,
+    operationDate: competenceDate > auditDate ? competenceDate : auditDate,
     ibsCbsLayoutSupported: params.operation.ibsCbsLayoutSupported,
   });
   checks.push({ key: 'ibs_cbs', label: 'IBS/CBS', state: ibs.state, detail: ibs.detail });

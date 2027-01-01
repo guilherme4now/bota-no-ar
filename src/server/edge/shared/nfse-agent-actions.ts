@@ -1,4 +1,5 @@
 // Server-side WhatsApp Fiscal Assistant (plain-text responses, full audit, scheduling & safe cancellation).
+import { probeSigner } from './nfse-signer-client';
 import {
   formatAuditSummaryPlainText,
   parseScheduledDateFromMessage,
@@ -15,7 +16,7 @@ import {
   type SavedNfseClient,
 } from '../../../lib/nfse-whatsapp-parser';
 
-export type NfseWhatsappIntent = 'issue' | 'schedule' | 'cancel' | 'history' | 'ibs_cbs' | 'none';
+export type NfseWhatsappIntent = 'issue' | 'schedule' | 'cancel' | 'history' | 'ibs_cbs' | 'diagnostic' | 'none';
 
 const SCHEDULE_RE = /\b(agend[ae]|program[ae]|todo\s+dia\s+\d{1,2}|me\s+lembr[ae]\s+de\s+emitir|joga\s+pra|semana\s+que\s+vem|amanh[aã])\b/i;
 const CANCEL_RE = /\b(cancel[ae]|n[aã]o\s+quero\s+mais\s+emitir|estorn[ae])\b.*\b(nota|nf|nfse|agendamento)\b|\b(nota|nf|nfse|agendamento)\b.*\b(cancel[ae])\b/i;
@@ -24,6 +25,7 @@ const IBS_CBS_RE = /\b(ibs|cbs|reforma\s+tribut[aá]ria)\b/i;
 const ISSUE_RE = /\b(emit(?:ir|[aei])|faz(?:er)?\s+a?\s*nota|gerar\s+(?:a\s+)?(?:nf|nfse|nota)|nota\s+fiscal\s+de|nota\s+de)\b/i;
 
 export function detectNfseWhatsappIntent(message: string): NfseWhatsappIntent {
+  if (/^\s*(?:teste|diagn[oó]stico)\s+fiscal[.!]?\s*$/i.test(message)) return 'diagnostic';
   if (CANCEL_RE.test(message)) return 'cancel';
   if (IBS_CBS_RE.test(message)) return 'ibs_cbs';
   if (HISTORY_RE.test(message)) return 'history';
@@ -85,6 +87,10 @@ export function buildNfseWhatsappDraftReply(
     return { handled: true, intent: 'issue', readyToConfirm: false,
       plainText: 'Nenhuma nota foi emitida. A confirmação pelo WhatsApp ainda não está habilitada; abra o painel Atentaí Fiscal para revisar e emitir.' };
   }
+  if (intent === 'diagnostic') return {
+    handled: true, intent, readyToConfirm: false,
+    plainText: 'Diagnóstico fiscal disponível para gestores pelo canal autorizado. Nenhuma nota foi emitida.',
+  };
   // 1. Cancelamento seguro (Seção 10)
   if (intent === 'cancel') {
     return {
@@ -106,9 +112,9 @@ export function buildNfseWhatsappDraftReply(
       readyToConfirm: false,
       plainText: [
         'Monitoramento IBS/CBS (Reforma Tributária):',
-        '- Simples Nacional / MEI: em 2026 dispensado de destaque obrigatório de IBS/CBS na NFS-e Nacional.',
-        '- A partir de 01/01/2027 (ou regimes fora do Simples): o sistema bloqueia automaticamente emissões cujo leiaute ainda não esteja homologado com os campos IBS/CBS.',
-        'Você pode acompanhar o status detalhado na aba Central Fiscal & IBS/CBS do painel.',
+        '- A aplicação mantém a emissão integrada de 2027 bloqueada até homologar o leiaute 1.02 e as regras IBS/CBS por regime e operação.',
+        '- Os prazos e campos variam conforme enquadramento e operação. Consulte a documentação nacional e o responsável fiscal.',
+        'Confira a conexão e o certificado em Atentaí Fiscal > Configuração. Nenhuma nota foi enviada.',
       ].join('\n'),
     };
   }
@@ -116,6 +122,7 @@ export function buildNfseWhatsappDraftReply(
   // 3. Consulta de histórico / agendamentos (Seção 6)
   if (intent === 'history') {
     const count = options.recentInvoices?.length ?? 0;
+    const environment = options.issuer?.environment === 'production' ? 'Produção' : 'Homologação (sem valor fiscal)';
     const total = (options.recentInvoices || [])
       .filter((i) => i.status === 'authorized')
       .reduce((acc, i) => acc + i.valueCents, 0);
@@ -124,8 +131,8 @@ export function buildNfseWhatsappDraftReply(
       intent,
       readyToConfirm: false,
       plainText: count > 0
-        ? `Encontrei ${count} nota(s) recente(s) no histórico, somando ${formatCentsBRL(total)} em notas autorizadas. Abra a aba Notas no painel para baixar PDFs ou filtre informando o nome do cliente.`
-        : 'Ainda não há notas emitidas registradas neste histórico. Quando quiser, é só pedir para emitir ou agendar a primeira!',
+        ? `Ambiente: ${environment}. Encontrei ${count} registro(s) recente(s) no histórico, somando ${formatCentsBRL(total)} em notas autorizadas. Abra a aba Notas no painel para consultar os documentos; PDFs oficiais dependem do portal.`
+        : `Ambiente: ${environment}. Não encontrei registros recentes neste histórico. Consulte o painel para conferir todos os documentos.`,
     };
   }
 
@@ -255,6 +262,31 @@ export async function tryHandleNfseWhatsAppMessage(
     return { handled: false };
   }
   try {
+    if (detectNfseWhatsappIntent(text) === 'diagnostic') {
+      const { data: cfg, error } = await adminClient.from('nfse_company_configs')
+        .select('environment,cert_cnpj,cert_valid_until,cnpj').eq('company_id', companyId).maybeSingle();
+      if (error) throw error;
+      const result = await probeSigner(cfg?.environment === 'production' ? 'production' : 'restricted');
+      const status = {
+        verified: result.scope === 'restricted' ? 'autorizada · somente homologação' : 'autorizada · ambiente compatível',
+        not_configured: 'credenciais da integração não configuradas',
+        unauthorized: 'token não autorizado',
+        unavailable: 'assinador indisponível',
+        update_required: 'assinador desatualizado',
+        scope_mismatch: 'ambiente incompatível',
+      }[result.status];
+      return {
+        handled: true, intent: 'diagnostic', readyToConfirm: false,
+        reply: [
+          'DIAGNÓSTICO DE CONEXÃO — TESTE FISCAL (SEM VALOR FISCAL)',
+          'Conexão com o assinador: ' + status,
+          'Dados fiscais da empresa: ' + (cfg ? 'cadastrados' : 'pendentes'),
+          'Certificado: ' + (cfg?.cert_cnpj && cfg?.cert_valid_until ? 'há metadados cadastrados; confira o A1 salvo no painel' : 'pendente de cadastro ou conferência'),
+          'Leiaute 2027 / IBS-CBS: aguardando homologação.',
+          'Nenhuma nota foi emitida, agendada ou enviada ao governo.',
+        ].join('\n'),
+      };
+    }
     const [companyRes, cfgRes, invoicesRes] = await Promise.all([
       adminClient.from('companies').select('name').eq('id', companyId).maybeSingle(),
       adminClient
@@ -264,18 +296,17 @@ export async function tryHandleNfseWhatsAppMessage(
         .maybeSingle(),
       adminClient
         .from('nfse_invoices')
-        .select('status,value_cents,taker_tax_id,taker_name,competence')
+        .select('status,value_cents,taker_tax_id,taker_name,competence,environment')
         .eq('company_id', companyId)
         .order('created_at', { ascending: false })
         .limit(30),
     ]);
 
-    if (companyRes?.error || cfgRes?.error || invoicesRes?.error) throw new Error('Falha na consulta fiscal');
     if (companyRes?.error || cfgRes?.error || invoicesRes?.error) {
-      return { handled: true, intent: detectNfseWhatsappIntent(text), readyToConfirm: false, reply: 'Não consegui consultar os dados fiscais desta empresa. Nenhuma operação foi realizada; confira o painel.' };
+      return { handled: true, intent: detectNfseWhatsappIntent(text), readyToConfirm: false, reply: 'Não consegui consultar os dados fiscais desta empresa. Nenhuma nota foi emitida; confira o painel.' };
     }
     const cfg = cfgRes?.data || null;
-    const invoices = Array.isArray(invoicesRes?.data) ? invoicesRes.data : [];
+    const invoices = cfg && Array.isArray(invoicesRes?.data) ? invoicesRes.data.filter((inv: { environment?: string }) => inv.environment === cfg.environment) : [];
 
     const knownClientsMap = new Map<string, SavedNfseClient>();
     for (const inv of invoices) {
@@ -295,11 +326,9 @@ export async function tryHandleNfseWhatsAppMessage(
       status: String(inv.status || 'draft'),
     }));
 
-    const liveEnabled = Boolean(
-      process.env['NFSE_SIGNER_URL'] &&
-      process.env['NFSE_SIGNER_TOKEN'] &&
-      process.env['NFSE_CERT_ENCRYPTION_KEY'],
-    );
+    const intent = detectNfseWhatsappIntent(text);
+    const liveEnabled = Boolean(cfg && (intent === 'issue' || intent === 'schedule') &&
+      (await probeSigner(cfg.environment === 'production' ? 'production' : 'restricted')).status === 'verified');
 
     const issuer: AuditIssuerInput | undefined = cfg
       ? {

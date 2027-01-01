@@ -17,66 +17,10 @@ import { runFiscalAudit } from '../../../lib/nfse-fiscal-audit';
 import { validateCpfOrCnpj } from '../../../lib/nfse-whatsapp-parser';
 import { certificateMatches, confirmedCancellation, confirmedInvoice, fiscalLayoutBlocked, fiscalOk, invoiceResponseStatus, isAccessKey, isDpsId, validCompetence, type FiscalGovResponse } from '../../../lib/nfse-safety';
 import { decryptCertificateBundle, encryptCertificateBundle } from '../../../lib/nfse-crypto';
+import { callSigner, getSignerConfig, probeSigner } from '../shared/nfse-signer-client';
 
 const companyQuerySchema = z.object({ company_id: z.string().uuid() });
 const danfseQuerySchema = z.object({ company_id: z.string().uuid(), invoice_id: z.string().uuid() });
-
-function getSignerConfig() {
-  const url = (Deno.env.get('NFSE_SIGNER_URL') || '').replace(/\/+$/, '');
-  const token = Deno.env.get('NFSE_SIGNER_TOKEN') || '';
-  const masterKey = Deno.env.get('NFSE_CERT_ENCRYPTION_KEY') || '';
-  let endpoint: URL | undefined;
-  try { endpoint = new URL(url); } catch { /* configuration missing or invalid */ }
-  if (!endpoint || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
-      endpoint.search || endpoint.hash || !token.trim() || !masterKey.trim()) {
-    throw new Error('Serviço de emissão NFS-e ainda não configurado (defina NFSE_SIGNER_URL, NFSE_SIGNER_TOKEN e NFSE_CERT_ENCRYPTION_KEY nos Secrets).');
-  }
-  return { url, token, masterKey };
-}
-
-async function callSigner<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const { url, token } = getSignerConfig();
-  const res = await fetch(`${url}${path}`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(45_000),
-    redirect: 'error',
-    cache: 'no-store',
-  });
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) {
-    throw new Error(String(data['error'] || `Falha no serviço assinador NFS-e (HTTP ${res.status}).`));
-  }
-  return data as T;
-}
-
-type SignerStatus = 'not_configured' | 'unavailable' | 'unauthorized' | 'update_required' | 'scope_mismatch' | 'verified';
-async function probeSigner(environment?: NfseEnvironment): Promise<{ status: SignerStatus; scope?: 'restricted' | 'mixed' }> {
-  let signer: ReturnType<typeof getSignerConfig>;
-  try { signer = getSignerConfig(); } catch { return { status: 'not_configured' }; }
-  try {
-    const response = await fetch(signer.url + '/ready', {
-      method: 'POST', headers: { authorization: `Bearer ${signer.token}`, 'content-type': 'application/json' },
-      body: '{}', signal: AbortSignal.timeout(6000), cache: 'no-store', redirect: 'error',
-    });
-    if ([401, 403].includes(response.status)) return { status: 'unauthorized' };
-    if (response.status === 404 || response.status === 405) return { status: 'update_required' };
-    if (!response.ok) return { status: 'unavailable' };
-    const body = await response.json();
-    if (body.ok !== true || body.status !== 200 || body.mode !== 'multi-tenant-stateless' ||
-        !['restricted', 'mixed'].includes(body.scope) || body.layout !== '1.01') return { status: 'update_required' };
-    const scope = body.scope as 'restricted' | 'mixed';
-    if ((scope === 'restricted' && environment === 'production') ||
-        (Deno.env.get('NFSE_SIGNER_REQUIRE_RESTRICTED') === 'true' && scope !== 'restricted')) {
-      return { status: 'scope_mismatch', scope };
-    }
-    return { status: 'verified', scope };
-  } catch { return { status: 'unavailable' }; }
-}
 
 async function requireSigner(environment: NfseEnvironment): Promise<Response | null> {
   const result = await probeSigner(environment);
@@ -191,6 +135,35 @@ export async function handler(req: Request): Promise<Response> {
       return Response.json({ data: sanitizeConfigRow(data as Record<string, unknown>) });
     }
 
+    // Revalidate the currently saved encrypted A1 without changing fiscal data,
+    // reserving a DPS, signing a document or contacting SEFIN.
+    if (req.method === 'POST' && subpath === '/certificate/check') {
+      const { company_id } = companyQuerySchema.parse(await req.json());
+      const auth = await authenticateManager(req, company_id);
+      if (auth instanceof Response) return auth;
+      const { data: cfg, error } = await auth.client.from('nfse_company_configs')
+        .select('cnpj,environment,encrypted_cert_bundle,cert_cnpj,cert_valid_until')
+        .eq('company_id', company_id).maybeSingle();
+      if (error) throw error;
+      if (!cfg?.encrypted_cert_bundle) return Response.json({ error: 'Nenhum certificado A1 foi salvo nesta empresa.' }, { status: 400 });
+      const signerFailure = await requireSigner(cfg.environment as NfseEnvironment);
+      if (signerFailure) return signerFailure;
+      let bundle: ReturnType<typeof decryptCertificateBundle>;
+      try {
+        bundle = decryptCertificateBundle(cfg.encrypted_cert_bundle, company_id, getSignerConfig().masterKey);
+      } catch {
+        return Response.json({ error: 'Não foi possível abrir o certificado armazenado. Confira a chave de criptografia original com o administrador; não a substitua.' }, { status: 409 });
+      }
+      try {
+        const check = await callSigner<{ valid: boolean; cnpj: string | null; notAfter: string }>('/validate-cert', { pfxB64: bundle.pfxB64, passphrase: bundle.passphrase });
+        if (!check.valid || !certificateMatches(cfg.cnpj, check.cnpj, check.notAfter))
+          return Response.json({ error: 'O certificado armazenado não corresponde ao CNPJ ou está fora da validade.' }, { status: 400 });
+        return Response.json({ verified: true, valid_until: check.notAfter, environment: cfg.environment, fiscal_submission: false });
+      } catch {
+        return Response.json({ error: 'Não foi possível validar o A1 no assinador. Nenhum documento fiscal foi transmitido.' }, { status: 503 });
+      }
+    }
+
     // 3. POST /certificate
     if (req.method === 'POST' && subpath === '/certificate') {
       const parsed = nfseCertificateUploadSchema.parse(await req.json());
@@ -199,7 +172,7 @@ export async function handler(req: Request): Promise<Response> {
 
       const { data: existing, error: cfgError } = await auth.client
         .from('nfse_company_configs')
-        .select('cnpj')
+        .select('cnpj,environment')
         .eq('company_id', parsed.company_id)
         .maybeSingle();
       if (cfgError) throw cfgError;
@@ -207,6 +180,8 @@ export async function handler(req: Request): Promise<Response> {
         return Response.json({ error: 'Salve os dados fiscais da empresa (CNPJ e município) antes de enviar o certificado A1.' }, { status: 400 });
       }
 
+      const signerFailure = await requireSigner(existing.environment as NfseEnvironment);
+      if (signerFailure) return signerFailure;
       const certCheck = await callSigner<{
         valid: boolean;
         expired: boolean;

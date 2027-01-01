@@ -354,8 +354,12 @@ export async function replyToInboundMessage(admin: AdminClient, instance: Instan
 
     // Atentai NF (NFS-e) via WhatsApp — restrito a gestores/administradores da empresa (0 tokens de IA)
     const nfseIntent = detectNfseWhatsappIntent(text);
+    if (nfseIntent === 'diagnostic' && !manager) {
+      await send('O diagnóstico fiscal está disponível somente para gestores autorizados da empresa.');
+      return;
+    }
     const history = await loadRecentHistory(admin, instance.id, phone);
-    const fiscalQuestion = isFiscalReformQuestion(text, history) && nfseIntent !== 'cancel' && nfseIntent !== 'issue' && nfseIntent !== 'schedule';
+    const fiscalQuestion = isFiscalReformQuestion(text, history) && nfseIntent !== 'cancel' && nfseIntent !== 'issue' && nfseIntent !== 'schedule' && nfseIntent !== 'diagnostic';
     if (moduleKey === 'scale' && fiscalQuestion && !manager) {
       await send('A consulta tributária é destinada ao responsável pela empresa. Posso ajudar com seus turnos e pedidos de folga.');
       return;

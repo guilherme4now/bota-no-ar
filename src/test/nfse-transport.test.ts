@@ -63,10 +63,21 @@ describe('NFS-e API with mocked DB and signer (no fiscal network)', () => {
     expect(await (await config()).json()).toMatchObject({signer_ready:false,signer_status:'unauthorized'});
     state.readyStatus=404;
     expect(await (await config()).json()).toMatchObject({signer_ready:false,signer_status:'update_required'});
-    state.readyStatus=200; state.config.environment='production';
+    state.readyStatus=200; state.config['environment']='production';
     expect(await (await config()).json()).toMatchObject({signer_ready:false,signer_status:'scope_mismatch'});
     expect((await handler(request('operation-a'))).status).toBe(503);
     expect(state.rows).toHaveLength(0); expect(state.calls).toBe(0);
+  });
+  it('checks the encrypted saved A1 without fiscal transmission or mutation, even in 2027', async () => {
+    const check = () => handler(new Request('https://app.invalid/nfse-api/certificate/check', {method:'POST', headers:{authorization:'Bearer test','content-type':'application/json'}, body:JSON.stringify({company_id})}));
+    vi.setSystemTime(new Date('2027-01-01T12:00:00Z'));
+    expect(await (await check()).json()).toMatchObject({verified:true,environment:'restricted',fiscal_submission:false});
+    expect(state.calls).toBe(0); expect(state.rows).toHaveLength(0);
+    state.config['encrypted_cert_bundle']='invalid-encrypted-bundle';
+    expect((await check()).status).toBe(409);
+    state.allowed=false;
+    expect((await check()).status).toBe(403);
+    expect(state.calls).toBe(0); expect(state.next).toBe(0);
   });
   it('claims an identical concurrent operation only once, even with different browser keys', async () => {
     const results = await Promise.all([handler(request('operation-a')),handler(request('operation-b'))]);

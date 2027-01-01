@@ -62,6 +62,17 @@ describe('Fiscal Audit Engine, IBS/CBS Monitor, Scheduler & Safe WhatsApp Agent'
     expect(report.canEmit).toBe(false);
   });
 
+  it('blocks a retroactive 2026 competence when emitting in 2027, even with a claimed layout flag', () => {
+    const report = runFiscalAudit({
+      issuer: validIssuer,
+      recipient: { name: 'Cliente', taxId: '11222333000181' },
+      operation: { serviceCode: '140101', description: 'Manutenção preventiva', valueCents: 45000, competenceDate: '2026-12-30', ibsCbsLayoutSupported: true },
+      now: new Date('2027-01-01T12:00:00Z'),
+    });
+    expect(report.canEmit).toBe(false);
+    expect(report.checks.find(c => c.key === 'ibs_cbs')?.state).toBe('BLOQUEADO');
+  });
+
   it('blocks expired certificates and warns on possible duplicate invoices', () => {
     const expiredReport = runFiscalAudit({
       issuer: { ...validIssuer, certValidUntil: '2026-11-01T00:00:00.000Z' },
