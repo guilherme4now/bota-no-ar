@@ -48,18 +48,6 @@ export const deleteProtectionAsset = createServerFn({method:'POST'}).middleware(
  return {ok:true};
 });
 export const clearProtection = createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).handler(async({context})=>{
- // Remove the entire private prefix, including uploads interrupted before metadata save.
- const folders=await context.supabase.storage.from('protege-vault').list(context.userId,{limit:1000});
- if(folders.error)throw new Error('Não foi possível consultar os documentos para exclusão.');
- for(const folder of folders.data??[]){
-  const files=await context.supabase.storage.from('protege-vault').list(`${context.userId}/${folder.name}`,{limit:1000});
-  if(files.error)throw new Error('Não foi possível consultar os documentos.');
-  const paths=(files.data??[]).map(f=>`${context.userId}/${folder.name}/${f.name}`);
-  if(paths.length){const result=await context.supabase.storage.from('protege-vault').remove(paths);if(result.error)throw new Error('Exclusão incompleta. Tente novamente para remover os documentos restantes.');}
- }
- const assets=await context.supabase.from('protege_assets').delete().eq('user_id',context.userId);
- if(assets.error)throw new Error('Não foi possível excluir os bens.');
- const profile=await context.supabase.from('protege_profiles').delete().eq('user_id',context.userId);
- if(profile.error)throw new Error('Não foi possível excluir o diagnóstico.');
- return {ok:true};
+ const {purgePersonalProtection}=await import('./purge.server');
+ return purgePersonalProtection(context.userId);
 });
