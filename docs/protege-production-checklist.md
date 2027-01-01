@@ -23,3 +23,6 @@ Não publicar como serviço de emergência garantido. O painel SOS manual perman
 - Segurança: testar com tokens A/B e anon o acesso direto a todas as tabelas/objetos, RPCs service-only, URLs assinadas, limites de tamanho/tipo e expiração. Verificar advisors do Supabase e que nenhum segredo está no bundle. Não homologar operação multiusuário antes de passar esses testes.
 
 Somente depois marcar entrega real e segurança de produção verificadas. Não confundir testes automatizados locais com homologação física ou auditoria do banco real.
+
+## Extensão Família e Antigolpe
+Consulte [protege-family-antiscam.md](./protege-family-antiscam.md). Reaplique a versão mais recente da referência SQL de privacidade para incluir as novas tabelas no purge. O admin da plataforma mostra somente contagens e flags; homologação física e produção continuam obrigatórias.

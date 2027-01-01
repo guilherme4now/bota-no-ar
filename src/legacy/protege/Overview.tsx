@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  HeartHandshake,
   ArrowRight,
   ClipboardCheck,
   LockKeyhole,
@@ -16,57 +17,7 @@ import { money } from '@/lib/protege/schema';
 import { useProtection } from './ProtectionContext';
 import { WhatsAppPhoneSimulator } from '@/components/WhatsAppPhoneSimulator';
 
-interface ScamAnalysis {
-  level: 'alto' | 'medio' | 'baixo';
-  headline: string;
-  signals: string[];
-  nextStep: string;
-}
-
-function analyzeSuspiciousText(raw: string): ScamAnalysis {
-  const text = raw.trim();
-  const q = text.toLowerCase();
-  const signals: string[] = [];
-
-  if (/urgente|agora mesmo|imediato|bloquead[oa]|cancelad[oa]|última chance|expira hoje|24 horas/.test(q)) {
-    signals.push('Pressão de urgência ou ameaça de bloqueio imediato (tática clássica de golpe).');
-  }
-  if (/pix|transfer[eê]ncia|boleto|pagar agora|empresta|me faz um/.test(q)) {
-    signals.push('Pedido de pagamento via PIX, boleto ou transferência fora do canal habitual.');
-  }
-  if (/c[oó]digo|sms|token|senha|cvv|cart[aã]o|digite o n[uú]mero/.test(q)) {
-    signals.push('Pedido de código SMS, senha, token ou dados de cartão — bancos nunca pedem isso.');
-  }
-  if (/bit\.ly|tinyurl|t\.co|cutt\.ly|http:\/\/|clique aqui|acesse o link|resgate|pr[eê]mio|sorteio/.test(q)) {
-    signals.push('Link encurtado, oferta de prêmio ou pedido para clicar fora do aplicativo oficial.');
-  }
-  if (/troquei de n[uú]mero|n[uú]mero novo|m[aã]e|pai|filh[oa]|acidente|manda no pix/.test(q)) {
-    signals.push('Padrão de golpe do "número novo" ou falso parente pedindo dinheiro.');
-  }
-
-  if (signals.length >= 2) {
-    return {
-      level: 'alto',
-      headline: 'Vários sinais de alerta encontrados',
-      signals,
-      nextStep: 'Não clique em links, não envie códigos e não faça PIX. Confirme por ligação de voz ou vídeo no número antigo ou no app oficial do banco.',
-    };
-  }
-  if (signals.length === 1) {
-    return {
-      level: 'medio',
-      headline: 'Sinal de alerta encontrado — desconfie',
-      signals,
-      nextStep: 'Antes de responder ou pagar, valide diretamente pelo telefone/app oficial da instituição ou ligue para a pessoa.',
-    };
-  }
-  return {
-    level: 'baixo',
-    headline: 'Sem sinal reconhecido — não confirma segurança',
-    signals: ['Este teste usa palavras-chave; não verifica a origem da mensagem nem a reputação de links. Confirme pelos canais oficiais e nunca informe senhas ou códigos.'],
-    nextStep: 'Se ainda estiver em dúvida, faça o Teste do Golpe ou confira o checklist no Modo Emergência.',
-  };
-}
+import { analyzeSuspiciousText, type ScamAnalysis } from '@/lib/protege/antiscam';
 
 export function Overview() {
   const { data, navigate } = useProtection();
@@ -88,7 +39,7 @@ export function Overview() {
         <section className="rounded-xl border border-border bg-card p-4 space-y-3" aria-label="Analisador de sinais de golpe do Atentai Protege">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="protection-eyebrow">Analisador Antigolpe · Por sinais</span>
+              <span className="protection-eyebrow">Tina Antigolpe · Por sinais</span>
               <h3 className="text-base font-semibold text-foreground">Recebeu mensagem, link ou pedido de PIX suspeito?</h3>
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-[11px] font-medium text-foreground">
@@ -96,13 +47,15 @@ export function Overview() {
               Análise no dispositivo
             </span>
           </div>
+          <p className="text-xs text-muted-foreground">Cole apenas o texto da mensagem, ou a transcrição do áudio/print. Remova dados pessoais e códigos. A análise não abre links nem envia o conteúdo ao servidor.</p>
           <form onSubmit={handleAnalyze} className="space-y-2.5">
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
+                maxLength={8000}
                 value={suspectText}
                 onChange={(e) => { setSuspectText(e.target.value); setAnalysis(null); }}
-                placeholder="Cole aqui a mensagem, link ou pedido suspeito para analisar na hora…"
+                placeholder="Cole mensagem, link ou transcrição de áudio/print…"
                 aria-label="Colar mensagem ou link suspeito"
                 className="h-10 w-full sm:flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
               />
@@ -165,6 +118,10 @@ export function Overview() {
           )}
         </section>
 
+        <section className="grid gap-3 sm:grid-cols-2" aria-label="Mais proteção">
+          <button type="button" onClick={()=>navigate('family')} className="rounded-xl border border-border bg-card p-4 text-left hover:bg-muted"><HeartHandshake className="mb-2 text-primary" size={22}/><strong className="block">Protege Família</strong><span className="text-sm text-muted-foreground">Contatos de confiança e Cheguei bem</span></button>
+          <button type="button" onClick={()=>navigate('digital')} className="rounded-xl border border-border bg-card p-4 text-left hover:bg-muted"><ShieldCheck className="mb-2 text-primary" size={22}/><strong className="block">Segurança digital</strong><span className="text-sm text-muted-foreground">Tina no WhatsApp e consulta de exposição</span></button>
+        </section>
         <section className="protection-overview">
           <div>
             <span className="protection-eyebrow">

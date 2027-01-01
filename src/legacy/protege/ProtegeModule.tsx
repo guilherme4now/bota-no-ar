@@ -1,7 +1,7 @@
-import { Component, Suspense, useState, type ReactNode } from 'react';
+import { Component, Suspense, lazy, useState, type ReactNode } from 'react';
 import { useSuspenseQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
-import { ShieldCheck, LayoutDashboard, FolderKanban, ClipboardCheck, Package, ScanEye, Siren, ListChecks, MessageCircle, X } from 'lucide-react';
+import { ShieldCheck, LayoutDashboard, FolderKanban, ClipboardCheck, Package, ScanEye, Siren, ListChecks, MessageCircle, HeartHandshake, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { loadProtection, saveProtection } from '@/lib/protege/protege.functions';
@@ -16,17 +16,20 @@ import { ScamTest } from './ScamTest';
 import { Emergency } from './Emergency';
 import { EmergencyQuickAccess } from './EmergencyQuickAccess';
 import { Recommendations } from './Recommendations';
+const Family=lazy(()=>import('./Family').then(m=>({default:m.Family})));
+const DigitalSafety=lazy(()=>import('./DigitalSafety').then(m=>({default:m.DigitalSafety})));
 import { WhatsApp } from './WhatsApp';
 import { ModuleNavigation } from '../ModuleNavigation';
-const tabs=[{id:'overview',label:'Visão geral',icon:LayoutDashboard},{id:'scams',label:'Antigolpe',icon:ScanEye},{id:'assets',label:'Meus bens',icon:Package},{id:'central',label:'Central',icon:FolderKanban},{id:'diagnosis',label:'Diagnóstico',icon:ClipboardCheck},{id:'emergency',label:'Emergência',icon:Siren},{id:'recommendations',label:'Recomendações',icon:ListChecks},{id:'whatsapp',label:'WhatsApp',icon:MessageCircle}] as const;
-const primaryTabs=[{key:'overview',label:'Início',icon:LayoutDashboard},{key:'scams',label:'Antigolpe & Emergência',icon:ScanEye},{key:'assets',label:'Meus Bens & Central',icon:Package},{key:'whatsapp',label:'WhatsApp',icon:MessageCircle}];
+const tabs=[{id:'overview',label:'Visão geral',icon:LayoutDashboard},{id:'scams',label:'Antigolpe',icon:ScanEye},{id:'digital',label:'Segurança digital',icon:ShieldCheck},{id:'family',label:'Família',icon:HeartHandshake},{id:'assets',label:'Meus bens',icon:Package},{id:'central',label:'Central',icon:FolderKanban},{id:'diagnosis',label:'Diagnóstico',icon:ClipboardCheck},{id:'emergency',label:'Emergência',icon:Siren},{id:'recommendations',label:'Recomendações',icon:ListChecks},{id:'whatsapp',label:'WhatsApp',icon:MessageCircle}] as const;
+const primaryTabs=[{key:'overview',label:'Início',icon:LayoutDashboard},{key:'scams',label:'Antigolpe & Emergência',icon:ScanEye},{key:'assets',label:'Meus Bens & Central',icon:Package},{key:'family',label:'Família',icon:HeartHandshake},{key:'whatsapp',label:'WhatsApp',icon:MessageCircle}];
 const subTabsByGroup:Record<string,{key:ProtectionSection;label:string}[]>={
  overview:[{key:'overview',label:'Visão geral'},{key:'diagnosis',label:'Diagnóstico'},{key:'recommendations',label:'Plano e Recomendações'}],
- scams:[{key:'scams',label:'Testar golpe'},{key:'emergency',label:'Modo Emergência'}],
+ scams:[{key:'scams',label:'Teste do golpe'},{key:'digital',label:'Segurança digital'},{key:'emergency',label:'Modo Emergência'}],
  assets:[{key:'assets',label:'Meus bens'},{key:'central',label:'Central de documentos'}],
+ family:[],
  whatsapp:[],
 };
-function protegeGroupFor(s:ProtectionSection){if(s==='scams'||s==='emergency')return 'scams';if(s==='assets'||s==='central')return 'assets';if(s==='whatsapp')return 'whatsapp';return 'overview';}
+function protegeGroupFor(s:ProtectionSection){if(s==='scams'||s==='emergency'||s==='digital')return 'scams';if(s==='assets'||s==='central')return 'assets';if(s==='whatsapp'||s==='family')return s;return 'overview';}
 export interface ProtegeModuleProps {userId:string;initialSection?:string}
 class ProtectionBoundary extends Component<{children:ReactNode},{failed:boolean}>{
  override state={failed:false};static getDerivedStateFromError(){return {failed:true};}
@@ -40,7 +43,7 @@ function ProtectionWorkspace({userId,initialSection,section,setSection}:ProtegeM
  async function save(state:ProtectionState){await mutation.mutateAsync(state);}
  async function refresh(){await queryClient.invalidateQueries({queryKey});}
  async function simulate(kind:ProtectionState['mockMessages'][number]['kind'],text:string){await save(simulateMessage(data.state,kind,text));setMessage('Mensagem simulada. Nenhum envio real foi realizado.');}
- const views={overview:<Overview/>,central:<Central initialView={initialSection?.split(':')[1]??'painel'}/>,diagnosis:<Diagnosis/>,assets:<Assets/>,scams:<ScamTest/>,emergency:<Emergency/>,recommendations:<Recommendations/>,whatsapp:<WhatsApp/>};
+ const views={overview:<Overview/>,central:<Central initialView={initialSection?.split(':')[1]??'painel'}/>,diagnosis:<Diagnosis/>,assets:<Assets/>,scams:<ScamTest/>,emergency:<Emergency/>,recommendations:<Recommendations/>,whatsapp:<WhatsApp/>,family:<Family/>,digital:<DigitalSafety/>};
  const currentGroup=protegeGroupFor(section);const subTabs=subTabsByGroup[currentGroup]??[];
  return (
   <ProtectionContext.Provider value={{data,saving:mutation.isPending,save,refresh,navigate:setSection,notify:setMessage,simulate}}>
@@ -54,7 +57,7 @@ function ProtectionWorkspace({userId,initialSection,section,setSection}:ProtegeM
     {message&&<div className="protection-notice" role="status"><span>{message}</span><Button variant="ghost" size="icon" aria-label="Fechar aviso" onClick={()=>setMessage('')}><X/></Button></div>}
     <section className="protection-content" aria-label="Conteúdo do Protege">{views[section]}</section>
     <footer className="protection-footer">Orientação educativa. Não garante proteção absoluta, cobertura de seguro ou recuperação de dinheiro.</footer>
-    <nav className="protection-mobile-nav" aria-label="Acesso rápido Protege">{tabs.filter(t=>['overview','central','assets','emergency'].includes(t.id)).map(t=><Button variant="ghost" key={t.id} className={cn(section===t.id&&'is-selected')} onClick={()=>{setSection(t.id);window.scrollTo({top:0,behavior:'instant'});}}><t.icon/><span>{t.label}</span></Button>)}</nav>
+    <nav className="protection-mobile-nav" aria-label="Acesso rápido Protege">{tabs.filter(t=>['overview','central','family','emergency'].includes(t.id)).map(t=><Button variant="ghost" key={t.id} className={cn(section===t.id&&'is-selected')} onClick={()=>{setSection(t.id);window.scrollTo({top:0,behavior:'instant'});}}><t.icon/><span>{t.label}</span></Button>)}</nav>
    </>
   </ProtectionContext.Provider>
  );

@@ -16,6 +16,7 @@ export const stateSchema = z.object({
   mockPhone: z.string().regex(/^55\d{10,11}$/).nullable().default(null),
   mockMessages: z.array(z.object({id:z.string().uuid(),kind:z.enum(['diagnosis','emergency','quiz','reminder','menu']),at:z.string().datetime(),text:z.string().max(1600),status:z.literal('simulated')})).max(30).default([]),
   reminded: z.array(z.string().max(60)).max(50).default([]),
+  antiscamPhone: z.string().regex(/^55[1-9]\d{9,10}$/).nullable().default(null),
   sos: sosSettingsSchema.default({senderName:'',contacts:[]}),
 }).strict();
 export type ProtectionState = z.infer<typeof stateSchema>;

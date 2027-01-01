@@ -1,0 +1,29 @@
+import { useState } from 'react';
+import { useServerFn } from '@tanstack/react-start';
+import { useQuery,useQueryClient } from '@tanstack/react-query';
+import { HeartHandshake, Clock, ShieldCheck } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useProtection } from './ProtectionContext';
+import { loadCheckin,beginCheckin,completeCheckin } from '@/lib/protege/checkin.functions';
+import { arrivedLink,checkinLabels,checkinMinutes } from '@/lib/protege/checkin';
+export function Family(){
+ const {data,notify}=useProtection(),load=useServerFn(loadCheckin),begin=useServerFn(beginCheckin),complete=useServerFn(completeCheckin),qc=useQueryClient();
+ const key=['protege-checkin',data.userId],query=useQuery({queryKey:key,queryFn:()=>load(),retry:false,refetchInterval:30000});
+ const [selected,setSelected]=useState(''),[minutes,setMinutes]=useState(60),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[editing,setEditing]=useState(false);
+ const contacts=data.state.sos.contacts,contact=contacts.find(c=>c.id===selected),item=query.data?.checkin;
+ const currentContact=contacts.find(c=>c.id===item?.contact_id);
+ async function start(){if(!contact||!confirmed||busy)return;setBusy(true);try{await begin({data:{contactId:contact.id,minutes,confirmed:true}});await qc.invalidateQueries({queryKey:key});setConfirmed(false);notify('Aviso programado; nenhum envio foi confirmado.');}catch(e){notify(e instanceof Error?e.message:'Não foi possível agendar.');}finally{setBusy(false);}}
+ async function finish(arrived:boolean){if(!item||busy)return;setBusy(true);try{await complete({data:{id:item.id,arrived}});await qc.invalidateQueries({queryKey:key});notify(arrived?'Chegada registrada.':'Aviso cancelado.');}catch(e){notify(e instanceof Error?e.message:'Atualize a página.');await qc.invalidateQueries({queryKey:key});}finally{setBusy(false);}}
+ return <div className="grid gap-5"><div><span className="protection-eyebrow"><HeartHandshake size={18}/>Protege Família</span><h2 className="text-xl font-semibold">Seu círculo de confiança</h2><p className="text-sm text-muted-foreground">Contatos autorizados para pedir ajuda ou avisar que chegou bem. Não compartilha seu cofre nem acompanha seu GPS continuamente.</p></div>
+ <section className="rounded-xl border border-border bg-card p-4 grid gap-3"><h3 className="font-semibold flex items-center gap-2"><ShieldCheck size={18}/>Contatos de confiança</h3>{contacts.length?contacts.map(c=><div className="flex flex-wrap justify-between gap-2 border-t border-border pt-2" key={c.id}><span>{c.name}</span><span className="text-muted-foreground text-sm">+55 •••• {c.phone.slice(-4)}</span></div>):<p className="text-sm text-muted-foreground">Nenhum contato cadastrado. Adicione apenas pessoas que concordaram em receber avisos.</p>}<Button variant="outline" onClick={()=>setEditing(!editing)}>{editing?'Ocultar edição':'Gerenciar contatos e SOS'}</Button>{editing&&<ContactEditor userId={data.userId}/>}</section>
+ <section className="rounded-xl border border-border bg-card p-4 grid gap-3"><h3 className="font-semibold flex items-center gap-2"><Clock size={18}/>Cheguei bem</h3><p className="text-sm text-muted-foreground">Combine um prazo com um contato. O aviso de atraso é apenas uma tentativa de contato, não confirma emergência nem aciona resgate.</p>
+ {query.isPending?<p role="status">Consultando disponibilidade…</p>:query.isError||!query.data?.historyAvailable?<p role="status">Agendamento indisponível. Nenhum aviso confirmado.</p>:<>
+ {item&&<div role="status" className="rounded-lg border border-border p-3 grid gap-2"><strong>{checkinLabels[item.status]}</strong><span className="text-sm">Prazo: {new Date(item.due_at).toLocaleString('pt-BR')}</span>{item.status==='waiting'&&<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>void finish(true)}>Cheguei bem</Button><Button variant="outline" disabled={busy} onClick={()=>void finish(false)}>Cancelar aviso</Button></div>}{item.status==='arrived'&&currentContact&&<Button asChild variant="outline"><a href={arrivedLink(currentContact.phone,data.state.sos.senderName)} target="_blank" rel="noopener noreferrer">Compartilhar chegada pelo WhatsApp</a></Button>}</div>}
+ {!query.data.available?<p className="text-sm text-muted-foreground">Envio automático ainda não habilitado para sua conta. Combine o horário pelo WhatsApp diretamente.</p>:item?.status!=='waiting'&&<><label className="grid gap-1 text-sm">Contato<select value={selected} onChange={e=>{setSelected(e.target.value);setConfirmed(false);}}><option value="">Selecione</option>{contacts.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label className="grid gap-1 text-sm">Prazo<select value={minutes} onChange={e=>{setMinutes(Number(e.target.value));setConfirmed(false);}}>{checkinMinutes.map(m=><option key={m} value={m}>{m} minutos</option>)}</select></label><label className="protection-checkbox"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Concordamos com este prazo e autorizo um aviso se eu não confirmar a chegada.</label><Button disabled={!contact||!confirmed||busy} onClick={()=>void start()}>Programar aviso</Button></>}
+ </>}
+ {contacts.length>0&&<div className="border-t border-border pt-3 grid gap-2"><p className="text-sm">Envio manual de chegada (você precisa tocar em Enviar no WhatsApp):</p>{contacts.map(c=><Button key={c.id} variant="outline" asChild><a href={arrivedLink(c.phone,data.state.sos.senderName)} target="_blank" rel="noopener noreferrer">Avisar {c.name} que cheguei bem</a></Button>)}</div>}
+ </section></div>;
+}
+import { lazy,Suspense } from 'react';
+const SosPanel=lazy(()=>import('./SosPanel'));
+function ContactEditor({userId}:{userId:string}){return <Suspense fallback={<p>Carregando contatos…</p>}><SosPanel userId={userId}/></Suspense>;}

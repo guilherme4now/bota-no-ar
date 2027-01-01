@@ -73,15 +73,16 @@ async function loadItems(userId:string){
   });
   return {records,items};
 }
-export async function sendReminder(config:DedicatedEvolutionConfig,phone:string,fetcher:typeof fetch=fetch):Promise<ProviderResult>{
+export async function sendProtegeText(config:DedicatedEvolutionConfig,phone:string,message:string,fetcher:typeof fetch=fetch):Promise<ProviderResult>{
   try{
-    const res=await fetcher(`${config.url}/message/sendText/${encodeURIComponent(config.instance)}`,{method:'POST',headers:{apikey:config.key,'Content-Type':'application/json'},body:JSON.stringify({number:phone,text:reminderText()}),signal:AbortSignal.timeout(8000),redirect:'error'});
+    const res=await fetcher(`${config.url}/message/sendText/${encodeURIComponent(config.instance)}`,{method:'POST',headers:{apikey:config.key,'Content-Type':'application/json'},body:JSON.stringify({number:phone,text:message}),signal:AbortSignal.timeout(8000),redirect:'error'});
     if(!res.ok)return {status:[400,401,403,404,422].includes(res.status)?'rejected':'unconfirmed',providerMessageId:null};
     const data=await res.json();
     const id=data?.key?.id;
     return typeof id==='string'&&id.length>0&&id.length<=200?{status:'accepted',providerMessageId:id}:{status:'unconfirmed',providerMessageId:null};
   }catch{return {status:'unconfirmed',providerMessageId:null};}
 }
+export function sendReminder(config:DedicatedEvolutionConfig,phone:string,fetcher:typeof fetch=fetch){return sendProtegeText(config,phone,reminderText(),fetcher);}
 export async function runReminders(now=new Date()){
   const cfg=await config();
   const phones=pilotPhones(process.env['PROTEGE_REMINDERS_VERIFIED_PHONES']);

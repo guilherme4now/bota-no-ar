@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { money } from '@/lib/protege/schema';
 import { calendarItems, computeAlerts, summarize, toCSV, todayISO, type CentralAsset, type CentralRecord, type RecordKind } from '@/lib/protege/central';
+import { patrimonyOpportunities } from '@/lib/protege/patrimony';
 import { deleteCentralRecord, loadCentral } from '@/lib/protege/central.functions';
 import { useProtection } from './ProtectionContext';
 import { RecordEditor, kindTitles } from './RecordEditor';
@@ -37,6 +38,7 @@ export function Central({initialView}:CentralProps){
   const assets:CentralAsset[]=useMemo(()=>data.assets.map(a=>({id:a.id,name:a.details.name,value:a.details.value,warrantyEnd:a.details.warrantyEnd||undefined,hasReceipt:a.details.files.some(f=>f.kind==='receipt')})),[data.assets]);
   const alerts=useMemo(()=>computeAlerts(central.records,assets,today),[central.records,assets,today]);
   const s=summarize(central.records,today);
+  const opportunities=useMemo(()=>patrimonyOpportunities(central.records,assets,today),[central.records,assets,today]);
   const policies=central.records.filter(r=>r.kind==='policy');
   const refresh=async()=>{await qc.invalidateQueries({queryKey:key});notify('Registro salvo.');};
   async function del(r:CentralRecord){if(!window.confirm('Excluir este registro? Essa ação não pode ser desfeita.'))return;try{await remove({data:{id:r.id}});await qc.invalidateQueries({queryKey:key});notify('Registro excluído.');}catch(e){notify(e instanceof Error?e.message:'Erro ao excluir.');}}
@@ -56,6 +58,7 @@ export function Central({initialView}:CentralProps){
     <nav className="flex flex-wrap gap-2 mb-6" aria-label="Seções da central">{views.map(v=><Button key={v.id} size="sm" variant={view===v.id?'default':'outline'} aria-current={view===v.id?'page':undefined} onClick={()=>{setView(v.id);setQ('');}}>{v.label}</Button>)}</nav>
     {view==='painel'&&<>
       <section className="protection-metrics" aria-label="Resumo">{[['Patrimônio cadastrado',money(total)],['Valor total segurado',money(s.insuredTotal)],['Apólices vigentes',String(s.activePolicies)],['Vencendo / vencidas',`${s.expiring} / ${s.expired}`],['Pagamentos próximos (30d)',String(s.upcomingPayments)],['Pagamentos atrasados',String(s.overduePayments)],['Gasto no mês',money(s.monthSpend)],['Gasto no ano',money(s.yearSpend)]].map(([l,v])=><div key={l}><span>{l}</span><strong>{v}</strong></div>)}</section>
+      <section className="rounded-xl border border-border bg-card p-4 mb-6"><h3 className="font-semibold">Inteligência patrimonial</h3><p className="text-sm text-muted-foreground">Oportunidades de revisão com base nos seus registros. Nenhuma contratação ou cancelamento automático.</p>{!opportunities.length?<p className="text-sm mt-3">Nenhuma oportunidade identificada nos dados cadastrados.</p>:<ul className="grid gap-2 mt-3">{opportunities.slice(0,8).map(o=><li key={o.id} className="border-t border-border pt-2"><strong className="text-sm">{o.title}</strong><p className="text-sm text-muted-foreground">{o.detail}</p></li>)}</ul>}{opportunities.length>8&&<p className="text-xs text-muted-foreground mt-2">Mostrando 8 de {opportunities.length}. Consulte também seguros e alertas.</p>}</section>
       <h3 className="font-semibold mb-3">Alertas ({alerts.length})</h3>
       {alerts.length===0?<p className="text-muted-foreground">Nenhum alerta. Cadastre seus seguros e pagamentos para receber avisos.</p>:<ul className="grid gap-2 mb-8">{alerts.map(a=><li key={a.id} className="rounded-lg border border-border bg-card p-3"><span className={cn('mr-2 rounded px-2 py-0.5 text-xs font-bold uppercase',a.level==='alta'?'bg-destructive text-destructive-foreground':a.level==='media'?'bg-secondary text-secondary-foreground':'bg-muted text-muted-foreground')}>{a.level==='media'?'média':a.level}</span><strong>{a.title}</strong><p className="text-muted-foreground text-sm">{a.detail}</p></li>)}</ul>}
       <h3 className="font-semibold mb-3">Histórico de alterações</h3>

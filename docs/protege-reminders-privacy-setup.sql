@@ -29,6 +29,77 @@ $$;
 REVOKE ALL ON FUNCTION public.claim_protege_reminder(uuid,date,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_protege_reminder(uuid,date,text) TO service_role;
 
+-- Extension: check-ins, Antigolpe and one-off breach queries, no content stored.
+CREATE TABLE IF NOT EXISTS public.protege_checkin_runtime (id integer PRIMARY KEY CHECK(id=1),last_run_at timestamptz NOT NULL);
+ALTER TABLE public.protege_checkin_runtime ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.protege_checkin_runtime FROM PUBLIC,anon,authenticated;
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.protege_checkin_runtime TO service_role;
+CREATE TABLE IF NOT EXISTS public.protege_checkins (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL,
+  contact_id uuid NOT NULL,
+  phone_hash text NOT NULL CHECK (phone_hash ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  due_at timestamptz NOT NULL,
+  status text NOT NULL CHECK (status IN ('waiting','arrived','cancelled','reserved','accepted','rejected','unconfirmed','expired'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS protege_checkins_active ON public.protege_checkins(user_id) WHERE status='waiting';
+CREATE INDEX IF NOT EXISTS protege_checkins_due ON public.protege_checkins(due_at) WHERE status='waiting';
+CREATE INDEX IF NOT EXISTS protege_checkins_owner ON public.protege_checkins(user_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS public.protege_antiscam_dispatches (
+ user_id uuid NOT NULL, fingerprint text NOT NULL CHECK (fingerprint ~ '^[0-9a-f]{64}$'),
+ created_at timestamptz NOT NULL DEFAULT now(), status text NOT NULL CHECK(status IN ('reserved','accepted','rejected','unconfirmed')),
+ PRIMARY KEY(user_id,fingerprint)
+);
+CREATE INDEX IF NOT EXISTS protege_antiscam_owner_time ON public.protege_antiscam_dispatches(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS public.protege_breach_checks (
+ user_id uuid NOT NULL, day date NOT NULL, PRIMARY KEY(user_id,day)
+);
+ALTER TABLE public.protege_checkins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.protege_antiscam_dispatches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.protege_breach_checks ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.protege_checkins,public.protege_antiscam_dispatches,public.protege_breach_checks FROM PUBLIC,anon,authenticated;
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.protege_checkins,public.protege_antiscam_dispatches,public.protege_breach_checks TO service_role;
+CREATE OR REPLACE FUNCTION public.start_protege_checkin(p_user_id uuid,p_contact_id uuid,p_phone_hash text,p_minutes integer)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+DECLARE created_row public.protege_checkins%ROWTYPE;
+BEGIN
+ IF p_user_id IS NULL OR p_contact_id IS NULL OR p_phone_hash IS NULL OR p_minutes IS NULL OR p_minutes NOT IN (15,30,60,120,240,480) THEN RETURN NULL; END IF;
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-checkin:'||p_user_id::text,0));
+ IF EXISTS(SELECT 1 FROM public.protege_checkins WHERE user_id=p_user_id AND status IN ('waiting','reserved') AND created_at>now()-interval '24 hours')
+ OR (SELECT count(*) FROM public.protege_checkins WHERE user_id=p_user_id AND created_at>now()-interval '24 hours')>=6 THEN RETURN NULL; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.protege_profiles WHERE user_id=p_user_id) THEN RETURN NULL; END IF;
+ INSERT INTO public.protege_checkins(user_id,contact_id,phone_hash,due_at,status) VALUES(p_user_id,p_contact_id,p_phone_hash,now()+p_minutes*interval '1 minute','waiting') RETURNING * INTO created_row;
+ RETURN to_jsonb(created_row);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.start_protege_checkin(uuid,uuid,text,integer) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.start_protege_checkin(uuid,uuid,text,integer) TO service_role;
+CREATE OR REPLACE FUNCTION public.claim_protege_antiscam(p_user_id uuid,p_fingerprint text)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+BEGIN
+ IF p_user_id IS NULL OR p_fingerprint IS NULL THEN RETURN false; END IF;
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-antiscam:'||p_user_id::text,0));
+ IF NOT EXISTS(SELECT 1 FROM public.protege_profiles WHERE user_id=p_user_id AND state->>'antiscamPhone' IS NOT NULL) THEN RETURN false; END IF;
+ IF (SELECT count(*) FROM public.protege_antiscam_dispatches WHERE user_id=p_user_id AND created_at>now()-interval '1 hour')>=10 OR
+ (SELECT count(*) FROM public.protege_antiscam_dispatches WHERE user_id=p_user_id AND created_at>now()-interval '24 hours')>=20 THEN RETURN false; END IF;
+ INSERT INTO public.protege_antiscam_dispatches(user_id,fingerprint,status) VALUES(p_user_id,p_fingerprint,'reserved') ON CONFLICT DO NOTHING;
+ RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.claim_protege_antiscam(uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_protege_antiscam(uuid,text) TO service_role;
+CREATE OR REPLACE FUNCTION public.claim_protege_breach(p_user_id uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+BEGIN
+ IF p_user_id IS NULL THEN RETURN false; END IF;
+ INSERT INTO public.protege_breach_checks(user_id,day) VALUES(p_user_id,(now() AT TIME ZONE 'America/Sao_Paulo')::date) ON CONFLICT DO NOTHING;
+ RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.claim_protege_breach(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_protege_breach(uuid) TO service_role;
+
 -- Account scope is always supplied by authenticated server code, never a client parameter.
 -- Dry run checks all required tables before the Storage API removes documents.
 CREATE OR REPLACE FUNCTION public.purge_protege_personal_data(p_user_id uuid,p_dry_run boolean)
@@ -42,9 +113,17 @@ BEGIN
   PERFORM 1 FROM public.protege_sos_dispatches WHERE user_id=p_user_id LIMIT 1;
   PERFORM 1 FROM public.protege_reminder_consents WHERE user_id=p_user_id LIMIT 1;
   PERFORM 1 FROM public.protege_reminder_dispatches WHERE user_id=p_user_id LIMIT 1;
+  PERFORM 1 FROM public.protege_checkins WHERE user_id=p_user_id LIMIT 1;
+  PERFORM 1 FROM public.protege_antiscam_dispatches WHERE user_id=p_user_id LIMIT 1;
+  PERFORM 1 FROM public.protege_breach_checks WHERE user_id=p_user_id LIMIT 1;
   IF p_dry_run THEN RETURN true; END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-reminder:'||p_user_id::text,0));
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-sos:'||p_user_id::text,0));
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-checkin:'||p_user_id::text,0));
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-antiscam:'||p_user_id::text,0));
+  DELETE FROM public.protege_checkins WHERE user_id=p_user_id;
+  DELETE FROM public.protege_antiscam_dispatches WHERE user_id=p_user_id;
+  DELETE FROM public.protege_breach_checks WHERE user_id=p_user_id;
   DELETE FROM public.protege_reminder_consents WHERE user_id=p_user_id;
   DELETE FROM public.protege_reminder_dispatches WHERE user_id=p_user_id;
   DELETE FROM public.protege_sos_dispatches WHERE user_id=p_user_id;

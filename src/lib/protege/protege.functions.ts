@@ -16,7 +16,9 @@ export const saveProtection = createServerFn({method:'POST'}).middleware([requir
 .inputValidator((input:unknown)=>z.object({state:stateSchema,version:z.number().int().min(0)}).parse(input))
 .handler(async({data,context})=>{
  if(data.state.diagnosticCompleted && Object.keys(data.state.answers).length!==12) throw new Error('Responda todas as perguntas antes de concluir.');
- const values={user_id:context.userId,state:data.state};
+ const current=await context.supabase.from('protege_profiles').select('state,version').eq('user_id',context.userId).maybeSingle();
+ if(current.error||(current.data?.version??0)!==data.version)throw new Error('Os dados mudaram. Atualize a página.');
+ const values={user_id:context.userId,state:{...data.state,antiscamPhone:current.data?stateSchema.parse(current.data.state).antiscamPhone:null}};
  const result=data.version===0
  ?await context.supabase.from('protege_profiles').insert(values).select('version').single()
  :await context.supabase.from('protege_profiles').update(values).eq('user_id',context.userId).eq('version',data.version).select('version').maybeSingle();

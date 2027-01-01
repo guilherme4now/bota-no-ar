@@ -666,7 +666,7 @@ export default function CompanyAdminPanel({
               <div>
                 <strong className="block text-base font-bold text-foreground">Atentai Protege</strong>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  Cofre pessoal de bens, detector antigolpe e modo emergência. Isolado da empresa por privacidade.
+                  Cofre pessoal, Tina Antigolpe, círculo de confiança e emergência. Dados e configurações pertencem à conta pessoal, não à empresa.
                 </p>
               </div>
             </div>
