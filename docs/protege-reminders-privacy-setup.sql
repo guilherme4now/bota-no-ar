@@ -100,6 +100,54 @@ $$;
 REVOKE ALL ON FUNCTION public.claim_protege_breach(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_protege_breach(uuid) TO service_role;
 
+-- Optional WhatsApp registration pilot; no direct client access.
+CREATE TABLE IF NOT EXISTS public.protege_whatsapp_drafts (
+ user_id uuid PRIMARY KEY,
+ profile_version integer NOT NULL,
+ kind text NOT NULL CHECK(kind IN ('asset','contact')),
+ payload jsonb NOT NULL,
+ code text NOT NULL CHECK(code ~ '^[0-9]{6}$'),
+ expires_at timestamptz NOT NULL
+);
+ALTER TABLE public.protege_whatsapp_drafts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.protege_whatsapp_drafts FROM PUBLIC,anon,authenticated;
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.protege_whatsapp_drafts TO service_role;
+CREATE OR REPLACE FUNCTION public.stage_protege_whatsapp_draft(p_user_id uuid,p_phone text,p_version integer,p_kind text,p_payload jsonb,p_code text)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+BEGIN
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-antiscam:'||p_user_id::text,0));
+ PERFORM 1 FROM public.protege_profiles WHERE user_id=p_user_id AND version=p_version AND state->>'antiscamPhone'=p_phone AND state->>'registrationPhone'=p_phone FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ INSERT INTO public.protege_whatsapp_drafts(user_id,profile_version,kind,payload,code,expires_at)
+ VALUES(p_user_id,p_version,p_kind,p_payload,p_code,now()+interval '10 minutes')
+ ON CONFLICT(user_id) DO UPDATE SET profile_version=excluded.profile_version,kind=excluded.kind,payload=excluded.payload,code=excluded.code,expires_at=excluded.expires_at;
+ RETURN true;
+END;
+$$;
+CREATE OR REPLACE FUNCTION public.confirm_protege_whatsapp_draft(p_user_id uuid,p_phone text,p_code text)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+DECLARE d public.protege_whatsapp_drafts%ROWTYPE;
+BEGIN
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-antiscam:'||p_user_id::text,0));
+ SELECT * INTO d FROM public.protege_whatsapp_drafts WHERE user_id=p_user_id FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF d.expires_at<=now() THEN DELETE FROM public.protege_whatsapp_drafts WHERE user_id=p_user_id; RETURN false; END IF;
+ IF d.code IS DISTINCT FROM p_code THEN RETURN false; END IF;
+ PERFORM 1 FROM public.protege_profiles WHERE user_id=p_user_id AND version=d.profile_version AND state->>'antiscamPhone'=p_phone AND state->>'registrationPhone'=p_phone FOR UPDATE;
+ IF NOT FOUND THEN DELETE FROM public.protege_whatsapp_drafts WHERE user_id=p_user_id; RETURN false; END IF;
+ IF d.kind='asset' THEN
+ INSERT INTO public.protege_assets(id,user_id,details) VALUES(gen_random_uuid(),p_user_id,d.payload);
+ ELSIF d.kind='contact' THEN
+ UPDATE public.protege_profiles SET state=jsonb_set(state,'{sos}',d.payload,true) WHERE user_id=p_user_id;
+ ELSE RETURN false;
+ END IF;
+ DELETE FROM public.protege_whatsapp_drafts WHERE user_id=p_user_id;
+ RETURN true;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.stage_protege_whatsapp_draft(uuid,text,integer,text,jsonb,text),public.confirm_protege_whatsapp_draft(uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.stage_protege_whatsapp_draft(uuid,text,integer,text,jsonb,text),public.confirm_protege_whatsapp_draft(uuid,text,text) TO service_role;
+
 -- Account scope is always supplied by authenticated server code, never a client parameter.
 -- Dry run checks all required tables before the Storage API removes documents.
 CREATE OR REPLACE FUNCTION public.purge_protege_personal_data(p_user_id uuid,p_dry_run boolean)
@@ -116,11 +164,13 @@ BEGIN
   PERFORM 1 FROM public.protege_checkins WHERE user_id=p_user_id LIMIT 1;
   PERFORM 1 FROM public.protege_antiscam_dispatches WHERE user_id=p_user_id LIMIT 1;
   PERFORM 1 FROM public.protege_breach_checks WHERE user_id=p_user_id LIMIT 1;
+  PERFORM 1 FROM public.protege_whatsapp_drafts WHERE user_id=p_user_id LIMIT 1;
   IF p_dry_run THEN RETURN true; END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-reminder:'||p_user_id::text,0));
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-sos:'||p_user_id::text,0));
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-checkin:'||p_user_id::text,0));
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('protege-antiscam:'||p_user_id::text,0));
+  DELETE FROM public.protege_whatsapp_drafts WHERE user_id=p_user_id;
   DELETE FROM public.protege_checkins WHERE user_id=p_user_id;
   DELETE FROM public.protege_antiscam_dispatches WHERE user_id=p_user_id;
   DELETE FROM public.protege_breach_checks WHERE user_id=p_user_id;

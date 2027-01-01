@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { loadProtegeOperations } from '@/lib/protege/admin.functions';
 const labels={profiles:'Perfis pessoais criados',assets:'Bens cadastrados',records:'Registros na Central',sos:'Alertas SOS reservados',reminderConsents:'Consentimentos de lembretes',reminders:'Tentativas de lembretes',checkins:'Avisos de chegada',antiscam:'Tentativas Antigolpe',breach:'Consultas de exposição'} as const;
-const channels={sos:'SOS',reminders:'Lembretes',checkins:'Cheguei bem',antiscam:'Tina Antigolpe',breach:'Consulta de vazamentos'} as const;
+const channels={sos:'SOS',reminders:'Lembretes',checkins:'Cheguei bem',antiscam:'Tina Antigolpe',breach:'Consulta de vazamentos',registration:'Cadastro por WhatsApp'} as const;
 export default function PlatformProtegeTab(){
  const load=useServerFn(loadProtegeOperations);const query=useQuery({queryKey:['platform-protege-operations'],queryFn:()=>load(),retry:false,staleTime:0, gcTime:0});
  const operations=query.data;

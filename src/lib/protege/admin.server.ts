@@ -15,6 +15,7 @@ export async function getProtegeOperations(){
   reminders:process.env['PROTEGE_REMINDERS_ENABLED']==='true',
   checkins:process.env['PROTEGE_CHECKIN_ENABLED']==='true',
   antiscam:process.env['PROTEGE_ANTISCAM_ENABLED']==='true',
+  registration:process.env['PROTEGE_WHATSAPP_CADASTRO_ENABLED']==='true',
   breach:process.env['PROTEGE_BREACH_ENABLED']==='true',
  };
  // Only aggregate counts and flags, never raw records or config values.

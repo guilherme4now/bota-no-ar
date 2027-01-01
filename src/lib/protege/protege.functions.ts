@@ -18,7 +18,7 @@ export const saveProtection = createServerFn({method:'POST'}).middleware([requir
  if(data.state.diagnosticCompleted && Object.keys(data.state.answers).length!==12) throw new Error('Responda todas as perguntas antes de concluir.');
  const current=await context.supabase.from('protege_profiles').select('state,version').eq('user_id',context.userId).maybeSingle();
  if(current.error||(current.data?.version??0)!==data.version)throw new Error('Os dados mudaram. Atualize a página.');
- const values={user_id:context.userId,state:{...data.state,antiscamPhone:current.data?stateSchema.parse(current.data.state).antiscamPhone:null}};
+ const values={user_id:context.userId,state:{...data.state,antiscamPhone:current.data?stateSchema.parse(current.data.state).antiscamPhone:null,registrationPhone:current.data?stateSchema.parse(current.data.state).registrationPhone:null}};
  const result=data.version===0
  ?await context.supabase.from('protege_profiles').insert(values).select('version').single()
  :await context.supabase.from('protege_profiles').update(values).eq('user_id',context.userId).eq('version',data.version).select('version').maybeSingle();

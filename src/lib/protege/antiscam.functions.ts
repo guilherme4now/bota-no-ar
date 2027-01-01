@@ -7,3 +7,7 @@ export const loadScamChannel=createServerFn({method:'POST'}).middleware([require
 export const setScamConsent=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator((input:unknown)=>z.object({enabled:z.boolean()}).strict().parse(input)).handler(async({context,data})=>{
  const {updateScamConsent}=await import('./antiscam-whatsapp.server');return updateScamConsent(context.userId,data.enabled);
 });
+
+export const setRegistrationConsent=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator((input:unknown)=>z.object({enabled:z.boolean()}).strict().parse(input)).handler(async({context,data})=>{
+ const {updateRegistrationConsent}=await import('./antiscam-whatsapp.server');return updateRegistrationConsent(context.userId,data.enabled);
+});
