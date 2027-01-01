@@ -833,3 +833,7 @@
 .legacy-app .app-shell .scale-crm .scale-results-overview h3,.legacy-app .app-shell .scale-crm .scale-calendar-toolbar h3 { font-size:16px; line-height:1.4; margin:0; }
 .scale-results-overview button span { overflow-wrap:anywhere; }
 @media(max-width:480px) { .scale-suggestions-controls { width:100%; } .scale-suggestions-controls button { flex:1 1 100%; } .scale-suggestion-compare { gap:5px; } .scale-suggestion-compare strong { font-size:14px; } }
+
+/* Emergency access stays in the Protege heading even while private data is loading. */
+.protege-workspace .protection-heading button { min-height: 44px; }
+.protege-workspace .protection-heading button svg { color: currentColor; width: 18px; height: 18px; flex-shrink: 0; }

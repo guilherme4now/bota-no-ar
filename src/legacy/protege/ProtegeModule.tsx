@@ -14,6 +14,7 @@ import { Diagnosis } from './Diagnosis';
 import { Assets } from './Assets';
 import { ScamTest } from './ScamTest';
 import { Emergency } from './Emergency';
+import { EmergencyQuickAccess } from './EmergencyQuickAccess';
 import { Recommendations } from './Recommendations';
 import { WhatsApp } from './WhatsApp';
 import { ModuleNavigation } from '../ModuleNavigation';
@@ -29,12 +30,12 @@ function protegeGroupFor(s:ProtectionSection){if(s==='scams'||s==='emergency')re
 export interface ProtegeModuleProps {userId:string;initialSection?:string}
 class ProtectionBoundary extends Component<{children:ReactNode},{failed:boolean}>{
  override state={failed:false};static getDerivedStateFromError(){return {failed:true};}
- override render(){if(this.state.failed)return <div className="protege protection-empty"><h2>Não foi possível abrir sua proteção.</h2><p>Seus dados não foram alterados.</p><Button onClick={()=>window.location.reload()}>Tentar novamente</Button></div>;return this.props.children;}
+ override render(){if(this.state.failed)return <div className="protection-empty"><h2>Não foi possível abrir sua proteção.</h2><p>Seus dados não foram alterados. O botão Emergência continua disponível acima.</p><Button onClick={()=>window.location.reload()}>Tentar novamente</Button></div>;return this.props.children;}
 }
-function ProtectionWorkspace({userId,initialSection}:ProtegeModuleProps){
+function ProtectionWorkspace({userId,initialSection,section,setSection}:ProtegeModuleProps & {section:ProtectionSection;setSection:(section:ProtectionSection)=>void}){
  const queryClient=useQueryClient();const load=useServerFn(loadProtection);const persist=useServerFn(saveProtection);const queryKey=['protege',userId];
  const {data}=useSuspenseQuery({queryKey,queryFn:()=>load(),staleTime:60_000});
- const [section,setSection]=useState<ProtectionSection>(()=>tabs.find(t=>t.id===initialSection?.split(':')[0])?.id??'overview');const [message,setMessage]=useState('');
+ const [message,setMessage]=useState('');
  const mutation=useMutation({mutationFn:async(state:ProtectionState)=>{const current=queryClient.getQueryData<ProtectionData>(queryKey);if(!current)throw new Error('Atualize a página.');const result=await persist({data:{state,version:current.version}});queryClient.setQueryData<ProtectionData>(queryKey,{...current,state,version:result.version});}});
  async function save(state:ProtectionState){await mutation.mutateAsync(state);}
  async function refresh(){await queryClient.invalidateQueries({queryKey});}
@@ -43,14 +44,7 @@ function ProtectionWorkspace({userId,initialSection}:ProtegeModuleProps){
  const currentGroup=protegeGroupFor(section);const subTabs=subTabsByGroup[currentGroup]??[];
  return (
   <ProtectionContext.Provider value={{data,saving:mutation.isPending,save,refresh,navigate:setSection,notify:setMessage,simulate}}>
-   <div className="protege">
-    <header className="protection-heading">
-     <div><ShieldCheck/><h1>Atentai <strong>Protege</strong></h1></div>
-     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" variant="outline" size="sm" onClick={()=>setSection('scams')}><ScanEye className="mr-1.5 h-3.5 w-3.5"/>Testar golpe</Button>
-      <Button type="button" variant="destructive" size="sm" onClick={()=>setSection('emergency')}><Siren className="mr-1.5 h-3.5 w-3.5"/>Emergência</Button>
-     </div>
-    </header>
+   <>
     <ModuleNavigation items={primaryTabs} value={currentGroup} onSelect={key=>{const target=tabs.find(t=>t.id===key);if(target)setSection(target.id);}} label="Protege" />
     {subTabs.length>0&&(
      <div className="bolso-pills mb-3.5">
@@ -58,11 +52,27 @@ function ProtectionWorkspace({userId,initialSection}:ProtegeModuleProps){
      </div>
     )}
     {message&&<div className="protection-notice" role="status"><span>{message}</span><Button variant="ghost" size="icon" aria-label="Fechar aviso" onClick={()=>setMessage('')}><X/></Button></div>}
-    <main className="protection-content">{views[section]}</main>
+    <section className="protection-content" aria-label="Conteúdo do Protege">{views[section]}</section>
     <footer className="protection-footer">Orientação educativa. Não garante proteção absoluta, cobertura de seguro ou recuperação de dinheiro.</footer>
     <nav className="protection-mobile-nav" aria-label="Acesso rápido Protege">{tabs.filter(t=>['overview','central','assets','emergency'].includes(t.id)).map(t=><Button variant="ghost" key={t.id} className={cn(section===t.id&&'is-selected')} onClick={()=>{setSection(t.id);window.scrollTo({top:0,behavior:'instant'});}}><t.icon/><span>{t.label}</span></Button>)}</nav>
-   </div>
+   </>
   </ProtectionContext.Provider>
  );
 }
-export default function ProtegeModule(props:ProtegeModuleProps){return <ProtectionBoundary><Suspense fallback={<div className="protege protection-empty" role="status"><ShieldCheck size={36}/><p>Carregando sua proteção…</p></div>}><ProtectionWorkspace {...props}/></Suspense></ProtectionBoundary>;}
+export default function ProtegeModule(props:ProtegeModuleProps){
+ const [section,setSection]=useState<ProtectionSection>(()=>tabs.find(t=>t.id===props.initialSection?.split(':')[0])?.id??'overview');
+ return <div className="protege protege-workspace">
+   <header className="protection-heading">
+    <div><ShieldCheck/><h1>Atentai <strong>Protege</strong></h1></div>
+    <div className="flex flex-wrap items-center gap-2">
+     <Button type="button" variant="outline" onClick={()=>setSection('scams')}><ScanEye className="mr-1.5 h-3.5 w-3.5"/>Testar golpe</Button>
+     <EmergencyQuickAccess onChecklist={()=>{setSection('emergency');window.scrollTo({top:0,behavior:'instant'});}}/>
+    </div>
+   </header>
+  <ProtectionBoundary>
+   <Suspense fallback={<div className="protection-empty" role="status"><ShieldCheck size={36}/><p>Carregando sua proteção… Você ainda pode usar o botão Emergência acima.</p></div>}>
+    <ProtectionWorkspace {...props} section={section} setSection={setSection}/>
+   </Suspense>
+  </ProtectionBoundary>
+ </div>;
+}

@@ -184,7 +184,7 @@ export const ONBOARDING_MODULES: Record<OnboardingModuleKey, OnboardingModuleCon
     title: 'Atentai Protege',
     shortName: 'Protege',
     estimatedMinutes: '2 minutos',
-    benefitHeadline: 'Organize seu patrimônio, documentos e prevenção contra golpes em uma área pessoal 100% privada.',
+    benefitHeadline: 'Organize seu patrimônio, documentos e prevenção contra golpes em uma área pessoal com acesso restrito.',
     welcomeCopy:
       'Você está no Atentai Protege. Vamos configurar sua área privada com calma e transparência — solicitando apenas o mínimo necessário para orientar sua proteção patrimonial e prevenção contra golpes.',
     onboardingAgent: DEFAULT_ALINE_AGENT,
@@ -219,9 +219,9 @@ export const ONBOARDING_MODULES: Record<OnboardingModuleKey, OnboardingModuleCon
       { value: 'antigolpe', label: 'Guias práticos contra golpes digitais e Pix', tag: 'Opcional', hint: 'Checklists de prevenção e emergência' },
       { value: 'cofre', label: 'Organizar meus bens, seguros e documentos', tag: 'Opcional', hint: 'Inventário privado com controle total' },
     ],
-    legalOrPrivacyNote: 'Privacidade em primeiro lugar: você decide o que cadastrar, pode exportar ou apagar seus dados pela LGPD e nenhum administrador da empresa vê sua área Protege.',
+    legalOrPrivacyNote: 'Privacidade em primeiro lugar: você decide o que cadastrar. A Central permite exportar registros; o diagnóstico, bens e arquivos podem ser excluídos separadamente. Administradores da empresa não recebem acesso pela organização.',
     whatsappSupported: false,
-    whatsappWhy: 'Os alertas reais pelo WhatsApp do Protege estão em fase final de homologação — enquanto isso, tudo já funciona no painel e você pode explorar a prévia.',
+    whatsappWhy: 'A integração oficial do WhatsApp do Protege ainda não está configurada. Você pode explorar a simulação; ela não envia nem recebe mensagens reais.',
     whatsappPermissions: 'Nenhuma mensagem real será enviada sem sua autorização explícita quando o canal oficial for ativado.',
     whatsappActivationMessage: (userName) =>
       `Olá${userName ? `, ${userName}` : ''}! Eu sou o Michel da Atentai. Assim que o canal oficial do Protege for ativado, acompanharei seus alertas preventivos por aqui.`,

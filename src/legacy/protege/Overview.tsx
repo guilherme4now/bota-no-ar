@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   ClipboardCheck,
   LockKeyhole,
   MessageCircle,
@@ -48,7 +47,7 @@ function analyzeSuspiciousText(raw: string): ScamAnalysis {
   if (signals.length >= 2) {
     return {
       level: 'alto',
-      headline: 'Risco ALTO de golpe detectado',
+      headline: 'Vários sinais de alerta encontrados',
       signals,
       nextStep: 'Não clique em links, não envie códigos e não faça PIX. Confirme por ligação de voz ou vídeo no número antigo ou no app oficial do banco.',
     };
@@ -63,8 +62,8 @@ function analyzeSuspiciousText(raw: string): ScamAnalysis {
   }
   return {
     level: 'baixo',
-    headline: 'Nenhum sinal óbvio de golpe no texto',
-    signals: ['Mesmo sem palavras-chave típicas de golpe, sempre verifique o remetente e nunca informe senhas ou códigos por mensagem.'],
+    headline: 'Sem sinal reconhecido — não confirma segurança',
+    signals: ['Este teste usa palavras-chave; não verifica a origem da mensagem nem a reputação de links. Confirme pelos canais oficiais e nunca informe senhas ou códigos.'],
     nextStep: 'Se ainda estiver em dúvida, faça o Teste do Golpe ou confira o checklist no Modo Emergência.',
   };
 }
@@ -86,15 +85,15 @@ export function Overview() {
     <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="min-w-0 space-y-6">
         {/* Live Anti-Scam Analyzer */}
-        <section className="rounded-xl border border-border bg-card p-4 space-y-3" aria-label="Analisador Antigolpe IA do Atentai Protege">
+        <section className="rounded-xl border border-border bg-card p-4 space-y-3" aria-label="Analisador de sinais de golpe do Atentai Protege">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="protection-eyebrow">Analisador Antigolpe · Ao vivo</span>
+              <span className="protection-eyebrow">Analisador Antigolpe · Por sinais</span>
               <h3 className="text-base font-semibold text-foreground">Recebeu mensagem, link ou pedido de PIX suspeito?</h3>
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-[11px] font-medium text-foreground">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
-              Ativo agora
+              Análise no dispositivo
             </span>
           </div>
           <form onSubmit={handleAnalyze} className="space-y-2.5">
@@ -102,7 +101,7 @@ export function Overview() {
               <input
                 type="text"
                 value={suspectText}
-                onChange={(e) => setSuspectText(e.target.value)}
+                onChange={(e) => { setSuspectText(e.target.value); setAnalysis(null); }}
                 placeholder="Cole aqui a mensagem, link ou pedido suspeito para analisar na hora…"
                 aria-label="Colar mensagem ou link suspeito"
                 className="h-10 w-full sm:flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground"
@@ -139,11 +138,11 @@ export function Overview() {
                   ? 'border-destructive/40 bg-destructive/10 text-destructive'
                   : analysis.level === 'medio'
                   ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
-                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+                  : 'border-border bg-muted/40 text-foreground'
               }`}
             >
               <strong className="flex items-center gap-1.5 text-sm">
-                {analysis.level === 'baixo' ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <AlertTriangle className="h-4 w-4 shrink-0" />}
+                <AlertTriangle className="h-4 w-4 shrink-0" />
                 {analysis.headline}
               </strong>
               <ul className="list-disc pl-4 space-y-0.5">
@@ -213,7 +212,7 @@ export function Overview() {
             ['Patrimônio cadastrado', money(report.total)],
             ['Sem proteção informada', money(report.exposed)],
             ['Ações pendentes', data.state.diagnosticCompleted ? String(pending.length) : '—'],
-            ['Plano concluído', `${data.state.completed.length}/${report.risks.length}`],
+            ['Plano concluído', `${report.risks.filter(r=>data.state.completed.includes(r.id)).length}/${report.risks.length}`],
           ].map(([label, value]) => (
             <div key={label}>
               <span>{label}</span>
@@ -255,7 +254,7 @@ export function Overview() {
             <p>{data.state.mockPhone ? 'Conexão demonstrativa · nenhum envio real' : 'Integração oficial aguardando configuração'}</p>
           </div>
           <Button variant="outline" onClick={() => navigate('whatsapp')}>
-            {data.state.mockPhone ? 'Ver preferências' : 'Conectar WhatsApp'}
+            {data.state.mockPhone ? 'Ver preferências' : 'Testar WhatsApp'}
           </Button>
         </section>
       </div>

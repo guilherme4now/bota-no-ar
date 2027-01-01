@@ -53,7 +53,7 @@ export function computeAlerts(records:CentralRecord[], assets:CentralAsset[], to
   for (const p of policies(records)) {
     const left = daysBetween(today, p.details.end);
     if (left < 0) out.push({id:`exp-${p.id}`, level:'alta', title:`Seguro vencido: ${p.details.type} · ${p.details.insurer}`, detail:`Venceu há ${-left} dia(s). Confirme a renovação com a seguradora.`, date:p.details.end});
-    else if (left <= p.details.alertDays) out.push({id:`soon-${p.id}`, level:left<=7?'alta':'media', title:`Renovação próxima: ${p.details.type} · ${p.details.insurer}`, detail:`Vence em ${left} dia(s).`, date:p.details.end});
+    else if (p.details.start <= today && left <= p.details.alertDays) out.push({id:`soon-${p.id}`, level:left<=7?'alta':'media', title:`Renovação próxima: ${p.details.type} · ${p.details.insurer}`, detail:`Vence em ${left} dia(s).`, date:p.details.end});
   }
   for (const pay of payments(records)) {
     if (pay.details.paidAt) continue;
@@ -61,7 +61,7 @@ export function computeAlerts(records:CentralRecord[], assets:CentralAsset[], to
     if (left < 0) out.push({id:`late-${pay.id}`, level:'alta', title:`Pagamento atrasado: ${pay.details.description}`, detail:`Venceu há ${-left} dia(s).`, date:pay.details.due});
     else if (left <= 7) out.push({id:`due-${pay.id}`, level:'media', title:`Pagamento próximo: ${pay.details.description}`, detail:`Vence em ${left} dia(s).`, date:pay.details.due});
   }
-  const active = policies(records).filter(p => daysBetween(today, p.details.end) >= 0);
+  const active = policies(records).filter(p => p.details.start <= today && daysBetween(today, p.details.end) >= 0);
   for (const a of assets) {
     if (!active.some(p => p.assetId === a.id)) out.push({id:`nocover-${a.id}`, level:a.value>=10000?'media':'baixa', title:`Bem sem seguro cadastrado: ${a.name}`, detail:'Nenhuma apólice vigente vinculada. Avalie se faz sentido proteger.'});
     if (!a.hasReceipt) out.push({id:`nodoc-${a.id}`, level:'baixa', title:`Documento ausente: ${a.name}`, detail:'Guarde a nota fiscal no cofre.'});
@@ -85,7 +85,7 @@ export function summarize(records:CentralRecord[], today:string):CentralSummary 
   const spent = (prefix:string) => pays.filter(p => p.details.paidAt.startsWith(prefix)).reduce((n,p) => n+p.details.amount, 0);
   return {
     activePolicies: active.length,
-    expiring: ps.filter(p => { const d=daysBetween(today,p.details.end); return d>=0 && d<=p.details.alertDays; }).length,
+    expiring: ps.filter(p => { const d=daysBetween(today,p.details.end); return p.details.start <= today && d>=0 && d<=p.details.alertDays; }).length,
     expired: ps.filter(p => daysBetween(today,p.details.end) < 0).length,
     insuredTotal: active.reduce((n,p) => n+p.details.insuredValue, 0),
     upcomingPayments: pays.filter(p => !p.details.paidAt && daysBetween(today,p.details.due) >= 0 && daysBetween(today,p.details.due) <= 30).length,
