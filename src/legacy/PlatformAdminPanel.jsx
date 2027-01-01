@@ -13,10 +13,34 @@ import PlatformCommercialTab from './PlatformCommercialTab';
 
 const tabLabels = { commercial: 'Planos e Promoções', revenue: 'Receita (MRR)', integrations: 'Integrações', ai: 'IAs & Modelos', support: 'Suporte', whatsapp: 'WhatsApp', protege: 'Protege', users: 'Usuários', tokens: 'Tokens', organizations: 'Organizações', errors: 'Erros', audit: 'Auditoria' };
 
+const groups = [
+  {key:'overview',label:'Visão geral',tabs:['revenue']},
+  {key:'commercial',label:'Comercial',tabs:['commercial','tokens']},
+  {key:'customers',label:'Clientes',tabs:['users','organizations']},
+  {key:'operations',label:'Operação',tabs:['integrations','ai','whatsapp','protege','support']},
+  {key:'security',label:'Segurança',tabs:['errors','audit']},
+];
+
 export default function PlatformAdminPanel({ onSwitchView }) {
   const [tab, setTab] = useState('revenue');
-
-  return <div className="admin-panel"><div className="admin-header"><div><span className="admin-breadcrumb">Plataforma</span><h2>Administração do SaaS</h2></div><button className="secondary-cta" style={{ borderRadius: 10, padding: '8px 14px', fontSize: 11 }} onClick={onSwitchView}>Voltar ao painel</button></div><nav className="admin-tabs">{Object.keys(tabLabels).map((t) => <button key={t} className={`admin-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>{tabLabels[t]}</button>)}</nav>{tab === 'commercial' && <PlatformCommercialTab />}{tab === 'revenue' && <PlatformRevenueTab />}{tab === 'integrations' && <div className="space-y-6"><PlatformIntegrations /><PlatformAiProvidersTab /></div>}{tab === 'ai' && <PlatformAiProvidersTab />}{tab === 'support' && <PlatformSupportTab />}{tab === 'whatsapp' && <PlatformWhatsAppTab />}{tab === 'protege' && <PlatformProtegeTab />}{tab === 'users' && <PlatformUsersTab />}{tab === 'tokens' && <PlatformTokensTab />}{tab === 'organizations' && <OrganizationsTab />}{tab === 'errors' && <ErrorsTab />}{tab === 'audit' && <AuditTab />}</div>;
+  const group=groups.find(g=>g.tabs.includes(tab))||groups[0];
+  return <div className="admin-panel">
+    <div className="admin-header"><div><span className="admin-breadcrumb">Admin Global</span><h2>Administração do Atentaí</h2></div><button className="secondary-cta" onClick={onSwitchView}>Voltar ao painel</button></div>
+    <nav aria-label="Áreas de administração" className="flex flex-wrap gap-2 mb-3 border-b border-border pb-3">{groups.map(g=><button type="button" key={g.key} aria-pressed={group.key===g.key} className={`rounded-lg px-4 py-2 text-sm font-medium ${group.key===g.key?'bg-primary text-primary-foreground':'border border-border text-foreground hover:bg-muted'}`} onClick={()=>setTab(g.tabs[0])}>{g.label}</button>)}</nav>
+    {group.tabs.length>1&&<nav aria-label={group.label} className="flex flex-wrap gap-2 pb-4">{group.tabs.map(t=><button type="button" key={t} aria-pressed={tab===t} className={`px-3 py-1.5 rounded-md text-sm ${tab===t?'bg-primary/10 text-primary font-semibold':'text-muted-foreground hover:bg-muted'}`} onClick={()=>setTab(t)}>{tabLabels[t]}</button>)}</nav>}
+    {tab==='commercial'&&<PlatformCommercialTab/>}
+    {tab==='revenue'&&<PlatformRevenueTab/>}
+    {tab==='integrations'&&<PlatformIntegrations/>}
+    {tab==='ai'&&<PlatformAiProvidersTab/>}
+    {tab==='support'&&<PlatformSupportTab/>}
+    {tab==='whatsapp'&&<PlatformWhatsAppTab/>}
+    {tab==='protege'&&<PlatformProtegeTab/>}
+    {tab==='users'&&<PlatformUsersTab/>}
+    {tab==='tokens'&&<PlatformTokensTab/>}
+    {tab==='organizations'&&<OrganizationsTab/>}
+    {tab==='errors'&&<ErrorsTab/>}
+    {tab==='audit'&&<AuditTab/>}
+  </div>;
 }
 
 function useAdminList(path, errorMessage) {

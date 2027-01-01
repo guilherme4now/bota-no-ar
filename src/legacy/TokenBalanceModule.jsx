@@ -4,8 +4,9 @@ import { useServerFn } from '@tanstack/react-start';
 import { apiFetch } from './lib/api';
 import Icon from './Icon';
 import { Button } from '@/components/ui/button';
-import { createAtentaiTokenCheckout } from '@/lib/billing/stripe-checkout.functions';
-import { createAtentaiPixCheckout } from '@/lib/billing/pix-checkout.functions';
+import { createMercadoPagoCheckout } from '@/lib/billing/mercadopago.functions';
+import { tokenPacks, tokenDiscountCents } from '@/lib/billing/mercadopago-contract';
+import MercadoPagoOrders,{useMercadoPagoAvailability,useMpRequestId} from './MercadoPagoOrders';
 
 function formatTokens(n) {
   return Number(n ?? 0).toLocaleString('pt-BR');
@@ -20,12 +21,7 @@ function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-const TOKEN_PACKAGES = [
-  { id: 'starter', name: 'Inicial', tokens: 50000, priceCents: 1900, desc: 'Para testar e comecar a usar' },
-  { id: 'pro', name: 'Profissional', tokens: 500000, priceCents: 8900, desc: 'Uso regular do agente de IA', popular: true },
-  { id: 'business', name: 'Empresarial', tokens: 5000000, priceCents: 44900, desc: 'Equipes com alto volume' },
-  { id: 'enterprise', name: 'Corporativo', tokens: 50000000, priceCents: 349900, desc: 'Operacoes de larga escala' },
-];
+const TOKEN_PACKAGES = Object.entries(tokenPacks).map(([id,pack])=>({id,...pack,name:({starter:'Inicial',pro:'Profissional',business:'Empresarial',enterprise:'Corporativo'})[id],popular:id==='pro'}));
 
 const LOW_BALANCE_THRESHOLD = 10000;
 
@@ -75,39 +71,22 @@ export default function TokenBalanceModule({ onNavigate }) {
   const [couponLoading, setCouponLoading] = useState(false);
   const [buyingPackId, setBuyingPackId] = useState(null);
   const [checkoutNotice, setCheckoutNotice] = useState('');
-  const startCheckout = useServerFn(createAtentaiTokenCheckout);
-  const startPixCheckout = useServerFn(createAtentaiPixCheckout);
+  const startCheckout = useServerFn(createMercadoPagoCheckout);
+  const payment = useMercadoPagoAvailability();
+  const requestId = useMpRequestId();
 
-  async function handleBuyPackage(pkgId, method = 'stripe') {
-    setBuyingPackId(`${method}:${pkgId}`);
+  async function handleBuyPackage(pkg) {
+    if(!payment.ready||buyingPackId!==null)return;
+    if(couponCode.trim()&&!coupon){setCheckoutNotice('Valide o cupom antes de pagar.');return;}
+    setBuyingPackId(pkg.id);
     setCheckoutNotice('');
     try {
-      const res = method === 'pix'
-        ? await startPixCheckout({
-            data: {
-              kind: 'token_pack',
-              itemId: pkgId,
-              couponCode: coupon?.code || couponCode.trim() || undefined,
-              origin: window.location.origin,
-            },
-          })
-        : await startCheckout({
-            data: {
-              packId: pkgId,
-              couponCode: coupon?.code || couponCode.trim() || undefined,
-              origin: window.location.origin,
-            },
-          });
-      if (res.ok && res.url) {
-        window.location.assign(res.url);
-        return;
-      }
-      setCheckoutNotice(res.message || 'Não foi possível iniciar o pagamento.');
-    } catch {
-      setCheckoutNotice('Não foi possível conectar ao checkout agora.');
-    } finally {
-      setBuyingPackId(null);
-    }
+      const selection={kind:'token_pack',packId:pkg.id,couponCode:coupon?.code||undefined,expectedCents:discountedPrice(pkg)};
+      const res=await startCheckout({data:{...selection,requestId:requestId(selection)}});
+      if(res.ok&&res.url){window.location.assign(res.url);return;}
+      setCheckoutNotice(res.message||'Não foi possível iniciar o pagamento.');
+    } catch {setCheckoutNotice('Não foi possível confirmar a abertura. Consulte o histórico antes de tentar novamente.');}
+    finally {setBuyingPackId(null);}
   }
 
   const loadLedger = useCallback(async () => {
@@ -135,7 +114,7 @@ export default function TokenBalanceModule({ onNavigate }) {
 
   function discountedPrice(pkg) {
     if (!coupon) return pkg.priceCents;
-    return Math.round(pkg.priceCents * (1 - coupon.discount_percent / 100));
+    try{return tokenDiscountCents(pkg.priceCents,Number(coupon.discount_percent));}catch{return pkg.priceCents;}
   }
 
   if (loading) return <div className="module-shell"><p className="loading-text">Carregando saldo...</p></div>;
@@ -190,7 +169,9 @@ export default function TokenBalanceModule({ onNavigate }) {
 
       <section className="sub-usage-section" id="token-packages">
         <h3 className="section-h3">Comprar pacotes de tokens</h3>
-        <p className="section-sub" role="status">Escolha um pacote de tokens de IA para recarregar sua conta via Stripe Checkout (ou solicite recarga manual ao administrador).</p>
+        <p className="section-sub" role="status">Escolha um pacote e pague diretamente no Mercado Pago. O saldo é creditado somente após confirmação.</p>
+        {!payment.loading&&!payment.ready&&<p role="status" className="text-sm">Mercado Pago em homologação. Recargas online ainda indisponíveis; solicite recarga ao administrador.</p>}
+        {payment.ready&&payment.mode==='test'&&<p role="status">Ambiente de teste: não credita tokens reais.</p>}
         {checkoutNotice && <div className="auth-message" style={{ marginBottom: 16 }} role="status">{checkoutNotice}</div>}
 
         <div className="coupon-input-row" style={{ marginBottom: 20 }}>
@@ -225,20 +206,8 @@ export default function TokenBalanceModule({ onNavigate }) {
                 )}
                 <p>{pkg.desc}</p>
                 <div className="flex flex-col gap-2 w-full">
-                  <Button
-                    variant={pkg.popular ? 'default' : 'outline'}
-                    disabled={buyingPackId !== null}
-                    onClick={() => void handleBuyPackage(pkg.id, 'pix')}
-                  >
-                    {buyingPackId === `pix:${pkg.id}` ? 'Gerando PIX…' : 'Pagar no PIX'}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={buyingPackId !== null}
-                    onClick={() => void handleBuyPackage(pkg.id, 'stripe')}
-                  >
-                    {buyingPackId === `stripe:${pkg.id}` ? 'Abrindo cartão…' : 'Cartão (Stripe)'}
+                  <Button variant={pkg.popular?'default':'outline'} disabled={!payment.ready||buyingPackId!==null||isSuspended} onClick={()=>void handleBuyPackage(pkg)}>
+                    {buyingPackId===pkg.id?'Preparando…':payment.mode==='test'?'Testar Mercado Pago':'Pagar com Mercado Pago'}
                   </Button>
                 </div>
               </div>
@@ -247,6 +216,7 @@ export default function TokenBalanceModule({ onNavigate }) {
         </div>
       </section>
 
+      <MercadoPagoOrders kind="token_pack" onConfirmed={()=>{void reload();void loadLedger();}} />
       <section className="sub-usage-section">
         <h3 className="section-h3">Historico de recargas e uso</h3>
         {ledgerLoading && <p className="loading-text">Carregando historico...</p>}

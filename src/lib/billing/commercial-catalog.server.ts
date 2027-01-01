@@ -44,7 +44,8 @@ export async function commercialHistory() {
   });
 }
 
-// Existing subscription webhooks do not atomically associate a paid checkout with
-// an immutable purchase/entitlement. Keep new subscription payments disabled until
-// that separate contract is implemented and verified; token purchases are independent.
-export function subscriptionCheckoutReady():boolean { return false; }
+// Public offers never show live checkout before the immutable purchase contract is homologated.
+export async function subscriptionCheckoutReady():Promise<boolean> {
+  const {mpReady}=await import('./mercadopago.server');
+  return mpReady('live');
+}

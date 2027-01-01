@@ -9,6 +9,7 @@ const loaders: Record<string, () => Promise<{ handler: Handler }>> = {
   "atentai-api": () => import("@/server/edge/atentai-api/index"),
   "evolution-api": () => import("@/server/edge/evolution-api/index"),
   "nfse-api": () => import("@/server/edge/nfse-api/index"),
+  "mercadopago-webhook": () => import("@/server/edge/mercadopago-webhook/index"),
   "platform-integrations": () => import("@/server/edge/platform-integrations/index"),
   "protege-antiscam": () => import("@/server/edge/protege-antiscam/index"),
   "protege-checkins": () => import("@/server/edge/protege-checkins/index"),

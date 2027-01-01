@@ -4,12 +4,7 @@ import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 
 import { commercialSelectionSchema, verifyCommercialSelection } from './commercial-catalog';
 
-export const ATENTAI_TOKEN_PACKS_CATALOG = {
-  starter: { name: 'Pacote Inicial · 50.000 tokens IA', tokens: 50_000, priceCents: 1900 },
-  pro: { name: 'Pacote Profissional · 500.000 tokens IA', tokens: 500_000, priceCents: 8900 },
-  business: { name: 'Pacote Empresarial · 5.000.000 tokens IA', tokens: 5_000_000, priceCents: 44900 },
-  enterprise: { name: 'Pacote Corporativo · 50.000.000 tokens IA', tokens: 50_000_000, priceCents: 349900 },
-} as const;
+export { tokenPacks as ATENTAI_TOKEN_PACKS_CATALOG } from './mercadopago-contract';
 
 function sanitizeOrigin(origin?: string): string {
   const allowed = [
@@ -59,72 +54,10 @@ const tokenCheckoutSchema = z.object({
 export const createAtentaiTokenCheckout = createServerFn({ method: 'POST' })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => tokenCheckoutSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const stripeKey = await getStripeSecretKey();
-    if (!stripeKey) {
-      return {
-        ok: false as const,
-        code: 'stripe_not_configured' as const,
-        message: 'Stripe pronta para ativação. Adicione STRIPE_SECRET_KEY nas variáveis de ambiente para liberar pagamentos online.',
-      };
-    }
+  .handler(async () => ({
+    ok:false as const,code:'provider_migrated',message:'Novas recargas serão realizadas diretamente pelo Mercado Pago. Consulte a tela de tokens.',
+  }));
 
-    const pack = ATENTAI_TOKEN_PACKS_CATALOG[data.packId];
-    let finalPriceCents: number = pack.priceCents;
-
-    // Authoritative server-side coupon lookup
-    if (data.couponCode) {
-      const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
-      const { data: coupon } = await supabaseAdmin
-        .from('token_coupons' as never)
-        .select('discount_percent, active, expires_at')
-        .eq('code', data.couponCode.toUpperCase())
-        .maybeSingle()
-        .then((r) => r, () => ({ data: null }));
-
-      const c = coupon as { discount_percent?: number; active?: boolean; expires_at?: string | null } | null;
-      if (c?.active && (!c.expires_at || new Date(c.expires_at) > new Date())) {
-        const discount = Math.min(90, Math.max(0, Number(c.discount_percent ?? 0)));
-        finalPriceCents = Math.max(100, Math.round(pack.priceCents * (1 - discount / 100)));
-      }
-    }
-
-    const returnOrigin = sanitizeOrigin(data.origin);
-    const params = new URLSearchParams();
-    // Zero card storage on Atentai: hosted Stripe Checkout with automatic 3D Secure (no setup_future_usage).
-    params.set('mode', 'payment');
-    params.set('payment_method_options[card][request_three_d_secure]', 'automatic');
-    params.set('success_url', `${returnOrigin}/#/tokens?checkout=success`);
-    params.set('cancel_url', `${returnOrigin}/#/tokens?checkout=cancel`);
-    params.set('client_reference_id', context.userId);
-    params.set('line_items[0][quantity]', '1');
-    params.set('line_items[0][price_data][currency]', 'brl');
-    params.set('line_items[0][price_data][unit_amount]', String(finalPriceCents));
-    params.set('line_items[0][price_data][product_data][name]', pack.name);
-    params.set('metadata[kind]', 'token_pack');
-    params.set('metadata[user_id]', context.userId);
-    params.set('metadata[pack_id]', data.packId);
-    params.set('metadata[tokens]', String(pack.tokens));
-
-    const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${stripeKey}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: params.toString(),
-    });
-    const body = (await res.json().catch(() => ({}))) as { url?: string; error?: { message?: string } };
-    if (!res.ok || !body.url) {
-      return {
-        ok: false as const,
-        code: 'stripe_error' as const,
-        message: body.error?.message || 'Não foi possível iniciar o checkout da Stripe.',
-      };
-    }
-
-    return { ok: true as const, url: body.url };
-  });
 
 const planCheckoutSchema = commercialSelectionSchema.extend({ origin: z.string().optional() });
 

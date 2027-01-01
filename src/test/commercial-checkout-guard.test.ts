@@ -31,12 +31,10 @@ describe('proteções de checkout comercial',()=>{
   expect(await pix({data:{kind:'subscription',itemId:'protege',interval:'month',revision:1,expectedCents:4900},context:{userId:'test'}})).toMatchObject({ok:false,code:'subscription_not_ready'});
   expect(external).not.toHaveBeenCalled();
  });
- it('mantém recarga de tokens independente do novo catálogo',async()=>{
-  external.mockResolvedValueOnce(new Response(JSON.stringify({url:'https://example.test/stripe'})));
-  expect(await token({data:{packId:'starter'},context:{userId:'test'}})).toMatchObject({ok:true});
-  external.mockResolvedValueOnce(new Response(JSON.stringify({data:{url:'https://example.test/pix'}})));
-  expect(await pix({data:{kind:'token_pack',itemId:'starter'},context:{userId:'test'}})).toMatchObject({ok:true});
+ it('bloqueia novos checkouts legados de tokens sem chamar os provedores anteriores',async()=>{
+  expect(await token({data:{packId:'starter'},context:{userId:'test'}})).toMatchObject({ok:false,code:'provider_migrated'});
+  expect(await pix({data:{kind:'token_pack',itemId:'starter'},context:{userId:'test'}})).toMatchObject({ok:false,code:'provider_migrated'});
   expect(mocks.load).not.toHaveBeenCalled();
-  expect(external).toHaveBeenCalledTimes(2);
+  expect(external).not.toHaveBeenCalled();
  });
 });

@@ -2,6 +2,7 @@
 import { Deno } from "../_shim";
 import { createClient } from "../_shim";
 import { corsHeadersFor } from "../_cors";
+import { mpConfig, mpReady, requestedMpMode } from "@/lib/billing/mercadopago.server";
 
 const corsHeaders = {
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
@@ -12,10 +13,12 @@ const corsHeaders = {
 const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
 
 type IntegrationStatus = {
-  key: "openai" | "evolution" | "stripe" | "nfse_signer";
+  key: "openai" | "evolution" | "stripe" | "mercadopago" | "nfse_signer";
   label: string;
   configured: boolean;
   http_status: number | null;
+  gateway_ready?: boolean;
+  mode?: string;
 };
 
 function respond(body: Record<string, unknown>, status = 200): Response {
@@ -63,10 +66,15 @@ async function integrationStatus(): Promise<IntegrationStatus[]> {
     ? await probe(`${nfseSignerUrl!.replace(/\/$/, "")}/health`, {})
     : null;
 
+  const mpMode=requestedMpMode();
+  const mp=mpMode?mpConfig(mpMode):null;
+  // No provider request: readiness is the combined, fail-closed DB/secret contract.
+  const mpCheckoutReady=mpMode?await mpReady(mpMode):false;
   return [
+    { key: "mercadopago", label: "Mercado Pago (novos pagamentos)", configured: Boolean(mp), http_status:null, gateway_ready:mpCheckoutReady, mode:mpMode||"desativado" },
     { key: "nfse_signer", label: "Assinador NFS-e Nacional (mTLS)", configured: nfseConfigured, http_status: nfseStatus },
     { key: "evolution", label: "Evolution API (WhatsApp)", configured: Boolean(evolutionUrl && evolutionKey), http_status: evolutionStatus },
-    { key: "stripe", label: "Stripe (Pagamentos)", configured: Boolean(stripeKey), http_status: stripeStatus },
+    { key: "stripe", label: "Stripe (contratos legados)", configured: Boolean(stripeKey), http_status: stripeStatus },
     { key: "openai", label: "OpenAI (Chave direta)", configured: Boolean(openaiKey), http_status: openaiStatus },
   ];
 }

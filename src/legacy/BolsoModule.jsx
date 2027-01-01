@@ -4,6 +4,7 @@ import WhatsAppConnectWizard from './WhatsAppConnectWizard';
 import { Button } from '@/components/ui/button';
 import { ModuleNavigation } from './ModuleNavigation';
 import { BolsoHome } from './BolsoHome';
+import BolsoBalanceSummary from './BolsoBalanceSummary';
 import { BolsoShopping } from './BolsoShopping';
 import { BolsoEntryDialog } from './BolsoEntryDialog';
 import { BolsoSmartImport } from './BolsoSmartImport';
@@ -220,8 +221,9 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
       )}
       {routine.error && <p className="auth-error" role="status">{routine.error}</p>}
       {tab === 'home' && entries !== null && (
-        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="space-y-4">
           <div className="min-w-0">
+            <BolsoBalanceSummary summary={summary} onAdd={()=>{setEntryDescription('');setShowAddEntry(true);}} onDetails={()=>setTab('dashboard')} />
             <BolsoHome
               state={routine.state}
               update={routine.update}
@@ -237,7 +239,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
               onChat={(question) => { setChatQuestion(question); setTab('chat'); }}
             />
           </div>
-          <WhatsAppPhoneSimulator product="bolso" className="hidden xl:block xl:sticky xl:top-6" />
+          <details className="rounded-xl border border-border bg-card px-4 py-2"><summary className="cursor-pointer text-sm font-medium py-2">Ver exemplo de conversa no WhatsApp (demonstração)</summary><WhatsAppPhoneSimulator product="bolso" className="mx-auto max-w-sm" /></details>
         </div>
       )}
       <BolsoSmartImport open={showSmartImport} onOpenChange={setShowSmartImport} existingEntries={entries || []} onImported={loadData} />
@@ -489,4 +491,3 @@ function PrivacyTab({ consents, notifs, onSaved }) {
     </div>
   );
 }
-

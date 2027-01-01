@@ -6,10 +6,12 @@ const STATUS_LABEL = {
   invalid: 'Chave recusada',
   unreachable: 'Sem resposta',
   missing: 'Não configurada',
+  pending: 'Homologação pendente',
 };
 
 function statusOf(item) {
   if (!item.configured) return 'missing';
+  if(item.key==='mercadopago')return item.gateway_ready?(item.mode==='test'?'pending':'ready'):'pending';
   if (item.http_status === 200) return 'ready';
   if (item.http_status === null) return item.key === 'stripe' ? 'missing' : 'unreachable';
   return 'invalid';
@@ -59,7 +61,9 @@ export default function PlatformIntegrations() {
               <div>
                 <span className="row-title">{item.label}</span>
                 <span className="row-sub">
-                  {status === 'missing' && item.key === 'stripe'
+                  {item.key==='mercadopago'
+                    ? (item.gateway_ready?(item.mode==='test'?'Ambiente de teste · sem cobranças reais':'Checkout habilitado · confirmação pelo servidor'):'Configure credenciais, webhook e banco transacional no Lovable')
+                    : status === 'missing' && item.key === 'stripe'
                     ? 'Aguardando a chave secreta da Stripe'
                     : status === 'missing' && item.key === 'nfse_signer'
                     ? 'Aguardando NFSE_SIGNER_URL, NFSE_SIGNER_TOKEN e NFSE_CERT_ENCRYPTION_KEY nos Secrets'

@@ -69,7 +69,7 @@ export default function PlatformCommercialTab() {
       <Button variant="outline" size="sm" disabled={loading||saving||dirty} onClick={()=>void load()}>Atualizar</Button>
     </header>
     {!state.writable&&<div className="rounded-lg border border-amber-400/50 bg-amber-500/10 p-3 text-sm" role="status"><strong>Banco comercial ainda não habilitado.</strong> Você pode simular as alterações nesta tela. Para publicar, aplique o contrato de dados pelo Lovable.</div>}
-    {!state.checkoutReady&&<div className="rounded-lg border border-border bg-muted/30 p-3 text-sm">Cobranças de assinatura em homologação. Alterar o catálogo não gera pagamentos nem modifica assinaturas existentes.</div>}
+    {!state.checkoutReady&&<div className="rounded-lg border border-border bg-muted/30 p-3 text-sm">Mercado Pago em homologação. Alterar o catálogo não gera pagamentos nem modifica assinaturas existentes.</div>}
     {notice&&<p role="status" className="rounded-lg border border-primary/30 p-3 text-sm">{notice}</p>}
     {error&&<p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
     <nav aria-label="Áreas da gestão comercial" className="flex flex-wrap gap-2">

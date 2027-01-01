@@ -166,7 +166,7 @@ export default function ScaleSetupEntry({
             : query.error
             ? 'Não foi possível consultar sua configuração.'
             : isCompleted
-            ? `${(query.data?.answers.segment_custom || query.data?.answers.segment || 'geral').toUpperCase()} · ${query.data?.answers.sectors.length} setor(es) · ${query.data?.answers.shifts.length} turno(s) · ${query.data?.answers.employee_ids.length} colaborador(es)`
+            ? `${(query.data?.answers.segment_custom || query.data?.answers.segment || 'geral').toUpperCase()} · ${query.data?.answers.sectors.length} setor(es) · ${query.data?.answers.shifts.length} turno(s) · ${query.data?.answers.employee_ids.length} pessoa(s) selecionada(s) para a configuração`
             : isDraft
             ? 'Configuração em andamento — continue de onde parou.'
             : 'Configure pelo chat guiado ou passo a passo nos cards.'}

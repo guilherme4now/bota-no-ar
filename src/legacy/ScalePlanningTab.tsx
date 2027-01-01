@@ -967,6 +967,7 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
             </label>
             {selectedWeekPlans.length === 1 && <Button variant="outline" type="button" disabled={busy || applyingStrategy} onClick={() => openStoredPlan(selectedWeekPlans[0]!)}>{selectedWeekPlans[0]?.status === 'published' ? 'Abrir escala publicada' : 'Retomar rascunho salvo'}</Button>}
             {selectedWeekPlans.length > 1 && <p role="alert" className="text-sm text-destructive">Há escalas duplicadas nesta semana. Resolva a duplicidade antes de continuar.</p>}
+            {selectedWeekPlans.length === 1 && !(stored?.status === 'draft' && stored.id === selectedWeekPlans[0]?.id) && <p className="text-xs text-muted-foreground max-w-xs" role="status">{selectedWeekPlans[0]?.status === 'published' ? 'Esta semana já foi publicada. Abra a versão para consultar; o cálculo fica indisponível.' : 'Existe um rascunho salvo para esta semana. Retome-o para continuar sem criar outra proposta.'}</p>}
             <Button disabled={busy || applyingStrategy || !teamReady || !coverageReady || selectedWeekPlans.length > 0 && !(selectedWeekPlans.length === 1 && stored?.status === 'draft' && stored.id === selectedWeekPlans[0]?.id)} onClick={() => void generateWeek()}>
               <WandSparkles className="size-4 mr-2" />
               {busy ? 'Gerando…' : preview ? 'Gerar outra sugestão' : 'Gerar Sugestão Semanal'}

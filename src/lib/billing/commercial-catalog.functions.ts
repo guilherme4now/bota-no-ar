@@ -6,7 +6,7 @@ import { catalogSchema, intervalSchema, publicCommercialPlans, publicQuote, quot
 export const getPublicCommercialCatalog=createServerFn({method:'GET'}).handler(async()=>{
   const {loadCommercialCatalog,subscriptionCheckoutReady}=await import('./commercial-catalog.server');
   const state=await loadCommercialCatalog();
-  return {revision:state.revision,referenceOnly:!state.writable||state.revision===0,checkoutReady:subscriptionCheckoutReady(),plans:publicCommercialPlans(state.catalog,Date.now())};
+  return {revision:state.revision,referenceOnly:!state.writable||state.revision===0,checkoutReady:state.writable&&state.revision>0&&await subscriptionCheckoutReady(),plans:publicCommercialPlans(state.catalog,Date.now())};
 });
 
 export const getAdminCommercialCatalog=createServerFn({method:'GET'}).middleware([requireSupabaseAuth]).handler(async({context})=>{
@@ -14,7 +14,7 @@ export const getAdminCommercialCatalog=createServerFn({method:'GET'}).middleware
   if(error||allowed!==true) throw new Error('Acesso restrito ao Admin Global.');
   const {loadCommercialCatalog,commercialHistory,subscriptionCheckoutReady}=await import('./commercial-catalog.server');
   const state=await loadCommercialCatalog();
-  return {...state,history:state.writable?await commercialHistory():[],checkoutReady:subscriptionCheckoutReady()};
+  return {...state,history:state.writable?await commercialHistory():[],checkoutReady:state.writable&&state.revision>0&&await subscriptionCheckoutReady()};
 });
 
 export const saveAdminCommercialCatalog=createServerFn({method:'POST'}).middleware([requireSupabaseAuth])
@@ -32,7 +32,7 @@ export const previewCommercialQuote=createServerFn({method:'POST'}).middleware([
     const {loadCommercialCatalog,subscriptionCheckoutReady}=await import('./commercial-catalog.server');
     const state=await loadCommercialCatalog();
     const quote=quoteCommercialPlan(state.catalog,data.planId,data.interval,Date.now(),data.couponCode);
-    return {revision:state.revision,quote:publicQuote(quote),checkoutReady:subscriptionCheckoutReady()};
+    return {revision:state.revision,quote:publicQuote(quote),checkoutReady:state.writable&&state.revision>0&&await subscriptionCheckoutReady()};
   });
 
 // Legacy records are useful for operations, but are NOT proof of paid invoices.

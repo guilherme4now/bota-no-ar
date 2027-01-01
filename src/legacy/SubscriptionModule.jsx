@@ -3,10 +3,11 @@ import { useServerFn } from '@tanstack/react-start';
 import { apiFetch } from './lib/api';
 import { Button } from '@/components/ui/button';
 import { useTokenBalance } from './TokenBalanceModule';
-import { createAtentaiBillingPortal, createAtentaiPlanCheckout } from '@/lib/billing/stripe-checkout.functions';
+import { createAtentaiBillingPortal } from '@/lib/billing/stripe-checkout.functions';
+import { createMercadoPagoCheckout } from '@/lib/billing/mercadopago.functions';
+import MercadoPagoOrders, {useMercadoPagoAvailability,useMpRequestId} from './MercadoPagoOrders';
 import { previewCommercialQuote } from '@/lib/billing/commercial-catalog.functions';
 import { CommercialPrice, useCommercialCatalog } from './CommercialPlans';
-import { createAtentaiPixCheckout } from '@/lib/billing/pix-checkout.functions';
 import { getEnterpriseContactUrl, getWhiteLabelContactUrl } from '@/lib/billing/commercial-contact';
 
 function formatBRL(cents) {
@@ -35,7 +36,7 @@ const STATUS_LABELS = {
   canceled: 'Cancelado', expired: 'Expirado', incomplete: 'Incompleto',
 };
 
-export default function SubscriptionModule({ onNavigate }) {
+export default function SubscriptionModule({ onNavigate, activeOrg }) {
   const { balance, loading: balanceLoading } = useTokenBalance();
   const [subscription, setSubscription] = useState(null);
   const [usage, setUsage] = useState(null);
@@ -63,8 +64,7 @@ export default function SubscriptionModule({ onNavigate }) {
     }
   }
 
-  useEffect(() => {
-    async function load() {
+  async function loadSubscription() {
       setLoading(true);
       try {
         const [subRes, usageRes] = await Promise.all([
@@ -78,9 +78,8 @@ export default function SubscriptionModule({ onNavigate }) {
       } finally {
         setLoading(false);
       }
-    }
-    load();
-  }, []);
+  }
+  useEffect(() => { void loadSubscription(); }, []);
 
   if (loading) {
     return <div className="module-shell"><p className="loading-text">Carregando assinatura...</p></div>;
@@ -117,7 +116,7 @@ export default function SubscriptionModule({ onNavigate }) {
           <div className="sub-status-header">
             <div>
               <span className="sub-status-plan">{planName}</span>
-              <span className="sub-status-price">{isTestMode ? 'Gratuito durante os testes' : formatBRL(planPrice) + '/mês'}</span>
+              <span className="sub-status-price">{isTestMode ? 'Gratuito durante os testes' : formatBRL(planPrice) + ' registrado'}</span>
             </div>
             <span className={`sub-status-badge ${isTestMode ? 'test' : 'active'}`}>
               <span className="sub-status-dot" />
@@ -133,7 +132,7 @@ export default function SubscriptionModule({ onNavigate }) {
                   <strong>{formatDate(subscription.billing_period_start)}</strong>
                 </div>
                 <div className="sub-detail-row">
-                  <span>Próxima cobrança</span>
+                  <span>Fim da vigência registrada</span>
                   <strong>{formatDate(subscription.billing_period_end)}</strong>
                 </div>
               </>
@@ -157,7 +156,7 @@ export default function SubscriptionModule({ onNavigate }) {
           <dl><div><dt>Saldo disponível</dt><dd>{balanceLoading ? 'Consultando…' : balance == null ? 'Indisponível' : `${Number(balance.balance_tokens).toLocaleString('pt-BR')} tokens`}</dd></div><div><dt>Tokens usados neste mês</dt><dd>{tokenCount.toLocaleString('pt-BR')}</dd></div><div><dt>Mensagens neste mês</dt><dd>{messageCount}</dd></div></dl>
           <p>O uso da IA depende do saldo disponível, não de uma antiga quota mensal de mensagens. Quando o saldo acaba, é preciso recarregar para continuar.</p>
           <Button variant="outline" onClick={() => onNavigate('tokens')}>Ver saldo e recargas</Button>
-          <small>Compra automática ainda indisponível. Recargas de teste são liberadas pelo administrador; não há cobrança automática.</small>
+          <small>Recargas são feitas pelo Mercado Pago quando habilitado. O saldo só muda após confirmação.</small>
         </div>
       </section>
 
@@ -187,17 +186,19 @@ export default function SubscriptionModule({ onNavigate }) {
             </div>
             <SubIcon name="arrow" size={18} />
           </button>
-          <button className="sub-action-card" disabled={portalBusy} onClick={() => void handleOpenBillingPortal()}>
+          {!isTestMode && <button className="sub-action-card" disabled={portalBusy} onClick={() => void handleOpenBillingPortal()}>
             <span className="sub-action-icon"><SubIcon name="alert" size={20} /></span>
             <div>
-              <strong>{portalBusy ? 'Abrindo portal…' : 'Gerenciar ou cancelar assinatura'}</strong>
-              <span>Cartão, faturas e cancelamento em 1 clique na Stripe</span>
+              <strong>{portalBusy ? 'Abrindo portal…' : 'Assinatura anterior pela Stripe'}</strong>
+              <span>Somente para contratos antigos criados na Stripe</span>
             </div>
             <SubIcon name="arrow" size={18} />
-          </button>
+          </button>}
         </div>
         {portalNotice && <div className="auth-message" style={{ marginTop: 12 }} role="status">{portalNotice}</div>}
       </section>
+
+      <MercadoPagoOrders kind="subscription" onConfirmed={()=>void loadSubscription()} />
 
       {/* Enterprise & White Label Dedicated Commercial Plans */}
       <section className="mt-6 space-y-3">
@@ -257,16 +258,17 @@ export default function SubscriptionModule({ onNavigate }) {
         </div>
       </section>
 
-      {showPlans && <PlansModal onClose={() => setShowPlans(false)} />}
+      {showPlans && <PlansModal onClose={() => setShowPlans(false)} activeOrg={activeOrg} />}
     </div>
   );
 }
 
-function PlansModal({ onClose }) {
+function PlansModal({ onClose, activeOrg }) {
   const catalog=useCommercialCatalog();
   const previewQuote=useServerFn(previewCommercialQuote);
-  const startPlanCheckout=useServerFn(createAtentaiPlanCheckout);
-  const startPixCheckout=useServerFn(createAtentaiPixCheckout);
+  const startCheckout=useServerFn(createMercadoPagoCheckout);
+  const payment=useMercadoPagoAvailability();
+  const requestId=useMpRequestId();
   const [interval,setInterval]=useState('month');
   const [coupon,setCoupon]=useState('');
   const [quote,setQuote]=useState(null);
@@ -286,15 +288,18 @@ function PlansModal({ onClose }) {
     } catch(e){setNotice(e instanceof Error?e.message:'Não foi possível simular o cupom.');}
     finally{setBusy(null);}
   }
-  async function checkout(p,method) {
-    if(!catalog.data?.checkoutReady)return;
+  async function checkout(p) {
+    if(!payment.ready||catalog.data?.referenceOnly)return;
     const applied=selectedQuote(p);
     const offer=applied||(interval==='month'?p.monthly:p.annual);
     if(!offer)return;
-    const selection={planId:p.key,interval,revision:catalog.data.revision,expectedCents:offer.priceCents,couponCode:applied?quote.couponCode:undefined,origin:window.location.origin};
+    if(coupon.trim()&&!applied){setNotice('Confira o valor com o cupom antes de pagar.');return;}
+    const business=p.modules.includes('scale')||p.modules.includes('facil');
+    if(business&&(!activeOrg?.company_id||!['owner','admin'].includes(activeOrg.role))){setNotice('Selecione uma empresa da qual você seja responsável.');return;}
+    const selection={kind:'subscription',planId:p.key,interval,revision:catalog.data.revision,expectedCents:offer.priceCents,couponCode:applied?quote.couponCode:undefined,companyId:business?activeOrg.company_id:undefined};
     setBusy(p.key);setNotice('');
     try{
-      const response=method==='pix'?await startPixCheckout({data:{kind:'subscription',itemId:p.key,interval,revision:selection.revision,expectedCents:selection.expectedCents,couponCode:selection.couponCode,origin:selection.origin}}):await startPlanCheckout({data:selection});
+      const response=await startCheckout({data:{...selection,requestId:requestId(selection)}});
       if(response.ok&&response.url){window.location.assign(response.url);return;}
       setNotice(response.message||'A oferta não pôde ser confirmada.');
       await catalog.refresh();setQuote(null);
@@ -305,7 +310,7 @@ function PlansModal({ onClose }) {
     <section role="dialog" aria-modal="true" aria-label="Planos e assinatura" className="auth-card" style={{width:'min(100%, 680px)',maxHeight:'85dvh',overflowY:'auto'}}>
       <button className="auth-close" onClick={onClose} aria-label="Fechar">×</button>
       <div className="auth-heading"><h2>Planos e assinatura</h2><p>Compare os planos disponíveis para novas contratações.</p></div>
-      {catalog.data&&!catalog.data.checkoutReady&&<p className="rounded-lg border border-border p-3 text-sm">Pagamentos de assinatura em homologação. Nenhuma cobrança será iniciada.</p>}
+      {payment.loading?<p role="status">Consultando pagamentos…</p>:!payment.ready?<p className="rounded-lg border border-border p-3 text-sm">Mercado Pago em homologação. Nenhuma cobrança será iniciada.</p>:<p className="rounded-lg border border-border p-3 text-sm">{payment.mode==='test'?'Teste Mercado Pago: não libera acesso real.':'Pagamento único do período, sem renovação automática. Pix ou cartão conforme disponibilidade no Mercado Pago.'}</p>}
       {catalog.data?.referenceOnly&&<p className="text-xs text-muted-foreground">Valores de referência.</p>}
       {catalog.loading?<p role="status">Carregando ofertas…</p>:catalog.error?<div role="alert"><p>{catalog.error}</p><Button variant="outline" onClick={()=>void catalog.refresh()}>Tentar novamente</Button></div>:<>
         <div className="flex flex-wrap gap-2 my-3"><Button size="sm" variant={interval==='month'?'default':'outline'} aria-pressed={interval==='month'} onClick={()=>{setInterval('month');setQuote(null);}}>Mensal</Button>{plans.some(p=>p.annual)&&<Button size="sm" variant={interval==='year'?'default':'outline'} aria-pressed={interval==='year'} onClick={()=>{setInterval('year');setQuote(null);}}>Anual</Button>}</div>
@@ -314,7 +319,7 @@ function PlansModal({ onClose }) {
         <div className="space-y-3">{visible.map(p=><article key={p.key} className="rounded-xl border border-border bg-card p-3 space-y-2"><strong>{p.name}</strong><p className="text-xs text-muted-foreground">{p.description}</p><CommercialPrice plan={p} interval={interval}/>
           {selectedQuote(p)&&<p className="text-sm font-medium">Com cupom: {formatBRL(selectedQuote(p).priceCents)}/{interval==='month'?'mês':'ano'}</p>}
           <div className="flex flex-wrap gap-2">{coupon.trim()&&<Button size="sm" variant="outline" disabled={busy!==null} onClick={()=>void applyCoupon(p)}>Simular cupom</Button>}
-          {catalog.data?.checkoutReady&&<><Button size="sm" disabled={busy!==null} onClick={()=>void checkout(p,'pix')}>PIX</Button><Button size="sm" variant="outline" disabled={busy!==null} onClick={()=>void checkout(p,'stripe')}>Cartão</Button></>}
+          {payment.ready&&!catalog.data?.referenceOnly&&<Button size="sm" disabled={busy!==null} onClick={()=>void checkout(p)}>{busy===p.key?'Preparando…':payment.mode==='test'?'Testar Mercado Pago':'Pagar com Mercado Pago'}</Button>}
           </div></article>)}</div>
         {!visible.length&&<p>Nenhuma oferta neste período.</p>}
       </>}
