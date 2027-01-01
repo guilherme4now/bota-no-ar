@@ -1,6 +1,7 @@
 // Multi-tenant stateless mTLS + XMLDSig bridge for Sistema Nacional NFS-e.
 // Adapted from gabrielbuzziv/emissor-nfse-nacional (MIT License).
 // Never writes client .pfx certificates or passphrases to disk or logs.
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { timingSafeEqual, X509Certificate, createPrivateKey } from 'node:crypto';
 import http from 'node:http';
@@ -193,8 +194,30 @@ const routes = {
     };
   },
 
+  // Deliberately separate from /dps. No govRequest, number reservation, or XML response.
+  'POST /preview-102': async ({ xml, pfxB64, passphrase, cnpj }) => {
+    if (SIGNER_SCOPE !== 'restricted') throw Object.assign(new Error('Prévia exclusiva do assinador de homologação.'), { status: 403 });
+    if (typeof xml !== 'string' || xml.length > 60_000 || /<!DOCTYPE|<!ENTITY|<Signature[ >]/i.test(xml)) {
+      throw Object.assign(new Error('XML de prévia inválido.'), { status: 400 });
+    }
+    const cert = parseCertificate(pfxB64, passphrase);
+    if (cert.expired || !/^\d{14}$/.test(cnpj || '') || cert.cnpj !== cnpj || !xml.includes('<prest><CNPJ>' + cnpj + '</CNPJ>')) {
+      throw Object.assign(new Error('Certificado incompatível com o emitente da prévia.'), { status: 400 });
+    }
+    try {
+      const signed = signXml(xml, cert.keyPem, cert.certB64);
+      execFileSync('python3', [fileURLToPath(new URL('./validate-preview.py', import.meta.url))],
+        { input: signed, stdio: 'pipe', timeout: 8000, maxBuffer: 16_384 });
+    } catch {
+      throw Object.assign(new Error('Prévia não validada: confira o preenchimento e a versão do assinador.'), { status: 422 });
+    }
+    return { status: 200, json: { layout: '1.02', xsd_valid: true, signed: true, fiscal_submission: false } };
+  },
+
   'POST /dps': async ({ host, xml, pfxB64, passphrase }) => {
     assertAllowedHost(host);
+    if (typeof xml !== 'string' || !/<DPS\b[^>]*\bversao="1\.01">/.test(xml))
+      throw Object.assign(new Error('Envio aceita somente o leiaute legado autorizado; prévia 1.02 não pode ser transmitida.'), { status: 400 });
     const cert = parseCertificate(pfxB64, passphrase);
     if (cert.expired) throw Object.assign(new Error('Certificado A1 expirado.'), { status: 400 });
     const signed = signXml(xml, cert.keyPem, cert.certB64);

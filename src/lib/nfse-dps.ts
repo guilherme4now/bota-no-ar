@@ -95,6 +95,27 @@ export const nfseIssueSchema = z.object({
 
 export type NfseIssueInput = z.infer<typeof nfseIssueSchema>;
 
+// Anexo VII IndOp IBS/CBS v1.03.00 (NT009), coluna indNFSe = S.
+// This is only a structural allowlist, not a determination of tax applicability.
+export const NFSE_102_IND_OP = [
+  '010101', '010102', '010103', '010106', '020101', '020102', '020201',
+  '020202', '020301', '020401', '030101', '030102', '040101', '050101',
+  '050102', '050201', '060101', '070101', '070102', '100101', '100102',
+  '100201', '100301', '100302', '100401', '100501', '100502', '100601',
+] as const;
+export const nfse102TaxSchema = z.object({
+  ind_final: z.enum(['0', '1']),
+  ind_op: z.enum(NFSE_102_IND_OP),
+  cst: z.string().regex(/^\d{3}$/, 'Informe o CST de 3 dígitos validado pelo responsável fiscal.'),
+  class_trib: z.string().regex(/^\d{6}$/, 'Informe a classificação tributária com 6 dígitos.'),
+}).strict().refine(v => v.class_trib.startsWith(v.cst), 'A classificação tributária deve corresponder ao CST.');
+export const nfse102PreflightSchema = nfseIssueSchema.omit({ idempotency_key: true, replaces: true }).extend({
+  taker: nfseIssueSchema.shape.taker.unwrap(),
+  ibs_cbs: nfse102TaxSchema,
+}).strict();
+export type Nfse102Tax = z.infer<typeof nfse102TaxSchema>;
+
+
 export const nfseCancelSchema = z.object({
   company_id: z.string().uuid(),
   invoice_id: z.string().uuid(),
@@ -157,10 +178,22 @@ export const dpsId = (issuer: NfseIssuer, series: string, number: number): strin
   `DPS${digits(issuer.cityCode)}${TAX_ID_CNPJ}${numericTaxId(issuer.cnpj, [14])}${digits(series).padStart(5, '0')}${String(number).padStart(15, '0')}`;
 
 export function buildDpsXml(input: DpsBuildInput): { id: string; xml: string } {
+  return serializeDps(input);
+}
+
+/** Regular restricted-layout preview; never send this XML to an issuance endpoint. */
+export function buildDps102Preview(input: DpsBuildInput, tax: Nfse102Tax): { id: string; xml: string } {
+  if (input.environment !== 'restricted' || !input.taker || input.replaces) {
+    throw new Error('Prévia 1.02 exclusiva de homologação, com tomador igual ao destinatário e sem substituição.');
+  }
+  return serializeDps(input, nfse102TaxSchema.parse(tax));
+}
+
+function serializeDps(input: DpsBuildInput, tax?: Nfse102Tax): { id: string; xml: string } {
   const { issuer } = input;
   const id = dpsId(issuer, input.series, input.number);
   const isMeEpp = issuer.simplesNacionalOption === '3';
-  const description = clip(input.description, 2000);
+  const description = clip(tax ? input.description.replace(/\r\n?/g, '\n') : input.description, 2000);
   const takerTaxId = input.taker ? numericTaxId(input.taker.taxId, [11, 14]) : '';
   const takerXml = input.taker
     ? el('toma', [
@@ -202,6 +235,7 @@ export function buildDpsXml(input: DpsBuildInput): { id: string; xml: string } {
       ]),
     ]),
     takerXml,
+    tax ? el('indDest', '0') : '',
     el('serv', [
       el('locPrest', [el('cLocPrestacao', digits(issuer.cityCode))]),
       el(
@@ -215,11 +249,15 @@ export function buildDpsXml(input: DpsBuildInput): { id: string; xml: string } {
       el('vServPrest', [el('vServ', centsToDecimal(input.valueCents))]),
       el('trib', [el('tribMun', [el('tribISSQN', '1'), el('tpRetISSQN', '1')]), totalTaxXml]),
     ]),
+    tax ? el('IBSCBS', [
+      el('indFinal', tax.ind_final), el('cIndOp', tax.ind_op),
+      el('valores', [el('trib', [el('CST', tax.cst), el('cClassTrib', tax.class_trib)])]),
+    ]) : '',
   ].join('');
 
   return {
     id,
-    xml: `<?xml version="1.0" encoding="UTF-8"?><DPS xmlns="${NFSE_NS}" versao="${LAYOUT_VERSION}"><infDPS Id="${id}">${body}</infDPS></DPS>`,
+    xml: `<?xml version="1.0" encoding="UTF-8"?><DPS xmlns="${NFSE_NS}" versao="${tax ? '1.02' : LAYOUT_VERSION}"><infDPS Id="${id}">${body}</infDPS></DPS>`,
   };
 }
 

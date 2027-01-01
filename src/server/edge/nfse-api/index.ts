@@ -7,6 +7,8 @@ import {
   brasiliaDate,
   buildCancellationXml,
   buildDpsXml,
+  buildDps102Preview,
+  nfse102PreflightSchema,
   nfseCancelSchema,
   nfseCertificateUploadSchema,
   nfseCompanyConfigSchema,
@@ -225,6 +227,52 @@ export async function handler(req: Request): Promise<Response> {
         .single();
       if (error) throw error;
       return Response.json({ data: sanitizeConfigRow(data as Record<string, unknown>) });
+    }
+
+    // A signed, schema-validated preview is not an issued or authorized NFS-e.
+    // Never reserve a DPS sequence, write an invoice or call a government endpoint.
+    if (req.method === 'POST' && subpath === '/preview-102') {
+      const parsed = nfse102PreflightSchema.parse(await req.json());
+      const auth = await authenticateManager(req, parsed.company_id);
+      if (auth instanceof Response) return auth;
+      const { data: cfg, error } = await auth.client.from('nfse_company_configs')
+        .select('*').eq('company_id', parsed.company_id).maybeSingle();
+      if (error) throw error;
+      if (!cfg?.encrypted_cert_bundle || cfg.environment !== 'restricted') return Response.json({
+        error: 'Configure o ambiente de homologação e o certificado A1 primeiro.',
+      }, { status: 409 });
+      const now = new Date();
+      const competence = parsed.competence || brasiliaDate(now);
+      if (!validCompetence(competence, now) || !validateCpfOrCnpj(parsed.taker.tax_id).valid ||
+          !certificateMatches(cfg.cnpj, cfg.cert_cnpj, cfg.cert_valid_until, now)) return Response.json({
+        error: 'Confira a competência, CPF/CNPJ do tomador e validade do certificado.',
+      }, { status: 400 });
+      const signer = await probeSigner('restricted');
+      if (signer.status !== 'verified' || signer.scope !== 'restricted') return Response.json({
+        error: 'Assinador de homologação indisponível ou incompatível.',
+      }, { status: 503 });
+      try {
+        const bundle = decryptCertificateBundle(cfg.encrypted_cert_bundle, parsed.company_id, getSignerConfig().masterKey);
+        const { xml } = buildDps102Preview({
+          environment: 'restricted', issuer: {
+            cnpj: cfg.cnpj, cityCode: cfg.city_code, municipalSubscription: cfg.municipal_subscription || undefined,
+            simplesNacionalOption: cfg.simples_option, simplesNacionalApuration: cfg.simples_apuration,
+            simplesNacionalTotalTaxPercent: cfg.simples_total_tax_percent,
+          }, series: cfg.dps_series, number: 1, issuedAt: now, competence,
+          serviceCode: parsed.service_code, nbsCode: parsed.nbs_code || cfg.default_nbs_code || undefined,
+          description: parsed.description, valueCents: parsed.value_cents,
+          taker: { taxId: parsed.taker.tax_id, name: parsed.taker.name, email: parsed.taker.email, phone: parsed.taker.phone },
+        }, parsed.ibs_cbs);
+        const result = await callSigner<{ status: number; layout: string; xsd_valid: boolean; signed: boolean; fiscal_submission: boolean }>(
+          '/preview-102', { xml, ...bundle, cnpj: cfg.cnpj },
+        );
+        if (result.status !== 200 || result.layout !== '1.02' || result.xsd_valid !== true ||
+            result.signed !== true || result.fiscal_submission !== false) throw new Error('Prévia sem validação.');
+        return Response.json({ layout: '1.02', xsd_valid: true, signed: true, fiscal_submission: false,
+          authorized: false, tax_rules_verified: false });
+      } catch {
+        return Response.json({ error: 'Prévia não validada. Confira os dados, certificado e atualização do assinador. Nenhuma nota foi transmitida.' }, { status: 422 });
+      }
     }
 
     // 4. GET /invoices?company_id=...

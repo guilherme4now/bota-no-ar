@@ -47,6 +47,10 @@ describe('NFS-e API with mocked DB and signer (no fiscal network)', () => {
         return Response.json({ok:true,status:200,mode:'multi-tenant-stateless',scope:state.scope,layout:'1.01'}, {status:state.readyStatus});
       }
       if (input.endsWith('/validate-cert')) return Response.json({valid:true,cnpj:'11222333000181',notAfter:'2027-06-01'});
+      if (input.endsWith('/preview-102')) {
+        expect(JSON.parse(String(init?.body)).xml).toContain('versao="1.02"');
+        return Response.json({status:200,layout:'1.02',xsd_valid:true,signed:true,fiscal_submission:false});
+      }
       if (input.endsWith('/dps')) {
         state.calls++; if(state.fail) throw new Error('timeout');
         const xml=JSON.parse(String(init?.body)).xml; const id=xml.match(/Id="(DPS\d+)"/)[1];
@@ -78,6 +82,18 @@ describe('NFS-e API with mocked DB and signer (no fiscal network)', () => {
     state.allowed=false;
     expect((await check()).status).toBe(403);
     expect(state.calls).toBe(0); expect(state.next).toBe(0);
+  });
+  it('validates a 2027 preview only for authorized managers in restricted scope, without an invoice or number reservation', async () => {
+    vi.setSystemTime(new Date('2027-01-01T12:00:00Z'));
+    const preview = () => handler(new Request('https://app.invalid/nfse-api/preview-102', {method:'POST',headers:{authorization:'Bearer test','content-type':'application/json'},body:JSON.stringify({
+      company_id,competence:'2027-01-01',service_code:'140101',description:'Teste estrutural',value_cents:100,
+      taker:{tax_id:'11222333000181',name:'Cliente fictício'},
+      ibs_cbs:{ind_final:'0',ind_op:'100101',cst:'000',class_trib:'000001'}
+    })}));
+    expect(await (await preview()).json()).toMatchObject({layout:'1.02',xsd_valid:true,authorized:false,fiscal_submission:false,tax_rules_verified:false});
+    state.allowed=false; expect((await preview()).status).toBe(403);
+    state.allowed=true; state.config['environment']='production'; expect((await preview()).status).toBe(409);
+    expect(state.next).toBe(0);expect(state.rows).toHaveLength(0);expect(state.calls).toBe(0);
   });
   it('claims an identical concurrent operation only once, even with different browser keys', async () => {
     const results = await Promise.all([handler(request('operation-a')),handler(request('operation-b'))]);

@@ -170,6 +170,8 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
   // Issue invoice form state
   const [serviceCodeManual, setServiceCodeManual] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewTax, setPreviewTax] = useState({ ind_final: '', ind_op: '', cst: '', class_trib: '' });
   const [issueForm, setIssueForm] = useState({
     service_code: '',
     nbs_code: '',
@@ -472,6 +474,26 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     } finally {
       setBusy(false);
     }
+  }
+
+  async function preview102() {
+    if (previewBusy || busy || config?.environment !== 'restricted') return;
+    setPreviewBusy(true); setError(''); setNotice('');
+    try {
+      const value_cents = Math.round(Number(issueForm.value_brl.replace(/\./g, '').replace(',', '.')) * 100);
+      const res = await nfseApiFetch('/preview-102', { method: 'POST', body: JSON.stringify({
+        company_id: companyId, competence: issueForm.competence, service_code: issueForm.service_code,
+        nbs_code: issueForm.nbs_code || undefined, description: issueForm.description, value_cents,
+        taker: { tax_id: onlyDigits(issueForm.taker_tax_id), name: issueForm.taker_name, email: issueForm.taker_email || '' },
+        ibs_cbs: previewTax,
+      }) });
+      const result = await res.json();
+      if (!res.ok || result.xsd_valid !== true || result.signed !== true || result.fiscal_submission !== false) {
+        throw new Error(result.error || 'Não foi possível validar a prévia.');
+      }
+      setNotice('Prévia 1.02 assinada e validada no XSD oficial. Nenhuma nota foi emitida; regras tributárias e aceite SEFIN continuam pendentes.');
+    } catch (err) { setError(err instanceof Error ? err.message : 'Falha ao validar prévia 1.02.'); }
+    finally { setPreviewBusy(false); }
   }
 
   async function issueInvoice(e: React.FormEvent) {
@@ -1067,6 +1089,27 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
           {!signerReady && <p role="status" className="text-sm text-muted-foreground">{signerMessage} <button type="button" className="underline" disabled={busy} onClick={() => void loadAll()}>Verificar novamente</button>.</p>}
           {fiscalLayoutBlocked(issueForm.competence, new Date()) && <p role="alert" className="text-sm text-destructive">Emissão integrada de 2027 aguardando homologação do leiaute 1.02 e IBS/CBS. <a className="underline" href={NATIONAL_NFSE_PORTAL_URL} target="_blank" rel="noopener noreferrer">Utilizar emissor oficial</a>.</p>}
+          {config?.environment === 'restricted' && (
+            <section className="rounded-xl border border-border p-4 space-y-3">
+              <h3 className="font-semibold text-sm">Validar leiaute 1.02 (IBS/CBS)</h3>
+              <p className="text-xs text-muted-foreground">Prévia local com certificado A1, sem envio à SEFIN e sem criar nota. Use apenas uma operação regular cujo tomador seja o próprio destinatário. Confirme os códigos com o responsável fiscal.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="text-xs font-medium">Uso ou consumo pessoal
+                  <select className="w-full mt-1 rounded-md border border-border bg-background p-2 text-sm" value={previewTax.ind_final} onChange={e => setPreviewTax(v => ({ ...v, ind_final: e.target.value }))}>
+                    <option value="">Selecione</option><option value="0">Não</option><option value="1">Sim</option>
+                  </select>
+                </label>
+                {([{ key: 'ind_op', label: 'Indicador de operação (6 dígitos)', length: 6 }, { key: 'cst', label: 'CST (3 dígitos)', length: 3 }, { key: 'class_trib', label: 'Classificação tributária (6 dígitos)', length: 6 }] as const).map(f => (
+                  <label key={f.key} className="text-xs font-medium">{f.label}
+                    <input className="w-full mt-1 rounded-md border border-border bg-background p-2 text-sm" inputMode="numeric" maxLength={f.length} value={previewTax[f.key]} onChange={e => setPreviewTax(v => ({ ...v, [f.key]: onlyDigits(e.target.value) }))} />
+                  </label>
+                ))}
+              </div>
+              <Button type="button" variant="outline" disabled={previewBusy || busy || !readyToIssue || !takerCheck?.valid || !issueForm.taker_name.trim() || !previewTax.ind_final || previewTax.ind_op.length !== 6 || previewTax.cst.length !== 3 || previewTax.class_trib.length !== 6} onClick={() => void preview102()}>
+                {previewBusy ? 'Validando XML e assinatura…' : 'Validar prévia 1.02'}
+              </Button>
+            </section>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <Button type="submit" disabled={busy || !readyToIssue || !auditReport.canEmit || !validCompetence(issueForm.competence, new Date()) || fiscalLayoutBlocked(issueForm.competence, new Date()) || invoices.some(i => i.environment === config?.environment && ['pending', 'pending_reconciliation'].includes(i.status))}>
               {busy ? 'Emitindo no Sistema Nacional…' : `Emitir NFS-e (${config?.environment === 'production' ? 'Produção' : 'Homologação'})`}

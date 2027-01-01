@@ -25,8 +25,12 @@ jobs:
       - name: TypeScript typecheck
         run: bunx tsc --noEmit
 
+      - name: Install fiscal XML verification dependencies
+        run: python3 -m pip install --break-system-packages lxml cryptography
+
       - name: Run full test suite
         run: bun run test
 
       - name: Production build (Client + SSR + Nitro)
         run: bun run build
+

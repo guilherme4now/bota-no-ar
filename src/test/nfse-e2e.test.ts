@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decryptCertificateBundle, encryptCertificateBundle } from '../lib/nfse-crypto';
-import { buildCancellationXml, buildDpsXml, NFSE_NS } from '../lib/nfse-dps';
+import { buildCancellationXml, buildDpsXml, buildDps102Preview, NFSE_NS } from '../lib/nfse-dps';
 // @ts-expect-error ESM signer module tested directly
 import { signXml } from '../../services/nfse-signer/sign.mjs';
 
@@ -151,6 +151,24 @@ describe('NFS-e Nacional E2E — real OpenSSL A1 (.pfx) + live nfse-signer serve
         expect((await post(path, {host})).status).toBe(403);
       }
     }
+  });
+
+  it('validates a restricted 1.02 preview over HTTP with a synthetic A1 and refuses to transmit it', async () => {
+    const { xml } = buildDps102Preview({
+      environment:'restricted', issuer:{cnpj,cityCode:'3550308',simplesNacionalOption:'3',simplesNacionalApuration:'1',simplesNacionalTotalTaxPercent:'6.00'},
+      series:'1',number:1,issuedAt:new Date('2027-01-01T12:00:00Z'),competence:'2027-01-01',
+      serviceCode:'010701',description:'Teste estrutural sem valor fiscal',valueCents:100,
+      taker:{taxId:'12345678909',name:'Tomador fictício'},
+    }, {ind_final:'0',ind_op:'100101',cst:'000',class_trib:'000001'});
+    const post = (path: string, body: object, bearer = token) => fetch(baseUrl+path, {
+      method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+bearer},body:JSON.stringify(body),
+    });
+    const result = await post('/preview-102', {xml,pfxB64,passphrase,cnpj});
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({status:200,layout:'1.02',xsd_valid:true,signed:true,fiscal_submission:false});
+    expect((await post('/preview-102',{xml,pfxB64,passphrase,cnpj},'wrong')).status).toBe(401);
+    expect((await post('/preview-102',{xml,pfxB64,passphrase,cnpj:'11222333000181'})).status).toBe(400);
+    expect((await post('/dps',{xml,host:'sefin.producaorestrita.nfse.gov.br'})).status).toBe(400);
   });
 
   it('completes full vault round-trip + DPS & Cancellation XMLDSig signing verified against the real X.509 certificate', () => {
