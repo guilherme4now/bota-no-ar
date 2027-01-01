@@ -25,7 +25,10 @@ function getSignerConfig() {
   const url = (Deno.env.get('NFSE_SIGNER_URL') || '').replace(/\/+$/, '');
   const token = Deno.env.get('NFSE_SIGNER_TOKEN') || '';
   const masterKey = Deno.env.get('NFSE_CERT_ENCRYPTION_KEY') || '';
-  if (!url || !url.startsWith('https://') || !token || !masterKey) {
+  let endpoint: URL | undefined;
+  try { endpoint = new URL(url); } catch { /* configuration missing or invalid */ }
+  if (!endpoint || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
+      endpoint.search || endpoint.hash || !token.trim() || !masterKey.trim()) {
     throw new Error('Serviço de emissão NFS-e ainda não configurado (defina NFSE_SIGNER_URL, NFSE_SIGNER_TOKEN e NFSE_CERT_ENCRYPTION_KEY nos Secrets).');
   }
   return { url, token, masterKey };
@@ -41,12 +44,46 @@ async function callSigner<T>(path: string, body: Record<string, unknown>): Promi
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(45_000),
+    redirect: 'error',
+    cache: 'no-store',
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
     throw new Error(String(data['error'] || `Falha no serviço assinador NFS-e (HTTP ${res.status}).`));
   }
   return data as T;
+}
+
+type SignerStatus = 'not_configured' | 'unavailable' | 'unauthorized' | 'update_required' | 'scope_mismatch' | 'verified';
+async function probeSigner(environment?: NfseEnvironment): Promise<{ status: SignerStatus; scope?: 'restricted' | 'mixed' }> {
+  let signer: ReturnType<typeof getSignerConfig>;
+  try { signer = getSignerConfig(); } catch { return { status: 'not_configured' }; }
+  try {
+    const response = await fetch(signer.url + '/ready', {
+      method: 'POST', headers: { authorization: `Bearer ${signer.token}`, 'content-type': 'application/json' },
+      body: '{}', signal: AbortSignal.timeout(6000), cache: 'no-store', redirect: 'error',
+    });
+    if ([401, 403].includes(response.status)) return { status: 'unauthorized' };
+    if (response.status === 404 || response.status === 405) return { status: 'update_required' };
+    if (!response.ok) return { status: 'unavailable' };
+    const body = await response.json();
+    if (body.ok !== true || body.status !== 200 || body.mode !== 'multi-tenant-stateless' ||
+        !['restricted', 'mixed'].includes(body.scope) || body.layout !== '1.01') return { status: 'update_required' };
+    const scope = body.scope as 'restricted' | 'mixed';
+    if ((scope === 'restricted' && environment === 'production') ||
+        (Deno.env.get('NFSE_SIGNER_REQUIRE_RESTRICTED') === 'true' && scope !== 'restricted')) {
+      return { status: 'scope_mismatch', scope };
+    }
+    return { status: 'verified', scope };
+  } catch { return { status: 'unavailable' }; }
+}
+
+async function requireSigner(environment: NfseEnvironment): Promise<Response | null> {
+  const result = await probeSigner(environment);
+  return result.status === 'verified' ? null : Response.json({
+    error: 'Assinador não autorizado, desatualizado ou incompatível com o ambiente fiscal. Nenhuma nova operação foi enviada.',
+    signer_status: result.status,
+  }, { status: 503 });
 }
 
 function subpathFromRequest(req: Request): string {
@@ -111,13 +148,9 @@ export async function handler(req: Request): Promise<Response> {
         .eq('company_id', company_id)
         .maybeSingle();
       if (error) throw error;
-      let signerReady = false;
-      try {
-        const signer = getSignerConfig();
-        const health = await fetch(signer.url + '/health', { signal: AbortSignal.timeout(6000), cache: 'no-store' });
-        signerReady = health.ok && (await health.json()).ok === true;
-      } catch { /* configuration can still be viewed if signing is offline */ }
-      return Response.json({ data: sanitizeConfigRow(data as Record<string, unknown> | null), signer_ready: signerReady });
+      const signer = await probeSigner(data?.environment as NfseEnvironment | undefined);
+      return Response.json({ data: sanitizeConfigRow(data as Record<string, unknown> | null),
+        signer_ready: signer.status === 'verified', signer_status: signer.status, signer_scope: signer.scope ?? null });
     }
 
     // 2. POST /config
@@ -125,6 +158,8 @@ export async function handler(req: Request): Promise<Response> {
       const parsed = nfseCompanyConfigSchema.parse(await req.json());
       const auth = await authenticateManager(req, parsed.company_id);
       if (auth instanceof Response) return auth;
+      if (parsed.environment === 'production' && Deno.env.get('NFSE_SIGNER_REQUIRE_RESTRICTED') === 'true')
+        return Response.json({ error: 'Esta integração fiscal é exclusiva de homologação.' }, { status: 409 });
       if (!validateCpfOrCnpj(parsed.cnpj).valid) return Response.json({ error: 'CNPJ do emitente inválido.' }, { status: 400 });
       const { data: previous, error: previousError } = await auth.client.from('nfse_company_configs')
         .select('cnpj').eq('company_id', parsed.company_id).maybeSingle();
@@ -291,6 +326,8 @@ export async function handler(req: Request): Promise<Response> {
         .in('status', ['pending', 'pending_reconciliation']).limit(1);
       if (unresolvedError) throw unresolvedError;
       if (unresolved?.length) return Response.json({ error: 'Existe uma operação fiscal pendente neste ambiente. Consulte o histórico antes de emitir outra.', data: unresolved[0] }, { status: 409 });
+      const signerFailure = await requireSigner(environment);
+      if (signerFailure) return signerFailure;
       const { masterKey } = getSignerConfig();
       const certBundle = decryptCertificateBundle(cfg.encrypted_cert_bundle, parsed.company_id, masterKey);
       // Validate the actual decrypted A1 before claiming a fiscal operation.
@@ -385,6 +422,8 @@ export async function handler(req: Request): Promise<Response> {
         return Response.json({ error: 'Certificado fiscal válido necessário à consulta.' }, { status: 400 });
       if (!isDpsId(invoice.dps_id) || invoice.dps_id.slice(11, 25) !== cfg.cnpj)
         return Response.json({ error: 'A DPS pertence a outro emitente ou não está identificada. Consulte o portal oficial.' }, { status: 409 });
+      const signerFailure = await requireSigner(invoice.environment as NfseEnvironment);
+      if (signerFailure) return signerFailure;
       const { masterKey } = getSignerConfig();
       const cert = decryptCertificateBundle(cfg.encrypted_cert_bundle, parsed.company_id, masterKey);
       const host = NFSE_HOSTS[invoice.environment as NfseEnvironment].sefin;
@@ -441,6 +480,8 @@ export async function handler(req: Request): Promise<Response> {
       const environment = invoice.environment as NfseEnvironment;
       if (!isDpsId(invoice.dps_id) || invoice.dps_id.slice(11, 25) !== cfg.cnpj || !isAccessKey(invoice.access_key))
         return Response.json({ error: 'Identidade fiscal da nota não corresponde ao emitente configurado.' }, { status: 409 });
+      const signerFailure = await requireSigner(environment);
+      if (signerFailure) return signerFailure;
       const cancelXml = buildCancellationXml({
         environment,
         cnpj: cfg.cnpj,

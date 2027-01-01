@@ -3,7 +3,7 @@ import { encryptCertificateBundle } from '../lib/nfse-crypto';
 const company_id = '11111111-1111-4111-8111-111111111111';
 const key = '1'.repeat(50);
 const master = 'a'.repeat(64);
-const state = vi.hoisted(() => ({ rows: [] as Record<string, any>[], config: {} as Record<string, any>, next: 0, calls: 0, allowed: true, fail: false }));
+const state = vi.hoisted(() => ({ rows: [] as Record<string, any>[], config: {} as Record<string, any>, next: 0, calls: 0, allowed: true, fail: false, readyStatus: 200, scope: 'restricted' }));
 vi.mock('../server/edge/_shim', () => ({
   Deno: { env: { get: (k: string) => ({SUPABASE_URL:'https://test.invalid', SUPABASE_ANON_KEY:'test', NFSE_SIGNER_URL:'https://signer.invalid', NFSE_SIGNER_TOKEN:'test', NFSE_CERT_ENCRYPTION_KEY:'a'.repeat(64)} as Record<string,string>)[k] }},
   createClient: () => ({
@@ -38,9 +38,14 @@ const request = (idempotency_key: string, path = '/invoices', extra: Record<stri
 describe('NFS-e API with mocked DB and signer (no fiscal network)', () => {
   beforeEach(() => {
     vi.useFakeTimers({toFake:['Date']}); vi.setSystemTime(new Date('2026-12-30T12:00:00Z'));
-    state.rows=[]; state.next=0; state.calls=0; state.allowed=true; state.fail=false;
+    state.rows=[]; state.next=0; state.calls=0; state.allowed=true; state.fail=false; state.readyStatus=200; state.scope='restricted';
     state.config={company_id,cnpj:'11222333000181',cert_cnpj:'11222333000181',cert_valid_until:'2027-06-01',environment:'restricted',city_code:'3550308',simples_option:'3',dps_series:'1',encrypted_cert_bundle:encryptCertificateBundle({pfxB64:'test',passphrase:'test'},company_id,master)};
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.endsWith('/ready')) {
+        expect(init?.redirect).toBe('error');
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test');
+        return Response.json({ok:true,status:200,mode:'multi-tenant-stateless',scope:state.scope,layout:'1.01'}, {status:state.readyStatus});
+      }
       if (input.endsWith('/validate-cert')) return Response.json({valid:true,cnpj:'11222333000181',notAfter:'2027-06-01'});
       if (input.endsWith('/dps')) {
         state.calls++; if(state.fail) throw new Error('timeout');
@@ -51,6 +56,18 @@ describe('NFS-e API with mocked DB and signer (no fiscal network)', () => {
     }));
   });
   afterEach(()=> {vi.useRealTimers();vi.unstubAllGlobals();});
+  it('distinguishes verified access, wrong token, legacy signer and restricted scope', async () => {
+    const config = () => handler(new Request('https://app.invalid/nfse-api/config?company_id='+company_id, {headers:{authorization:'Bearer test'}}));
+    expect(await (await config()).json()).toMatchObject({signer_ready:true,signer_status:'verified',signer_scope:'restricted'});
+    state.readyStatus=401;
+    expect(await (await config()).json()).toMatchObject({signer_ready:false,signer_status:'unauthorized'});
+    state.readyStatus=404;
+    expect(await (await config()).json()).toMatchObject({signer_ready:false,signer_status:'update_required'});
+    state.readyStatus=200; state.config.environment='production';
+    expect(await (await config()).json()).toMatchObject({signer_ready:false,signer_status:'scope_mismatch'});
+    expect((await handler(request('operation-a'))).status).toBe(503);
+    expect(state.rows).toHaveLength(0); expect(state.calls).toBe(0);
+  });
   it('claims an identical concurrent operation only once, even with different browser keys', async () => {
     const results = await Promise.all([handler(request('operation-a')),handler(request('operation-b'))]);
     expect(state.calls).toBe(1); expect(state.rows).toHaveLength(1);

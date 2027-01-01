@@ -11,6 +11,12 @@ import { signXml } from './sign.mjs';
 const PORT = Number(process.env.PORT || 8080);
 const TIMEOUT_MS = Number(process.env.TIMEOUT_MS || 30_000);
 const SIGNER_TOKEN = process.env.NFSE_SIGNER_TOKEN || '';
+// New installations are restricted by default. Real government access must be
+// explicitly enabled in an independently homologated deployment.
+const SIGNER_SCOPE = process.env.NFSE_SIGNER_SCOPE || 'restricted';
+if (!['restricted', 'mixed'].includes(SIGNER_SCOPE)) {
+  throw new Error('NFSE_SIGNER_SCOPE inválido (restricted ou mixed).');
+}
 
 const ALLOWED_GOV_HOSTS = new Set([
   'sefin.nfse.gov.br',
@@ -35,6 +41,9 @@ function assertAuthorized(req) {
 function assertAllowedHost(host) {
   if (typeof host !== 'string' || !ALLOWED_GOV_HOSTS.has(host)) {
     throw Object.assign(new Error('Host NFS-e não permitido.'), { status: 400 });
+  }
+  if (SIGNER_SCOPE === 'restricted' && !host.endsWith('.producaorestrita.nfse.gov.br')) {
+    throw Object.assign(new Error('Assinador exclusivo de homologação. Produção bloqueada.'), { status: 403 });
   }
 }
 
@@ -164,6 +173,12 @@ const routes = {
     return { status: 200, json: { ok: true, mode: 'multi-tenant-stateless' } };
   },
 
+  // A health response alone does not establish token authorization or scope.
+  'POST /ready': async () => ({
+    status: 200,
+    json: { ok: true, mode: 'multi-tenant-stateless', scope: SIGNER_SCOPE, layout: '1.01' },
+  }),
+
   'POST /validate-cert': async ({ pfxB64, passphrase }) => {
     const cert = parseCertificate(pfxB64, passphrase);
     return {
@@ -179,6 +194,7 @@ const routes = {
   },
 
   'POST /dps': async ({ host, xml, pfxB64, passphrase }) => {
+    assertAllowedHost(host);
     const cert = parseCertificate(pfxB64, passphrase);
     if (cert.expired) throw Object.assign(new Error('Certificado A1 expirado.'), { status: 400 });
     const signed = signXml(xml, cert.keyPem, cert.certB64);
@@ -189,6 +205,7 @@ const routes = {
   },
 
   'POST /event': async ({ host, chave, xml, pfxB64, passphrase }) => {
+    assertAllowedHost(host);
     if (typeof chave !== 'string' || !/^\d{50}$/.test(chave)) {
       throw Object.assign(new Error('Chave de acesso inválida (50 dígitos).'), { status: 400 });
     }
@@ -202,6 +219,7 @@ const routes = {
   },
 
   'POST /get': async ({ host, path, pfxB64, passphrase }) => {
+    assertAllowedHost(host);
     if (typeof path !== 'string' || !path.startsWith('/')) {
       throw Object.assign(new Error('Caminho inválido.'), { status: 400 });
     }

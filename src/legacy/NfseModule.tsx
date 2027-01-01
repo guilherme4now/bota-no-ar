@@ -123,6 +123,8 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   const [loading, setLoading] = useState(true);
   const [backendReady, setBackendReady] = useState(true);
   const [signerReady, setSignerReady] = useState(false);
+  const [signerStatus, setSignerStatus] = useState('unknown');
+  const [signerScope, setSignerScope] = useState<'restricted' | 'mixed' | null>(null);
   const [busy, setBusy] = useState(false);
   const issueLock = useRef(false);
   const operationKeys = useRef(new Map<string, string>());
@@ -190,6 +192,9 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       return;
     }
     setLoading(true);
+    setSignerReady(false);
+    setSignerStatus('unknown');
+    setSignerScope(null);
     setError('');
     try {
       const [cfgRes, invRes] = await Promise.all([
@@ -205,6 +210,8 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
       setBackendReady(true);
       setSignerReady(cfgBody.signer_ready === true);
+      setSignerStatus(typeof cfgBody.signer_status === 'string' ? cfgBody.signer_status : 'unknown');
+      setSignerScope(cfgBody.signer_scope === 'restricted' || cfgBody.signer_scope === 'mixed' ? cfgBody.signer_scope : null);
       const c = (cfgBody.data ?? null) as NfseConfigRow | null;
       setConfig(c);
       setInvoices((invBody.data ?? []) as NfseInvoiceRow[]);
@@ -411,6 +418,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       setConfig(body.data);
       setBackendReady(true);
       setNotice('Configuração fiscal salva com sucesso.');
+      await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao salvar configuração.');
     } finally {
@@ -557,6 +565,14 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando Atentaí Fiscal…</p>;
   }
 
+  const signerMessage = ({
+    verified: signerScope === 'restricted' ? 'Conexão autorizada · exclusiva de homologação.' : 'Conexão autorizada · ambiente compatível.',
+    not_configured: 'Integração fiscal ainda não configurada pelo administrador.',
+    unauthorized: 'Token do assinador não autorizado. Solicite a conferência ao administrador.',
+    update_required: 'O assinador precisa de atualização para verificar a autorização e o ambiente.',
+    scope_mismatch: 'O ambiente selecionado não é compatível com a configuração do assinador.',
+    unavailable: 'Assinador indisponível. Tente novamente ou fale com o administrador.',
+  } as Record<string, string>)[signerStatus] || 'Conexão fiscal ainda não verificada.';
   const readyToIssue = backendReady && signerReady && Boolean(config?.has_certificate) &&
     certificateMatches(config?.cnpj, config?.cert_cnpj, config?.cert_valid_until);
   const parsedVal = Number(issueForm.value_brl.replace(/\./g, '').replace(',', '.'));
@@ -1031,7 +1047,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
             );
           })()}
 
-          {!signerReady && <p role="status" className="text-sm text-muted-foreground">Assinador fiscal indisponível ou ainda não verificado. <button type="button" className="underline" disabled={busy} onClick={() => void loadAll()}>Verificar novamente</button>.</p>}
+          {!signerReady && <p role="status" className="text-sm text-muted-foreground">{signerMessage} <button type="button" className="underline" disabled={busy} onClick={() => void loadAll()}>Verificar novamente</button>.</p>}
           {fiscalLayoutBlocked(issueForm.competence, new Date()) && <p role="alert" className="text-sm text-destructive">Emissão integrada de 2027 aguardando homologação do leiaute 1.02 e IBS/CBS. <a className="underline" href={NATIONAL_NFSE_PORTAL_URL} target="_blank" rel="noopener noreferrer">Utilizar emissor oficial</a>.</p>}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <Button type="submit" disabled={busy || !readyToIssue || !auditReport.canEmit || !validCompetence(issueForm.competence, new Date()) || fiscalLayoutBlocked(issueForm.competence, new Date()) || invoices.some(i => i.environment === config?.environment && ['pending', 'pending_reconciliation'].includes(i.status))}>
@@ -1151,6 +1167,17 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
       {tab === 'config' && (
         <div className="space-y-5">
+          <section className="rounded-xl border border-border bg-card p-5 space-y-3" aria-label="Conexão fiscal">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">Conexão fiscal</h3>
+                <p role="status" className={cn('text-sm', signerReady ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground')}>{signerMessage}</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void loadAll()}>Verificar conexão</Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Este teste verifica o acesso ao assinador, sem enviar nota ou certificado. A emissão de 2027 permanece bloqueada até a homologação do leiaute 1.02 e IBS/CBS.</p>
+            <a className="text-xs underline" href={NATIONAL_NFSE_PORTAL_URL} target="_blank" rel="noopener noreferrer">Acessar emissor oficial</a>
+          </section>
           <form onSubmit={(e) => void saveConfig(e)} className="rounded-xl border border-border bg-card p-5 space-y-4">
             <h3 className="text-sm font-semibold">1. Dados Fiscais da Empresa</h3>
             <p className="text-xs text-muted-foreground">Configuração do emissor integrado para MEI e ME/EPP do Simples com CNPJ numérico. Para CPF, CNPJ técnico ou alfanumérico, consulte a área Começar.</p>
@@ -1163,7 +1190,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                   onChange={(e) => setCfgForm({ ...cfgForm, environment: e.target.value as 'restricted' | 'production' })}
                 >
                   <option value="restricted">Produção Restrita (Testes)</option>
-                  <option value="production">Produção (Validade Jurídica)</option>
+                  <option value="production" disabled={signerScope === 'restricted'}>Produção (Validade Jurídica)</option>
                 </select>
               </label>
               <label className="text-xs font-medium">

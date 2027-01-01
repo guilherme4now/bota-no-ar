@@ -79,7 +79,7 @@ describe('NFS-e Nacional E2E — real OpenSSL A1 (.pfx) + live nfse-signer serve
     certPem = readFileSync(certPath, 'utf8');
 
     serverProc = spawn('node', ['services/nfse-signer/server.mjs'], {
-      env: { ...process.env, PORT: String(port), NFSE_SIGNER_TOKEN: token },
+      env: { ...process.env, PORT: String(port), NFSE_SIGNER_TOKEN: token, NFSE_SIGNER_SCOPE: 'restricted' },
       stdio: 'pipe',
     });
     await waitForHealth(baseUrl);
@@ -137,6 +137,20 @@ describe('NFS-e Nacional E2E — real OpenSSL A1 (.pfx) + live nfse-signer serve
       }),
     });
     expect(ssrfRes.status).toBe(400);
+  });
+
+  it('authenticates readiness and blocks production before accessing the certificate or government', async () => {
+    const post = (path: string, body: object, bearer = token) => fetch(baseUrl+path, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer '+bearer },
+      body: JSON.stringify(body),
+    });
+    expect((await post('/ready', {}, 'wrong-token')).status).toBe(401);
+    expect(await (await post('/ready', {})).json()).toMatchObject({ok:true,status:200,scope:'restricted',layout:'1.01'});
+    for (const path of ['/dps','/event','/get']) {
+      for (const host of ['sefin.nfse.gov.br','adn.nfse.gov.br']) {
+        expect((await post(path, {host})).status).toBe(403);
+      }
+    }
   });
 
   it('completes full vault round-trip + DPS & Cancellation XMLDSig signing verified against the real X.509 certificate', () => {
