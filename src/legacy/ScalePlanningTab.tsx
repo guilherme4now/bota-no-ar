@@ -25,6 +25,7 @@ import ScaleHourSuggestions from './ScaleHourSuggestions';
 import type { HourSuggestion } from '@/lib/scale-hour-suggestions';
 import { formatMinutesHM } from '@/lib/scale-5x2-rules';
 import ScalePlanPreview from './ScalePlanPreview';
+import ScaleRotationHistory from './ScaleRotationHistory';
 import ScaleSpecialDatesEditor from './ScaleSpecialDatesEditor';
 import { ScaleCctImporter } from './ScaleCctImporter';
 import { monthlyCommitSteps, publicationCompatibilityIssues, fingerprint } from '@/lib/scale-publication';
@@ -1076,6 +1077,10 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
             dates={(monthlyPreview?monthlyPreview.mondays.flatMap(weekDates):weekDates(monday)).filter(d=>isPlanningDate(d,SCALE_PLANNING_START))}
             onReview={suggestion=>{setOperationNotice('');setHourSuggestion(suggestion);setOperationPage('shifts');setOperationEditor(true);}}
           />}
+          <ScaleRotationHistory key={companyId+':'+unitId+':'+(planningMode==='month'?selectedMonth:referenceDate.slice(0,7))}
+            companyId={companyId} unitId={unitId} month={planningMode==='month'?selectedMonth:referenceDate.slice(0,7)}
+            dates={monthlyPreview?monthlyPreview.dates:weekDates(monday).filter(d=>isPlanningDate(d,SCALE_PLANNING_START))}
+            rows={preview.assignments} context={activeCtx} unknownDates={missingDates} historicalDates={publishedDates} published={publishedView}/>
           <ScalePlanPreview
             summary={preview}
             context={activeCtx}
@@ -1085,6 +1090,7 @@ export default function ScalePlanningTab({ companyId, userId, unitId, onPublishe
             monthLabel={currentMonthLabel}
             strategicChanges={activeStrategicScenario?.changes}
             defaultViewMode="grid"
+            optimizationDisabled={stalePreview||strategyNeedsApply||applyingStrategy||autoSaving||notifyingTeam}
             exportActions={<>
             <Button
               variant="outline" size="sm"

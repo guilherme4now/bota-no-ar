@@ -17,7 +17,9 @@ import { vacationOnDate } from '@/lib/scale-vacations';
 import { analyzePlan, approvedFullDayOff, makeAssignment, weekDates, type PlanAssignment, type PlanResult, type PlanningContext } from '@/lib/scale-planning';
 import { auditUnionCompliance, calculateOvertime, type EmployeeContractRegime } from '@/lib/scale-union-compliance';
 import { applySmartSwap, applySubstitute, findEligibleSubstitutes, findSmartDayOffSwaps, moveEmployeeDayOff, swapCellAssignments } from '@/lib/scale-substitutes';
-import { findCoverageRepairs } from '@/lib/scale-coverage-repair';
+import { explainCoverageCandidates, findCoverageRepairs } from '@/lib/scale-coverage-repair';
+import ScaleCoverageOptimizationPanel from './ScaleCoverageOptimizationPanel';
+import { fingerprint } from '@/lib/scale-publication';
 import { evaluateWeeklyHoursForPeriod } from '@/lib/scale/scale-transition-rules';
 import { auditScale5x2Schedule, formatMinutesHM } from '@/lib/scale-5x2-rules';
 import {
@@ -61,6 +63,7 @@ export interface ScalePlanPreviewProps {
   monthLabel?: string;
   strategicChanges?: StrategicChangeSummary | undefined;
   defaultViewMode?: 'grid' | 'employee';
+  optimizationDisabled?:boolean;
   onChange: (a: PlanAssignment[]) => void;
   exportActions?: ReactNode;
 }
@@ -79,12 +82,23 @@ export default function ScalePlanPreview({
   monthLabel,
   strategicChanges,
   defaultViewMode = 'grid',
+  optimizationDisabled=false,
   onChange,
   exportActions,
 }: ScalePlanPreviewProps) {
   const rawDates = datesOverride && datesOverride.length > 0 ? datesOverride : weekDates(monday);
   const knownDates=rawDates.filter(date=>!unknownDates.includes(date));
   const batchLocked=locked||lockedDates.length>0||unknownDates.length>0;
+  const tinaDisabled=batchLocked||published||optimizationDisabled;
+  const tinaScope=JSON.stringify([rawDates,c]);
+  const currentFingerprint=fingerprint(summary.assignments);
+  const [undoTina,setUndoTina]=useState<{scope:string;before:PlanAssignment[];after:string}|null>(null);
+  const canUndoTina=!!undoTina&&!tinaDisabled&&undoTina.scope===tinaScope&&undoTina.after===currentFingerprint;
+  function applyTina(rows:PlanAssignment[]){
+    if(tinaDisabled||fingerprint(rows)===currentFingerprint)return;
+    setUndoTina({scope:tinaScope,before:summary.assignments,after:fingerprint(rows)});
+    onChange(rows);
+  }
   const [selectedSector, setSelectedSector] = useState('all');
   const [selectedShiftId, setSelectedShiftId] = useState('all');
   const [dayView, setDayView] = useState<'all' | 'sundays' | 'holidays'>('all');
@@ -447,10 +461,12 @@ export default function ScalePlanPreview({
   );
 
   const gapSuggestions = useMemo(() => {
-    if (!gapTarget || batchLocked || published) return [];
-    return findCoverageRepairs(summary.assignments, gapTarget, c);
-  }, [gapTarget, batchLocked, published, c, summary.assignments]);
+    if (!gapTarget || tinaDisabled) return [];
+    return findCoverageRepairs(summary.assignments, gapTarget, c, rawDates);
+  }, [gapTarget, tinaDisabled, c, summary.assignments, rawDates]);
 
+  const gapCandidates=useMemo(()=>gapTarget&&!tinaDisabled?explainCoverageCandidates(summary.assignments,gapTarget,c,gapSuggestions):[],[gapTarget,tinaDisabled,summary.assignments,c,gapSuggestions]);
+  const allMissing=summary.coverage.filter(r=>rawDates.includes(r.date)).reduce((n,r)=>n+Math.max(0,r.minimum-r.actual),0);
   return (
     <div className={cn("space-y-4",printEnabled&&"scale-print-area")}>
       <ScalePrintReport summary={summary} context={c} dates={rawDates} title={`Escala 5x2 — ${isMonthly && monthLabel ? monthLabel : `Semana ${monday.split('-').reverse().join('/')}`}`} published={published} unknownDates={unknownDates} historicalDates={lockedDates}/>
@@ -462,6 +478,9 @@ export default function ScalePlanPreview({
         overtimeHours={unionAudit.totalOvertimeHours} overtime50={unionAudit.totalOvertime50Hours} overtime100={unionAudit.totalOvertime100Hours}
         reviewRequired={!unionAudit.isCompliant||displayIssues.length>0||(summary.warnings??[]).some(w=>w.severity==='block'||w.severity==='legal')}
         auditOpen={showUnionAudit} onToggleAudit={()=>setShowUnionAudit(v=>!v)} onDay={inspectDay} onGaps={openGapView} onGap={row=>setGapTarget({date:row.date,shiftId:row.shift_id})} exportActions={exportActions}/>
+
+      {!published&&<ScaleCoverageOptimizationPanel rows={summary.assignments} dates={rawDates} context={c} disabled={tinaDisabled} missing={allMissing} onApply={applyTina}/>}
+      {canUndoTina&&<div className="rounded-lg border bg-card p-3 flex flex-wrap items-center justify-between gap-2 no-print" role="status"><span className="text-sm">Sugestão da Tina aplicada ao rascunho.</span><Button variant="outline" size="sm" onClick={()=>{if(canUndoTina&&undoTina){onChange(undoTina.before);setUndoTina(null);}}}>Desfazer última sugestão</Button></div>}
 
       {/* Diagnóstico Operacional e Por que esta Distribuição é a Mais Adequada */}
       <details
@@ -1555,6 +1574,7 @@ export default function ScalePlanPreview({
           <DialogHeader><DialogTitle>Tina · Sugestões de cobertura</DialogTitle><DialogDescription>{gapTarget && `${c.answers.shifts.find(sh=>sh.id===gapTarget.shiftId)?.name || 'Turno'} · ${format(parseISO(gapTarget.date),'dd/MM/yyyy')}`}</DialogDescription></DialogHeader>
           <p className="text-sm text-muted-foreground">Buscamos trocas entre turnos autorizados, inclusive em cadeia, mantendo a cobertura dos demais postos, as folgas e as regras de jornada.</p>
           {!gapSuggestions.length && <p className="rounded-lg border p-3 text-sm">Não encontramos uma troca segura entre os colaboradores vinculados. A falta pode exigir outra distribuição de folgas, disponibilidade adicional ou reforço da equipe. Nenhum posto será descoberto para cobrir outro.</p>}
+          {gapCandidates.length>0&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Por que cada colaborador pode ou não cobrir?</summary><ul className="mt-2 divide-y">{gapCandidates.map(e=><li key={e.id} className="py-2 text-sm"><strong>{e.name}</strong><p className={e.eligible?'text-primary':'text-muted-foreground'}>{e.reason}</p></li>)}</ul></details>}
           {gapSuggestions.map((proposal,index)=><div key={index} className="rounded-xl border p-3 space-y-3">
             <strong>{proposal.moves.length === 1 ? 'Troca de turno' : `Troca encadeada · ${proposal.moves.length} colaboradores`}</strong>
             {proposal.moves.map(({from,to})=><div key={to.employee_id} className="rounded-lg bg-muted/40 p-2 text-sm">
@@ -1563,7 +1583,7 @@ export default function ScalePlanPreview({
               <p className="text-muted-foreground">{c.answers.shifts.find(sh=>sh.id===to.shift_id)?.start}–{c.answers.shifts.find(sh=>sh.id===to.shift_id)?.end}</p>
             </div>)}
             {proposal.payrollNotices.length>0 && <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs"><strong>Conferir adicional noturno e hora reduzida</strong>{proposal.payrollNotices.map(notice=><p key={notice} className="mt-1">{notice}</p>)}</div>}
-            <Button disabled={batchLocked||published} onClick={()=>{onChange(proposal.rows);setGapTarget(null);}}>Aplicar ao rascunho</Button>
+            <Button disabled={tinaDisabled} onClick={()=>{applyTina(proposal.rows);setGapTarget(null);}}>Aplicar ao rascunho</Button>
           </div>)}
 
         </DialogContent>

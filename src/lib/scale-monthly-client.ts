@@ -1,18 +1,21 @@
+import type { CoverageOptimization } from './scale-coverage-optimize';
 import type { MonthlyPlanResult } from './scale-monthly';
-import type { PlanningContext, StoredPlan } from './scale-planning';
+import type { PlanAssignment, PlanningContext, StoredPlan } from './scale-planning';
 import type { StrategicOptimizationReport } from './scale-strategy';
 
 export type MonthlyWorkerReply =
   | { type: 'progress'; done: number; total: number }
   | { type: 'result'; result: MonthlyPlanResult }
   | { type: 'strategy'; result: StrategicOptimizationReport }
+  | { type: 'coverage'; result: CoverageOptimization }
   | { type: 'error'; message: string };
 
 type WorkerRequest =
   | { month: string; context: PlanningContext; variation: number; storedPlans?: StoredPlan[] }
-  | { type: 'optimize'; monday: string; context: PlanningContext; variation: number };
+  | { type: 'optimize'; monday: string; context: PlanningContext; variation: number }
+  | { type: 'coverage'; rows:PlanAssignment[];dates:string[];context:PlanningContext };
 
-type CalculationResults = { result: MonthlyPlanResult; strategy: StrategicOptimizationReport };
+type CalculationResults = { result: MonthlyPlanResult; strategy: StrategicOptimizationReport; coverage: CoverageOptimization };
 function runCalculation<T extends keyof CalculationResults>(
   payload: WorkerRequest, expected: T, signal: AbortSignal,
   onProgress: (done: number, total: number) => void,
@@ -77,4 +80,8 @@ export function calculateStrategicInWorker(
   monday: string, context: PlanningContext, variation: number, signal: AbortSignal,
 ): Promise<StrategicOptimizationReport> {
   return runCalculation({ type: 'optimize', monday, context, variation }, 'strategy', signal, () => {});
+}
+
+export function optimizeCoverageInWorker(rows:PlanAssignment[], dates:string[], context:PlanningContext, signal:AbortSignal,onProgress:(done:number,total:number)=>void) {
+  return runCalculation({type:'coverage',rows,dates,context},'coverage',signal,onProgress);
 }

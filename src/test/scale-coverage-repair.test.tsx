@@ -4,7 +4,13 @@ import ScalePlanPreview from '../legacy/ScalePlanPreview';
 import { setupAnswersSchema } from '../lib/scale-setup';
 import { analyzePlan, makeAssignment, weekDates, type PlanningContext } from '../lib/scale-planning';
 import { generatePlan } from '../lib/scale-generator';
-import { findCoverageRepairs } from '../lib/scale-coverage-repair';
+import { explainCoverageCandidates, findCoverageRepairs, preservesExistingSundayRotation } from '../lib/scale-coverage-repair';
+import { optimizeCoveragePeriod } from '../lib/scale-coverage-optimize';
+import { optimizeCoverageInWorker } from '../lib/scale-monthly-client';
+import { publishedRotationSummary, proposedRotationSummary, consecutiveWorkedSundays } from '../lib/scale-rotation-history';
+import { useState } from 'react';
+import { fingerprint } from '../lib/scale-publication';
+vi.mock('../lib/scale-monthly-client',async importOriginal=>({...await importOriginal<typeof import('../lib/scale-monthly-client')>(),optimizeCoverageInWorker:vi.fn()}));
 
 const ids = Array.from({length:6},(_,i)=>`00000000-0000-4000-8000-00000000000${i+1}`);
 const [douglas,osvaldo,eva,p1,p2,s2] = ids as [string,string,string,string,string,string];
@@ -89,5 +95,90 @@ describe('Cobertura encadeada',()=>{
     expect(result.coverage_percent).toBe(100);
     expect(result.issues).toEqual([]);
     expect(result.assignments.filter(a=>a.date===target.date).map(a=>[a.employee_id,a.shift_id])).toEqual(expect.arrayContaining([[douglas,p2],[osvaldo,p1],[eva,s2]]));
+  });
+});
+
+describe('Otimização em lote da Tina',()=>{
+  function twoGaps(c:PlanningContext){c.answers.coverage=c.answers.coverage.map(r=>({...r,minimum:r.day<=1?1:0,ideal:r.day<=1?1:0}));return original(c);}
+  it('resolve duas faltas no mesmo cálculo, conserva 42h e mede horas de cobertura sem criar horas novas',()=>{
+    const c=fixture(),rows=twoGaps(c),progress=vi.fn();
+    const result=optimizeCoveragePeriod(rows,dates,c,progress);
+    expect(result.missingBefore).toBe(2);expect(result.missingAfter).toBe(0);
+    expect(result.coverageMinutesRecovered).toBe(1008);
+    expect(result.scheduledMinutesBefore).toBe(result.scheduledMinutesAfter);
+    expect(analyzePlan(result.rows,week,c).issues).toEqual([]);
+    expect(result.changes).toHaveLength(4);
+    expect(progress).toHaveBeenCalledWith(1,1);
+    expect(rows.filter(a=>a.shift_id===p2)).toHaveLength(0);
+  });
+  it('congela datas fora do período e não desloca uma falta para outro posto',()=>{
+    const c=fixture(),rows=twoGaps(c);
+    const exact=optimizeCoveragePeriod(rows,[dates[0]!],c);
+    expect(exact.missingAfter).toBe(0);
+    expect(fingerprint(exact.rows.filter(a=>a.date!==dates[0]))).toBe(fingerprint(rows.filter(a=>a.date!==dates[0])));
+    c.answers.coverage=c.answers.coverage.map(r=>r.shift_id===s2&&r.day<=1?{...r,minimum:2,ideal:2}:r);
+    const impossible=optimizeCoveragePeriod(rows,dates,c);
+    expect(impossible.missingAfter).toBe(2);
+    expect(fingerprint(impossible.rows)).toBe(fingerprint(rows));
+  });
+  it('explica vínculo ausente, descanso e solução encontrada',()=>{
+    const c=fixture(),rows=original(c),repairs=findCoverageRepairs(rows,target,c);
+    const candidates=explainCoverageCandidates(rows,target,c,repairs);
+    expect(candidates.find(e=>e.id===douglas)).toMatchObject({eligible:true});
+    expect(candidates.find(e=>e.id===eva)?.reason).toContain('Sem vínculo');
+    c.answers.employee_shifts[eva]=[s2,p2];
+    c.absences=[{requester_employee_id:eva,request_type:'time_off',requested_starts_at:'2027-01-04T03:00:00Z',requested_ends_at:'2027-01-05T03:00:00Z'}];
+    expect(explainCoverageCandidates(rows,target,c,[]).find(e=>e.id===eva)?.reason).toContain('Ausência');
+  });
+  it('preserva o próximo domingo já publicado quando a alteração anterior quebraria o rodízio',()=>{
+    const c=fixture();
+    c.answers.employees_config[douglas]={sector:'Portaria',regime:'5x2_8h24',daily_hours:8.4,weekly_hours:42,sunday_rotation_1x1:true};
+    const sunday=makeAssignment(douglas,c.answers.shifts[0]!,'2027-01-17',c.timezone);
+    c.existing=[{...sunday,status:'published'}];
+    const added=makeAssignment(douglas,c.answers.shifts[0]!,'2027-01-10',c.timezone);
+    expect(preservesExistingSundayRotation([], [added],c)).toBe(false);
+  });
+  it('mostra comparação antes de aplicar e permite desfazer sem novo cálculo',async()=>{
+    const c=fixture(),initial=twoGaps(c), result=optimizeCoveragePeriod(initial,dates,c);
+    vi.mocked(optimizeCoverageInWorker).mockResolvedValueOnce(result);
+    const onChange=vi.fn();
+    function Harness(){const [rows,setRows]=useState(initial);return <ScalePlanPreview summary={analyzePlan(rows,week,c)} context={c} monday={week} locked={false} published={false} onChange={next=>{onChange(next);setRows(next);}}/>}
+    render(<Harness/>);
+    fireEvent.click(screen.getByRole('button',{name:'Otimizar todas as faltas'}));
+    const apply=await screen.findByRole('button',{name:'Aplicar melhorias ao rascunho'});
+    expect(screen.getByLabelText('Comparação antes e depois')).toHaveTextContent('Faltas resolvidas');
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(apply);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    fireEvent.click(await screen.findByRole('button',{name:'Desfazer última sugestão'}));
+    expect(onChange).toHaveBeenLastCalledWith(initial);
+    expect(optimizeCoverageInWorker).toHaveBeenCalledTimes(1);
+  });
+  it('otimiza todas as semanas de um mês sem modificar os dias adjacentes fora da seleção',()=>{
+    const c=fixture(),first=twoGaps(c), second=first.map(a=>makeAssignment(a.employee_id,c.answers.shifts.find(s=>s.id===a.shift_id)!, '2027-01-'+String(Number(a.date.slice(8))+7).padStart(2,'0'), c.timezone));
+    const secondDates=weekDates('2027-01-11');
+    const originalRows=[...first,...second];
+    const result=optimizeCoveragePeriod(originalRows,[...dates,...secondDates],c);
+    expect(result.missingBefore).toBe(4);
+    expect(result.missingAfter).toBe(0);
+    expect(result.coverageMinutesRecovered).toBe(2016);
+  });
+  it('detecta domingos trabalhados consecutivos entre dois meses e não inventa informação',()=>{
+    const c=fixture(), shift=c.answers.shifts[0]!;
+    const prevDates=weekDates('2027-01-25'),nextDates=weekDates('2027-02-01');
+    const previous=proposedRotationSummary(prevDates,[makeAssignment(douglas,shift,'2027-01-31',c.timezone)],c,douglas);
+    const next=proposedRotationSummary(nextDates,[makeAssignment(douglas,shift,'2027-02-07',c.timezone)],c,douglas);
+    expect(consecutiveWorkedSundays(previous,next,1)).toEqual(['2027-02-07']);
+    expect(consecutiveWorkedSundays({...previous,sundays:[{date:'2027-01-31',state:'unknown'}]},next,1)).toEqual([]);
+  });
+  it('não conta proposta, ausência ou semana sem publicação como folga histórica',()=>{
+    const c=fixture(), rows=original(c);
+    const summary={...analyzePlan(rows,week,c),context:c};
+    const plan={id:'week',period_start:week,status:'published' as const,version:1,setup_version:1,summary,assignments:rows,created_at:'2027-01-01'};
+    const draft={...plan,id:'draft',status:'draft' as const,period_start:'2027-01-11'};
+    const history=publishedRotationSummary('2027-01',[plan,draft],douglas);
+    expect(history.worked).toBe(5);expect(history.off).toBe(2);expect(history.unknown).toBe(24);
+    expect(history.sundays.find(d=>d.date==='2027-01-17')?.state).toBe('unknown');
+    expect(proposedRotationSummary(dates,rows,c,douglas,[dates[6]!]).unknown).toBe(1);
   });
 });

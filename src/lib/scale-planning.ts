@@ -130,29 +130,29 @@ export function configuredHolidayDates(c:PlanningContext,dates:string[]):string[
  const national=new Set(dates.flatMap(d=>getNationalHolidaysBR(Number(d.slice(0,4))).map(h=>h.date)));
  return dates.filter(d=>national.has(d)||c.answers.special_dates?.some(r=>r.date===d&&r.scope!=='empresa'&&r.scope!=='comemorativa'));
 }
-export function assignmentAllowed(a:PlanAssignment,c:PlanningContext,preparedLimits?:EmployeeLimits):boolean {
+export function assignmentBlockReason(a:PlanAssignment,c:PlanningContext,preparedLimits?:EmployeeLimits):string|null {
  const day=(parseISO(a.date).getDay()+6)%7;
- if(!isPlanningDate(a.date,c.planningStart)||closedDate(c.answers,a.date))return false;
- if(sundayRotationBlocked(a.employee_id,a.date,c))return false;
+ if(!isPlanningDate(a.date,c.planningStart)||closedDate(c.answers,a.date))return "Data fora do planejamento ou unidade fechada.";
+ if(sundayRotationBlocked(a.employee_id,a.date,c))return "Rodízio de domingos exige descanso nesta data.";
  if(c.answers.unit_rules?.holiday_policy==='proibido'){
   const end=Date.parse(a.ends_at);
-  if(!Number.isFinite(end)||configuredHolidayDates(c,[a.date,formatInTimeZone(end-1,c.timezone,'yyyy-MM-dd')]).length)return false;
+  if(!Number.isFinite(end)||configuredHolidayDates(c,[a.date,formatInTimeZone(end-1,c.timezone,'yyyy-MM-dd')]).length)return "Trabalho no feriado não autorizado pela configuração.";
  }
  const specialOverride=c.answers.special_dates?.find(r=>r.date===a.date)?.employee_overrides?.find(o=>o.employee_id===a.employee_id);
- if(specialOverride?.mode==='off')return false;
+ if(specialOverride?.mode==='off')return "Folga aprovada em data especial.";
  const requiredShifts=specialWorkShiftIds(c.answers,a.date,a.employee_id);
- if(requiredShifts&&!requiredShifts.includes(a.shift_id))return false;
- if(vacationOverlaps(c.vacations||[],a.employee_id,a.starts_at,a.ends_at,c.timezone))return false;
- if(fixedRestDays(c.answers,a.employee_id).includes(day))return false;
- if((c.rules.restDay==='sabado_domingo'&&(day===5||day===6))||(c.rules.restDay==='domingo'&&day===6)||(c.rules.restDay==='segunda'&&day===0))return false;
+ if(requiredShifts&&!requiredShifts.includes(a.shift_id))return "Outro turno é obrigatório nesta data.";
+ if(vacationOverlaps(c.vacations||[],a.employee_id,a.starts_at,a.ends_at,c.timezone))return "Férias aprovadas.";
+ if(fixedRestDays(c.answers,a.employee_id).includes(day))return "Folga fixa aprovada.";
+ if((c.rules.restDay==='sabado_domingo'&&(day===5||day===6))||(c.rules.restDay==='domingo'&&day===6)||(c.rules.restDay==='segunda'&&day===0))return "Dia de repouso obrigatório na unidade.";
  const limits=preparedLimits??employeeEffectiveLimits(a.employee_id,weekDates(format(addDays(parseISO(a.date),-day),'yyyy-MM-dd')),c);
- const net=netMinutes(a);if(!Number.isFinite(net)||net<=0||net>limits.maxDailyMinutes||(net>360&&a.break_minutes<c.rules.pause))return false;
- if(c.absences.some(r=>r.requester_employee_id===a.employee_id&&r.requested_starts_at&&r.requested_ends_at&&overlap(a,{starts_at:r.requested_starts_at,ends_at:r.requested_ends_at})))return false;
- for(const s of c.existing.filter(s=>s.employee_id===a.employee_id&&s.status!=='cancelled')){if(overlap(a,s))return false;const gap=Date.parse(a.starts_at)>=Date.parse(s.ends_at)?(Date.parse(a.starts_at)-Date.parse(s.ends_at))/60000:(Date.parse(s.starts_at)-Date.parse(a.ends_at))/60000;if(gap<limits.minRestMinutes)return false;}
+ const net=netMinutes(a);if(!Number.isFinite(net)||net<=0||net>limits.maxDailyMinutes)return "Horário inválido ou limite diário excedido.";if(net>360&&a.break_minutes<c.rules.pause)return "Intervalo de refeição insuficiente.";
+ if(c.absences.some(r=>r.requester_employee_id===a.employee_id&&r.requested_starts_at&&r.requested_ends_at&&overlap(a,{starts_at:r.requested_starts_at,ends_at:r.requested_ends_at})))return "Ausência ou indisponibilidade aprovada.";
+ for(const s of c.existing.filter(s=>s.employee_id===a.employee_id&&s.status!=='cancelled')){if(overlap(a,s))return "Conflito com outro turno existente.";const gap=Date.parse(a.starts_at)>=Date.parse(s.ends_at)?(Date.parse(a.starts_at)-Date.parse(s.ends_at))/60000:(Date.parse(s.starts_at)-Date.parse(a.ends_at))/60000;if(gap<limits.minRestMinutes)return "Descanso entre jornadas insuficiente.";}
  // Availability uses Sunday=0. Split an overnight shift across both local dates.
  // No recurring restrictions means there is nothing to check in local time.
  const availability=c.availability.filter(r=>r.employee_id===a.employee_id);
- if(!availability.length)return true;
+ if(!availability.length)return null;
  const endDate=formatInTimeZone(a.ends_at,c.timezone,'yyyy-MM-dd');
  const startTime=formatInTimeZone(a.starts_at,c.timezone,'HH:mm');
  const endTime=formatInTimeZone(a.ends_at,c.timezone,'HH:mm');
@@ -161,11 +161,14 @@ export function assignmentAllowed(a:PlanAssignment,c:PlanningContext,preparedLim
   if(offset===1&&endDate===a.date)continue;
   for(const r of availability.filter(r=>r.day_of_week===(day+1+offset)%7)){
    const rs=r.start_time.slice(0,5),re=r.end_time.slice(0,5)==='23:59'?'24:00':r.end_time.slice(0,5);
-   if(!/^\d{2}:\d{2}$/.test(rs)||!/^\d{2}:\d{2}$/.test(re)||rs>=re)return false;
-   if(r.is_available?(start<rs||end>re):(start<re&&rs<end))return false;
+   if(!/^\d{2}:\d{2}$/.test(rs)||!/^\d{2}:\d{2}$/.test(re)||rs>=re)return "Cadastro de disponibilidade inválido.";
+   if(r.is_available?(start<rs||end>re):(start<re&&rs<end))return "Horário fora da disponibilidade cadastrada.";
   }
  }
- return true;
+ return null;
+}
+export function assignmentAllowed(a:PlanAssignment,c:PlanningContext,preparedLimits?:EmployeeLimits):boolean {
+ return assignmentBlockReason(a,c,preparedLimits)===null;
 }
 export function analyzePlan(assignments:PlanAssignment[],monday:string,c:PlanningContext,weekIndex=0):PlanResult {
  const dates=weekDates(monday);const issues:string[]=[];

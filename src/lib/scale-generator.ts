@@ -29,7 +29,13 @@ export function generatePlanWithCoverageFallback(monday:string,c:PlanningContext
  }
 }
 
-function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:number,allowCoverageShortfall:boolean):PlanResult {
+/** Reoptimize all weekly deficits together, without lowering already-covered minima
+ * or touching dates outside the selected planning period. */
+export function optimizeExistingWeek(monday:string,c:PlanningContext,baseline:PlanResult,editableDates:string[],weekIndex=0):PlanResult {
+ return solvePlan(monday,c,0,weekIndex,true,{baseline,editableDates:new Set(editableDates)});
+}
+
+function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:number,allowCoverageShortfall:boolean,repair?:{baseline:PlanResult;editableDates:Set<string>}):PlanResult {
  if(c.planningStart)assertPlanningWeek(monday,c.planningStart);
  const dates=weekDates(monday);const employees=c.employees.filter(e=>e.active&&c.answers.employee_ids.includes(e.id));
  if(!employees.length)throw new Error('Selecione colaboradores ativos na configuração.');
@@ -40,6 +46,9 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  // Missing minimum seats take priority over convenience and smoothing; the
  // bounded smoothing term then spreads shortages instead of concentrating days.
  const shortagePenalty=2_000_000;
+ const baselineByCell=new Map(repair?.baseline.coverage.map(r=>[`${r.date}:${r.shift_id}`,Math.min(r.actual,r.minimum)]));
+ const baselineAssignments=new Set(repair?.baseline.assignments.map(a=>`${a.employee_id}:${a.date}:${a.shift_id}`));
+ const frozenAssignments=repair?.baseline.assignments.filter(a=>!repair.editableDates.has(a.date))??[];
  const dailyShortfalls=new Map<number,{minimum:number;keys:string[]}>();
  if(!completeCoverage(c.answers))throw new Error('Complete a cobertura de todos os dias e turnos.');
  const specialIssues=specialDateIssues(c.answers,dates);if(specialIssues.length)throw new Error(specialIssues.join(' '));
@@ -66,7 +75,7 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
  const prevSunDate=format(addDays(parseISO(monday),-1),'yyyy-MM-dd');
  const priorSundays=Array.from({length:6},(_,i)=>format(addDays(parseISO(monday),-1-i*7),'yyyy-MM-dd'));
  const limitsByEmp=new Map(employees.map(e=>[e.id,employeeEffectiveLimits(e.id,dates,c,weekIndex)]));
- for(const [day,date]of dates.entries())if(isPlanningDate(date,c.planningStart)&&c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};if(allowCoverageShortfall&&r.minimum>0){const shortKey=`short_${key}`;model.variables[shortKey]={[key]:1,score:-shortagePenalty};const daily=dailyShortfalls.get(day)||{minimum:0,keys:[]};daily.minimum+=r.minimum;daily.keys.push(shortKey);dailyShortfalls.set(day,daily);}model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
+ for(const [day,date]of dates.entries())if(isPlanningDate(date,c.planningStart)&&c.answers.operating_days.includes(day))for(const r of coverageForDate(c.answers,date)){const sh=shiftById.get(r.shift_id);if(!sh||!isShiftOpenOnDay(c.answers,sh,day))continue;const key=`c_${day}_${r.shift_id}`;model.constraints[key]={min:r.minimum};if(repair){model.constraints[`floor_${key}`]={min:baselineByCell.get(`${date}:${r.shift_id}`)??0};}if(allowCoverageShortfall&&r.minimum>0){const shortKey=`short_${key}`;model.variables[shortKey]={[key]:1,score:-shortagePenalty};const daily=dailyShortfalls.get(day)||{minimum:0,keys:[]};daily.minimum+=r.minimum;daily.keys.push(shortKey);dailyShortfalls.set(day,daily);}model.constraints[`ideal_${key}`]={max:r.ideal};model.variables[`bonus_${key}`]={[key]:0,[`ideal_${key}`]:1,score:100,[`linked_${key}`]:1};model.constraints[`linked_${key}`]={max:0};}
  // Convex incremental cost for avoidable daily shortage. A fixed baseline
  // (demand above all active staff) needs no slack variables. This changes
  // only the objective of an unpublishable best-effort draft, never the rules.
@@ -105,17 +114,24 @@ function solvePlan(monday:string,c:PlanningContext,variation:number,weekIndex:nu
    if(fixedRestDays(c.answers,e.id).includes(d))continue;
    if((c.rules.restDay==='sabado_domingo'&&(d===5||d===6))||(c.rules.restDay==='domingo'&&d===6)||(c.rules.restDay==='segunda'&&d===0))continue;
    for(const shift of c.answers.shifts.filter(s=>allowed.includes(s.id))){if(!isShiftOpenOnDay(c.answers,shift,d))continue;const a=makeAssignment(e.id,shift,date,c.timezone);if(!assignmentAllowed(a,employeeContext,limits))continue;
+    const sameAssignment=baselineAssignments.has(`${e.id}:${date}:${shift.id}`);
+    if(repair&&(!repair.editableDates.has(date)&&!sameAssignment||publicationPauseInsufficient(a,c.rules)))continue;
     // Virada de semana (Súmula 110 TST): se trabalhou sábado e folgou domingo, segunda precisa respeitar >= 35h de descanso.
     if(d===0&&prevSatShifts.length>0&&prevSunShifts.length===0&&prevSatShifts.some(prev=>(Date.parse(a.starts_at)-Date.parse(prev.ends_at))/60000<offDayRestMinutes(c,e.id,limits)))continue;
     const key=`x_${e.id}_${d}_${shift.id}`;const cov=`c_${d}_${shift.id}`;const pref=c.answers.preferences[e.id];const rank=pref?.days.indexOf(d)??-1;const applicable=!pref?.start||(pref.start<=date&&(!pref.end||pref.end>=date));
     const shiftRank=allowed.indexOf(shift.id);
     const primaryShiftBonus=shiftRank===0?12:Math.max(0,4-shiftRank*2);
-    const score=10-(publicationPauseInsufficient(a,c.rules)?100000:0)+primaryShiftBonus+(limits.flexibleWorkdays?40:0)+(coverageForDate(c.answers,date).find(r=>r.shift_id===shift.id)?.minimum||0)*20-(applicable&&rank>=0?20*(pref?.days.length||1)-rank*4:0)-(d===6?sundayPenalty:0)-(c.answers.unit_rules?.preferred_off_days?.[e.id]?.includes(d)?15:0)+((d+variation+employees.indexOf(e))%7)*0.01;
+    const score=(repair&&sameAssignment?1000:0)+10-(publicationPauseInsufficient(a,c.rules)?100000:0)+primaryShiftBonus+(limits.flexibleWorkdays?40:0)+(coverageForDate(c.answers,date).find(r=>r.shift_id===shift.id)?.minimum||0)*20-(applicable&&rank>=0?20*(pref?.days.length||1)-rank*4:0)-(d===6?sundayPenalty:0)-(c.answers.unit_rules?.preferred_off_days?.[e.id]?.includes(d)?15:0)+((d+variation+employees.indexOf(e))%7)*0.01;
     model.variables[key]={score,[`week_${e.id}`]:1,[`hours_${e.id}`]:netMinutes(a),[`day_${e.id}_${date}`]:1};
-    const variable=model.variables[key];if(variable&&model.constraints[cov]){variable[cov]=1;variable[`linked_${cov}`]=-1;}
+    const variable=model.variables[key];if(variable&&model.constraints[cov]){variable[cov]=1;variable[`linked_${cov}`]=-1;if(repair)variable[`floor_${cov}`]=1;}
     if(model.binaries)model.binaries[key]=1;candidates.set(key,a);
    }
   }
+ }
+ if(repair)for(const a of frozenAssignments){
+  const key=[...candidates].find(([,r])=>r.employee_id===a.employee_id&&r.date===a.date&&r.shift_id===a.shift_id&&r.starts_at===a.starts_at&&r.ends_at===a.ends_at&&r.break_minutes===a.break_minutes)?.[0];
+  if(!key)throw new Error('Um turno fora do período selecionado não pode ser preservado.');
+  const fixed=`frozen_${key}`;model.constraints[fixed]={equal:1};model.variables[key]![fixed]=1;
  }
  // Restrições de cobertura por faixa horária (period_demands via sweep-line)
  const entries=[...candidates];
