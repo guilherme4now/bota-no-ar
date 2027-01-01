@@ -4,7 +4,7 @@ export const MODULES = {
   wallet: 'Atentaí no Bolso',
   scale: 'Atentaí Escala 5x2',
   protege: 'Atentaí Protege',
-  facil: 'Atentaí Fácil',
+  facil: 'Atentaí Fiscal',
 } as const;
 export const moduleKeys = ['wallet', 'scale', 'protege', 'facil'] as const;
 export const intervalSchema = z.enum(['month', 'year']);
@@ -84,7 +84,7 @@ export const DEFAULT_COMMERCIAL_CATALOG: CommercialCatalog = {
     {key:'protege',name:'Atentaí Protege',description:'Antigolpe, proteção patrimonial e cofre privado.',modules:['protege'],monthlyCents:4900,annualCents:null,active:true},
     {key:'combo',name:'Combo Bolso + Escala',description:'Finanças pessoais e gestão da equipe.',modules:['wallet','scale'],monthlyCents:8900,annualCents:null,active:true},
     {key:'combo_total',name:'Combo Total',description:'Bolso, Escala 5x2 e Protege em um plano.',modules:['wallet','scale','protege'],monthlyCents:11900,annualCents:null,active:true},
-    {key:'facil',name:'Atentaí Fácil',description:'Orientação para formalização e emissão de notas.',modules:['facil'],monthlyCents:null,annualCents:null,active:false},
+    {key:'facil',name:'Atentaí Fiscal',description:'Orientação para formalização e emissão de notas.',modules:['facil'],monthlyCents:null,annualCents:null,active:false},
   ], campaigns:[],
 };
 export function formatCommercialMoney(cents: number) {
@@ -134,4 +134,10 @@ export function verifyCommercialSelection(catalog:CommercialCatalog, revision:nu
   const quote=quoteCommercialPlan(catalog,selection.planId,selection.interval,now,selection.couponCode);
   if(quote.priceCents!==selection.expectedCents) throw new Error('A oferta mudou. Revise o preço antes de continuar.');
   return quote;
+}
+
+// Keep an available billing period selected even if an administrator publishes annual-only plans.
+export function availableBillingInterval(plans:PublicCommercialPlan[], preferred:BillingInterval):BillingInterval {
+  const has=(period:BillingInterval)=>plans.some(p=>period==='month'?p.monthly!==null:p.annual!==null);
+  return has(preferred)||!has(preferred==='month'?'year':'month')?preferred:preferred==='month'?'year':'month';
 }

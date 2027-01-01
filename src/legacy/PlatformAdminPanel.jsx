@@ -11,7 +11,7 @@ import PlatformSupportTab from './PlatformSupportTab';
 import PlatformProtegeTab from './PlatformProtegeTab';
 import PlatformCommercialTab from './PlatformCommercialTab';
 
-const tabLabels = { commercial: 'Planos e Promoções', revenue: 'Receita (MRR)', integrations: 'Integrações', ai: 'IAs & Modelos', support: 'Suporte', whatsapp: 'WhatsApp', protege: 'Protege', users: 'Usuários', tokens: 'Tokens', organizations: 'Organizações', errors: 'Erros', audit: 'Auditoria' };
+const tabLabels = { commercial: 'Planos e Promoções', revenue: 'Receita e operação', integrations: 'Integrações', ai: 'IAs & Modelos', support: 'Suporte', whatsapp: 'WhatsApp', protege: 'Protege', users: 'Usuários', tokens: 'Tokens', organizations: 'Organizações', errors: 'Erros', audit: 'Auditoria' };
 
 const groups = [
   {key:'overview',label:'Visão geral',tabs:['revenue']},
@@ -21,14 +21,16 @@ const groups = [
   {key:'security',label:'Segurança',tabs:['errors','audit']},
 ];
 
-export default function PlatformAdminPanel({ onSwitchView }) {
+export default function PlatformAdminPanel({ onSwitchView, onCommercialDirtyChange }) {
   const [tab, setTab] = useState('revenue');
+  const [commercialVisited, setCommercialVisited] = useState(false);
+  const chooseTab=(next)=>{if(next==='commercial')setCommercialVisited(true);setTab(next);};
   const group=groups.find(g=>g.tabs.includes(tab))||groups[0];
   return <div className="admin-panel">
     <div className="admin-header"><div><span className="admin-breadcrumb">Admin Global</span><h2>Administração do Atentaí</h2></div><button className="secondary-cta" onClick={onSwitchView}>Voltar ao painel</button></div>
-    <nav aria-label="Áreas de administração" className="flex flex-wrap gap-2 mb-3 border-b border-border pb-3">{groups.map(g=><button type="button" key={g.key} aria-pressed={group.key===g.key} className={`rounded-lg px-4 py-2 text-sm font-medium ${group.key===g.key?'bg-primary text-primary-foreground':'border border-border text-foreground hover:bg-muted'}`} onClick={()=>setTab(g.tabs[0])}>{g.label}</button>)}</nav>
-    {group.tabs.length>1&&<nav aria-label={group.label} className="flex flex-wrap gap-2 pb-4">{group.tabs.map(t=><button type="button" key={t} aria-pressed={tab===t} className={`px-3 py-1.5 rounded-md text-sm ${tab===t?'bg-primary/10 text-primary font-semibold':'text-muted-foreground hover:bg-muted'}`} onClick={()=>setTab(t)}>{tabLabels[t]}</button>)}</nav>}
-    {tab==='commercial'&&<PlatformCommercialTab/>}
+    <nav aria-label="Áreas de administração" className="flex flex-wrap gap-2 mb-3 border-b border-border pb-3">{groups.map(g=><button type="button" key={g.key} aria-pressed={group.key===g.key} className={`rounded-lg px-4 py-2 text-sm font-medium ${group.key===g.key?'bg-primary text-primary-foreground':'border border-border text-foreground hover:bg-muted'}`} onClick={()=>chooseTab(g.tabs[0])}>{g.label}</button>)}</nav>
+    {group.tabs.length>1&&<nav aria-label={group.label} className="flex flex-wrap gap-2 pb-4">{group.tabs.map(t=><button type="button" key={t} aria-pressed={tab===t} className={`px-3 py-1.5 rounded-md text-sm ${tab===t?'bg-primary/10 text-primary font-semibold':'text-muted-foreground hover:bg-muted'}`} onClick={()=>chooseTab(t)}>{tabLabels[t]}</button>)}</nav>}
+    {commercialVisited&&<div hidden={tab!=='commercial'}><PlatformCommercialTab onDirtyChange={onCommercialDirtyChange}/></div>}
     {tab==='revenue'&&<PlatformRevenueTab/>}
     {tab==='integrations'&&<PlatformIntegrations/>}
     {tab==='ai'&&<PlatformAiProvidersTab/>}

@@ -1,27 +1,30 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useServerFn } from '@tanstack/react-start';
 import { Wallet, CalendarDays, ShieldCheck, FileText, Layers, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { getPublicCommercialCatalog } from '@/lib/billing/commercial-catalog.functions';
-import { formatCommercialMoney, MODULES, type BillingInterval, type PublicCommercialPlan } from '@/lib/billing/commercial-catalog';
+import { availableBillingInterval, formatCommercialMoney, MODULES, type BillingInterval, type PublicCommercialPlan } from '@/lib/billing/commercial-catalog';
 
 export function useCommercialCatalog() {
   const fetchCatalog=useServerFn(getPublicCommercialCatalog);
   const [data,setData]=useState<Awaited<ReturnType<typeof getPublicCommercialCatalog>>|null>(null);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
+  const latestRequest=useRef(0);
   const refresh=useCallback(async()=>{
+    const id=++latestRequest.current;
     setError('');
-    try{setData(await fetchCatalog());}
-    catch {setError('Não foi possível consultar os preços atualizados.');setData(null);}
-    finally{setLoading(false);}
+    try{const next=await fetchCatalog();if(id===latestRequest.current)setData(next);}
+    catch {if(id===latestRequest.current){setError('Não foi possível consultar os preços atualizados.');setData(null);}}
+    finally{if(id===latestRequest.current)setLoading(false);}
   },[fetchCatalog]);
   useEffect(()=>{
     void refresh();
-    const interval=window.setInterval(()=>void refresh(),60_000);
-    const focus=()=>void refresh();
+    const refreshVisible=()=>{if(document.visibilityState==='visible')void refresh();};
+    const interval=window.setInterval(refreshVisible,120_000);
+    const focus=refreshVisible;
     window.addEventListener('focus',focus);
-    return()=>{window.clearInterval(interval);window.removeEventListener('focus',focus);};
+    return()=>{window.clearInterval(interval);window.removeEventListener('focus',focus);latestRequest.current++;};
   },[refresh]);
   return {data,error,loading,refresh};
 }
@@ -45,17 +48,19 @@ export function CommercialPrice({plan,interval}:{plan:PublicCommercialPlan;inter
 
 export default function PublicCommercialPlans({onAuth}:{onAuth:(mode:string,plan?:string)=>void}) {
   const catalog=useCommercialCatalog();
-  const [interval,setInterval]=useState<BillingInterval>('month');
+  const [preferredInterval,setInterval]=useState<BillingInterval>('month');
   const plans=catalog.data?.plans??[];
+  const interval=availableBillingInterval(plans,preferredInterval);
+  const hasMonthly=plans.some(p=>p.monthly!==null);
   const hasAnnual=plans.some(p=>p.annual!==null);
   const shown=plans.filter(p=>interval==='month'?p.monthly!==null:p.annual!==null);
   return <section className="public-section" id="planos" aria-label="Planos do Atentaí">
     <div className="section-label">Planos</div><h2>Escolha o plano ideal para você</h2>
-    <p className="section-sub">A utilização de IA depende do saldo de créditos disponível na sua conta.</p>
+    <p className="section-sub">Escolha por necessidade. A utilização de IA depende do saldo de créditos da conta. Quando habilitado, o pagamento é por período, sem renovação automática.</p>
     {catalog.loading?<p role="status">Consultando planos…</p>:catalog.error?<div role="alert" className="space-y-2"><p>{catalog.error}</p><Button variant="outline" onClick={()=>void catalog.refresh()}>Tentar novamente</Button></div>:<>
       {catalog.data?.referenceOnly&&<p className="text-sm text-muted-foreground">Valores de referência durante a configuração comercial.</p>}
       {catalog.data&&!catalog.data.checkoutReady&&<p className="text-sm text-muted-foreground">Conheça os módulos durante a homologação. Assinaturas pagas ainda não estão disponíveis.</p>}
-      {hasAnnual&&<div className="flex justify-center gap-2 my-4" aria-label="Período da assinatura"><Button variant={interval==='month'?'default':'outline'} aria-pressed={interval==='month'} onClick={()=>setInterval('month')}>Mensal</Button><Button variant={interval==='year'?'default':'outline'} aria-pressed={interval==='year'} onClick={()=>setInterval('year')}>Anual</Button></div>}
+      {hasAnnual&&<div className="flex justify-center gap-2 my-4" aria-label="Período da assinatura"><Button variant={interval==='month'?'default':'outline'} aria-pressed={interval==='month'} disabled={!hasMonthly} onClick={()=>setInterval('month')}>Mensal</Button><Button variant={interval==='year'?'default':'outline'} aria-pressed={interval==='year'} onClick={()=>setInterval('year')}>Anual</Button></div>}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 max-w-[1080px] mx-auto">{shown.map(p=>{
         const PlanIcon=p.modules.length===1?icons[p.modules[0]!] : Layers;
         const highlights=p.modules.length===1?features[p.modules[0]!]??[]:p.modules.map(m=>'Inclui '+MODULES[m]);
@@ -63,7 +68,7 @@ export default function PublicCommercialPlans({onAuth}:{onAuth:(mode:string,plan
           <div className="pricing-header"><span className="pricing-icon"><PlanIcon size={24}/></span><h3>{p.name}</h3></div>
           <CommercialPrice plan={p} interval={interval}/><p className="text-sm text-muted-foreground">{p.description}</p>
           <ul className="pricing-features">{highlights.map(f=><li key={f}><Check size={16}/>{f}</li>)}</ul>
-          <button className="pricing-cta" onClick={()=>onAuth('signup',signUpKeys.has(p.key)?p.key:undefined)}>{catalog.data?.checkoutReady?'Escolher plano':'Experimentar'}</button>
+          <button className="pricing-cta" onClick={()=>onAuth('signup',signUpKeys.has(p.key)?p.key:undefined)}>{catalog.data?.checkoutReady?(signUpKeys.has(p.key)?'Criar conta e escolher':'Criar conta para contratar'):'Conhecer o módulo'}</button>
         </article>;
       })}</div>
       {shown.length===0&&<p role="status">Nenhum plano disponível para este período.</p>}

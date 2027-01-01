@@ -137,23 +137,23 @@ function Brand({ compact = false }) {
 
 function CoverageSection() {
   const states = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
-  return <section className="coverage-section public-section" id="cobertura"><div className="coverage-copy"><div className="section-label">Presença nacional</div><h2>Do seu estado para o Brasil inteiro.</h2><p>Empresas e equipes de todos os cantos podem organizar sua rotina com a mesma experiência simples, segura e inteligente.</p><div className="coverage-metric"><strong>27</strong><span>estados alcançados</span></div></div><div className="brazil-map" aria-label="Cobertura em todos os estados do Brasil">{states.map((state) => <span key={state}>{state}</span>)}</div></section>;
+  return <section className="coverage-section public-section" id="cobertura"><div className="coverage-copy"><div className="section-label">Atendimento online</div><h2>Do seu estado para o Brasil inteiro.</h2><p>Empresas e equipes de todos os cantos podem organizar sua rotina com a mesma experiência simples, segura e inteligente.</p><div className="coverage-metric"><strong>27</strong><span>estados para atendimento online</span></div></div><div className="brazil-map" aria-label="Estados brasileiros">{states.map((state) => <span key={state}>{state}</span>)}</div></section>;
 }
 
-function TestimonialsSection() {
-  const testimonials = [
-    ['Mariana Costa', 'Gestora de operações', '“O Atentai tirou a complexidade da escala. Minha equipe entende o que precisa fazer sem depender de planilhas.”'],
-    ['Rafael Mendes', 'Empreendedor', '“Finalmente consigo acompanhar meus gastos sem abrir cinco aplicativos. O resumo chega no momento certo.”'],
-    ['Camila Oliveira', 'Coordenadora de loja', '“A implantação foi leve e o time aderiu rápido. A clareza do painel fez toda diferença.”'],
+function UseCasesSection({onAuth}) {
+  const cases = [
+    ['Escala 5x2', 'Para gestores e equipes', 'Organize turnos, folgas e cobertura. Revise as pendências antes de publicar.', 'scale'],
+    ['Atentaí no Bolso', 'Para sua rotina financeira', 'Registre gastos, acompanhe o orçamento e veja suas metas em um único lugar.', 'wallet'],
+    ['Atentaí Protege', 'Para você e sua família', 'Organize seus bens e documentos e configure contatos de emergência.', 'protege'],
   ];
-  return <section className="testimonials-section public-section" id="depoimentos"><div className="section-label">Quem usa, recomenda</div><h2>Clareza que aparece na rotina.</h2><div className="testimonials-grid">{testimonials.map(([name, role, quote]) => <article className="testimonial-card" key={name}><div className="testimonial-stars">★★★★★</div><p>{quote}</p><strong>{name}</strong><span>{role}</span></article>)}</div></section>;
+  return <section className="testimonials-section public-section" id="casos-de-uso"><div className="section-label">Escolha por necessidade</div><h2>O que você quer organizar hoje?</h2><div className="testimonials-grid">{cases.map(([name, role, description, plan]) => <article className="testimonial-card" key={name}><strong>{name}</strong><span>{role}</span><p>{description}</p><Button variant="outline" onClick={()=>onAuth('signup',plan)}>Conhecer {name}</Button></article>)}</div></section>;
 }
 
 function PublicSite({ onAuth }) {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div className="public-shell">
-      <header className="public-header"><Brand /><nav className={menuOpen ? 'is-open' : ''} aria-label="Principal" onClick={() => setMenuOpen(false)}><a href="#modulos">Módulos</a><a href="#planos">Planos</a><a href="#depoimentos">Depoimentos</a><a href="#cobertura">Brasil</a></nav><div className="header-actions"><a className="header-login" href="/?auth=login">Entrar</a><button className="menu-toggle" aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Icon name={menuOpen ? 'x' : 'menu'} size={20} /></button></div></header>
+      <header className="public-header"><Brand /><nav className={menuOpen ? 'is-open' : ''} aria-label="Principal" onClick={() => setMenuOpen(false)}><a href="#modulos">Módulos</a><a href="#planos">Planos</a><a href="#casos-de-uso">Para quem é</a><a href="#cobertura">Brasil</a></nav><div className="header-actions"><a className="header-login" href="/?auth=login">Entrar</a><button className="menu-toggle" aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><Icon name={menuOpen ? 'x' : 'menu'} size={20} /></button></div></header>
       <main>
         <section className="public-hero">
           <div className="public-copy">
@@ -161,7 +161,7 @@ function PublicSite({ onAuth }) {
             <p>Planeje escalas 5x2, acompanhe seus gastos e cuide da sua proteção em um só lugar. Conecte o WhatsApp quando o serviço estiver configurado.</p>
             <div className="public-actions">
               <button className="primary-cta" onClick={() => onAuth('signup')}>Criar minha conta <Icon name="arrow" size={18} /></button>
-              <a className="secondary-cta" href="#modulos">Ver demonstração da escala</a>
+              <a className="secondary-cta" href="#modulos">Ver demonstrações dos módulos</a>
             </div>
           </div>
           <div className="public-scale-preview" aria-label="Exemplo ilustrativo de escala 5x2">
@@ -181,18 +181,18 @@ function PublicSite({ onAuth }) {
 
         <Suspense fallback={<section id="modulos" className="public-section" role="status">Carregando demonstrações…</section>}><DemoSection onAuth={onAuth} /></Suspense>
 
-        <section className="public-section public-protege-availability" id="nf-whatsapp" aria-labelledby="nf-soon-title"><div><span className="section-label">Em breve</span><h2 id="nf-soon-title">Emita NF através do WhatsApp</h2><p>Envie uma mensagem no WhatsApp e emita sua NFS-e Nacional em segundos, com envio automático do PDF para o seu cliente — sem abrir portais complexos.</p></div><Button variant="outline" onClick={() => onAuth('signup')}>Criar conta para receber novidade <Icon name="document" size={18} /></Button></section>
+        <section className="public-section public-protege-availability" id="nf-whatsapp" aria-labelledby="nf-soon-title"><div><span className="section-label">Em breve</span><h2 id="nf-soon-title">Emissão fiscal pelo WhatsApp</h2><p>A emissão pelo WhatsApp está em preparação e dependerá da habilitação da integração fiscal.</p></div><Button variant="outline" onClick={() => onAuth('signup')}>Conhecer o Atentaí <Icon name="document" size={18} /></Button></section>
 
         <PublicCommercialPlans onAuth={onAuth} />
 
         <CoverageSection />
-        <TestimonialsSection />
+        <UseCasesSection onAuth={onAuth} />
 
         <section className="trust-strip" id="seguranca"><Icon name="lock" size={20} /><div><strong>Privacidade como base</strong><span>Seus dados pessoais não ficam disponíveis para administradores da empresa.</span></div><Icon name="arrow" size={18} /></section>
 
         <section className="public-section legal-section" id="privacidade"><div className="legal-cta"><div><div className="section-label">Transparência</div><h2>Seus dados e as regras de uso, sem letras miúdas</h2><p>Leia como protegemos suas informações e quais são as condições de uso do Atentai.</p></div><div className="public-actions"><a className="secondary-cta" href="/privacidade">Política de Privacidade</a><a className="secondary-cta" href="/termos">Termos de Uso</a></div></div></section>
       </main>
-      <footer className="public-footer" id="contato"><Brand compact /><span>© 2026 AtentAI</span><a href="/privacidade">Política de Privacidade</a><a href="/termos">Termos de Uso</a><span>contato@atentai.com</span></footer>
+      <footer className="public-footer" id="contato"><Brand compact /><span>© {new Date().getFullYear()} AtentAI</span><a href="/privacidade">Política de Privacidade</a><a href="/termos">Termos de Uso</a><span>contato@atentai.com</span></footer>
     </div>
   );
 }
@@ -372,6 +372,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
   const [sectionTarget, setSectionTarget] = useState(() => window.location.hash.replace(/^#\/?/, '').split('/')[1]);
   const [scaleSidebarSection, setScaleSidebarSection] = useState(sectionTarget);
   const [scaleNavigationRequest, setScaleNavigationRequest] = useState(0);
+  const [commercialDirty,setCommercialDirty]=useState(false);
   useEffect(() => {
     const onHashChange = () => { const next = viewFromHash(); if (next) { setView(next); setSectionTarget(window.location.hash.replace(/^#\/?/, '').split('/')[1]); } };
     window.addEventListener('hashchange', onHashChange);
@@ -447,6 +448,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
 
   const canAccessTax = ['owner', 'admin', 'manager'].includes(activeMembership?.role);
   function handleNav(viewName, section) {
+    if (activeView==='platform-admin' && viewName!=='platform-admin' && commercialDirty && !window.confirm('Você tem alterações comerciais não publicadas. Sair e descartar este rascunho?')) return;
     if (viewName === 'scale') {
       setScaleSidebarSection(section);
       setScaleNavigationRequest((previous) => previous + 1);
@@ -476,7 +478,7 @@ function PrivateDashboard({ session, onSignOut, pendingPlan }) {
 
   if (activeView === 'company-admin' && activeMembership) return <div className="app-shell"><AppSidebar userId={session.user.id} organizationId={activeOrgId} navItems={navItems} view={activeView} section={scaleSidebarSection} canAccessTax={canAccessTax} isOpen={sidebarOpen} onClose={closeSidebar} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content admin-content"><header className="admin-mobile-topbar">{mobileMenu}<strong>{activeView === 'company-admin' ? 'Organização' : 'Plataforma'}</strong></header><ModuleErrorBoundary resetKey={activeView} onGoHome={() => handleNav('home')}><Suspense fallback={<p className="loading-text">Carregando organização…</p>}><CompanyAdminPanel session={session} activeOrg={activeMembership} onSwitchView={() => handleNav('home')} /></Suspense></ModuleErrorBoundary><Suspense fallback={null}><FloatingSupportCopilot activeView={activeView} onNavigate={handleNav} onStartTour={() => { setView('home'); setTourForceOpen(true); }} /></Suspense></main></div>;
 
-  if (activeView === 'platform-admin' && profile?.is_platform_admin) return <div className="app-shell"><AppSidebar userId={session.user.id} organizationId={activeOrgId} navItems={navItems} view={activeView} section={scaleSidebarSection} canAccessTax={canAccessTax} isOpen={sidebarOpen} onClose={closeSidebar} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content admin-content"><header className="admin-mobile-topbar">{mobileMenu}<strong>{activeView === 'company-admin' ? 'Organização' : 'Plataforma'}</strong></header><ModuleErrorBoundary resetKey={activeView} onGoHome={() => handleNav('home')}><Suspense fallback={<p className="loading-text">Carregando plataforma…</p>}><PlatformAdminPanel onSwitchView={() => handleNav('home')} /></Suspense></ModuleErrorBoundary></main></div>;
+  if (activeView === 'platform-admin' && profile?.is_platform_admin) return <div className="app-shell"><AppSidebar userId={session.user.id} organizationId={activeOrgId} navItems={navItems} view={activeView} section={scaleSidebarSection} canAccessTax={canAccessTax} isOpen={sidebarOpen} onClose={closeSidebar} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content admin-content"><header className="admin-mobile-topbar">{mobileMenu}<strong>{activeView === 'company-admin' ? 'Organização' : 'Plataforma'}</strong></header><ModuleErrorBoundary resetKey={activeView} onGoHome={() => handleNav('home')}><Suspense fallback={<p className="loading-text">Carregando plataforma…</p>}><PlatformAdminPanel onCommercialDirtyChange={setCommercialDirty} onSwitchView={() => handleNav('home')} /></Suspense></ModuleErrorBoundary></main></div>;
 
   return <div className="app-shell"><AppSidebar userId={session.user.id} organizationId={activeOrgId} navItems={navItems} view={activeView} section={scaleSidebarSection} canAccessTax={canAccessTax} isOpen={sidebarOpen} onClose={closeSidebar} onNavigate={handleNav} onSignOut={onSignOut} canPublishNews={canPublishNews} /><main className="main-content"><header className="topbar">{mobileMenu}{profile && profile.memberships.length > 1 && <select value={activeOrgId || ''} onChange={(e) => setActiveOrgId(e.target.value)} className="org-selector" aria-label="Selecionar organização"><option value="">Selecione...</option>{profile.memberships.map((m) => <option key={m.company_id} value={m.company_id}>{m.companies?.name || m.company_id}</option>)}</select>}<div data-tour="topbar-search"><WorkspaceSearch items={workspaceAreas(navItems, ['owner', 'admin', 'manager'].includes(activeMembership?.role))} onNavigate={handleNav} /></div><div className="topbar-spacer" /><div data-tour="topbar-radar"><Suspense fallback={null}><ScaleNewsSidebarWidget variant="topbar" canPublish={canPublishNews} /></Suspense></div><Button variant="ghost" data-tour="topbar-profile" className="profile-area personal-profile-trigger" aria-label="Abrir meu perfil" title="Meu perfil" onClick={() => handleNav('profile')}><span className="avatar">{(profile?.display_name || profile?.email || 'AT').slice(0, 2).toUpperCase()}</span><span className="personal-profile-topbar"><strong>{profile?.display_name || 'Minha conta'}</strong><small>{profile?.email || session.user.email}</small></span></Button></header>{!tokenLoading && activeView !== 'protege' && <LowBalanceAlert balance={tokenBalance} onNavigate={handleNav} />}{introModule && <Suspense fallback={null}><AlineOnboardingWizard key={`${session.user.id}-${introModule}-${activeOrgId || 'personal'}`} userId={session.user.id} companyId={activeOrgId || ''} moduleKey={introModule} defaultUserName={profile?.display_name || ''} defaultCompanyName={activeMembership?.companies?.name || ''} autoOpen={!sectionTarget} onNavigate={handleNav} onOpenChange={setOnboardingOpen} /></Suspense>}<ModuleErrorBoundary resetKey={`${activeView}-${activeOrgId}`} onGoHome={() => handleNav('home')}><Suspense fallback={<div className="module-shell py-8"><div className="h-24 animate-pulse rounded-2xl bg-muted/60" /></div>}>{activeView === 'home' && <HomeDashboard key={`${session.user.id}-${activeOrgId}`} profile={profile} userId={session.user.id} activeMembership={activeMembership} onNavigate={handleNav} enabledModuleKeys={enabledModuleKeys} tokenBalance={tokenBalance} tokenLoading={tokenLoading} pendingPlan={pendingPlan} onUsageChange={reloadTokens} onStartTour={() => setTourForceOpen(true)} />}{activeView === 'bolso' && <BolsoModule key={`${session.user.id}-${sectionTarget || 'home'}`} activeOrg={activeMembership} userId={session.user.id} initialSection={sectionTarget} />}{activeView === 'scale' && <ScaleModule key={`${activeOrgId}-${sectionTarget || 'overview'}`} activeOrg={activeMembership} initialSection={sectionTarget} navigationRequest={scaleNavigationRequest} onSectionChange={setScaleSidebarSection} userId={session.user.id} />}{activeView === 'nfse' && <NfseModule key={`${activeOrgId || session.user.id}-${sectionTarget || 'start'}`} companyId={activeOrgId || ''} companyName={activeMembership?.companies?.name || profile?.display_name || 'Minha empresa'} initialSection={sectionTarget} />}{activeView === 'protege' && <ProtegeModule key={`${session.user.id}-${sectionTarget || 'overview'}`} userId={session.user.id} {...(sectionTarget ? { initialSection: sectionTarget } : {})} />}{activeView === 'agents' && <AgentModule activeOrg={activeMembership} />}{activeView === 'support' && <SupportModule activeOrg={activeMembership} />}{activeView === 'profile' && <MinhaContaModule userId={session.user.id} email={session.user.email || profile?.email || ''} activeOrg={activeMembership} onNavigate={handleNav} onSaved={(name) => setProfile((previous) => ({ ...previous, display_name: name }))} onSignOut={onSignOut} />}{activeView === 'subscription' && <SubscriptionModule key={activeOrgId||"personal"} onNavigate={handleNav} activeOrg={activeMembership} />}{activeView === 'tokens' && <TokenBalanceModule onNavigate={handleNav} />}{activeView === 'whatsapp-test' && <WhatsAppTestScreen activeOrg={activeMembership} />}{activeView === 'whatsapp-inbox' && <div style={{ padding: '16px 20px', maxWidth: 1280, margin: '0 auto', width: '100%' }}><PlatformWhatsAppTab onNavigate={handleNav} /></div>}</Suspense></ModuleErrorBoundary><Suspense fallback={null}><AtentaiGuidedTour userId={session.user.id} forceOpen={tourForceOpen} suppressed={onboardingOpen} onClose={() => setTourForceOpen(false)} /><FloatingSupportCopilot activeView={activeView} onNavigate={handleNav} onStartTour={() => setTourForceOpen(true)} /></Suspense></main></div>;
 }

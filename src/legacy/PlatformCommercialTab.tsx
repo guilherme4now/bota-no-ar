@@ -22,7 +22,7 @@ function PriceField({label,cents,onChange}:{label:string;cents:number|null;onCha
       onChange={e=>onChange(e.target.value===''?null:Math.round(e.target.valueAsNumber*100))}/>
   </label>;
 }
-export default function PlatformCommercialTab() {
+export default function PlatformCommercialTab({onDirtyChange}:{onDirtyChange?:(dirty:boolean)=>void} = {}) {
   const read=useServerFn(getAdminCommercialCatalog);
   const save=useServerFn(saveAdminCommercialCatalog);
   const [state,setState]=useState<AdminState|null>(null);
@@ -42,13 +42,22 @@ export default function PlatformCommercialTab() {
   },[read]);
   useEffect(()=>{void load();},[load]);
   const dirty=!!state&&!!draft&&JSON.stringify(state.catalog)!==JSON.stringify(draft);
+  const canPublishInitial=!!state?.writable&&state.revision===0;
+  const hasPendingPublication=dirty||canPublishInitial;
+  useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+  useEffect(()=>{
+    if(!dirty)return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
+    window.addEventListener('beforeunload',warn);
+    return()=>window.removeEventListener('beforeunload',warn);
+  },[dirty]);
   const validation=draft?catalogSchema.safeParse(draft):null;
   const changePlan=(key:string,patch:Partial<CommercialPlan>)=>{setReview(false);setDraft(d=>d?{...d,plans:d.plans.map(p=>p.key===key?{...p,...patch}:p)}:d);};
   const changeCampaign=(id:string,patch:Partial<CommercialCampaign>)=>{setReview(false);setDraft(d=>d?{...d,campaigns:d.campaigns.map(c=>c.id===id?{...c,...patch}:c)}:d);};
   const addCombo=()=>{setReview(false);setDraft(d=>d?{...d,plans:[...d.plans,{key:'combo_'+crypto.randomUUID().replaceAll('-','').slice(0,16),name:'Novo combo',description:'Escolha os módulos incluídos.',modules:['wallet','protege'],monthlyCents:null,annualCents:null,active:false}]}:d);};
   const newCampaign=(coupon:boolean)=>{
     const now=new Date();
-    setReview(false);setDraft(d=>d?{...d,campaigns:[...d.campaigns,{id:crypto.randomUUID(),name:coupon?'Novo cupom':'Nova promoção',plans:d.plans.filter(p=>p.active).map(p=>p.key).slice(0,1),interval:'month',kind:'percentage',value:10,code:coupon?'NOVO_'+crypto.randomUUID().slice(0,8).toUpperCase():null,startsAt:now.toISOString(),endsAt:new Date(now.getTime()+7*86400000).toISOString(),maxUses:null,active:false}]}:d);
+    setReview(false);setDraft(d=>d?{...d,campaigns:[...d.campaigns,{id:crypto.randomUUID(),name:coupon?'Novo cupom':'Nova promoção',plans:[(d.plans.find(p=>p.active)??d.plans[0]!).key],interval:'month',kind:'percentage',value:10,code:coupon?'NOVO_'+crypto.randomUUID().slice(0,8).toUpperCase():null,startsAt:now.toISOString(),endsAt:new Date(now.getTime()+7*86400000).toISOString(),maxUses:null,active:false}]}:d);
   };
   async function publish(){
     if(!draft||!state?.writable||!review||saving||!validation?.success)return;
@@ -72,6 +81,11 @@ export default function PlatformCommercialTab() {
     {!state.checkoutReady&&<div className="rounded-lg border border-border bg-muted/30 p-3 text-sm">Mercado Pago em homologação. Alterar o catálogo não gera pagamentos nem modifica assinaturas existentes.</div>}
     {notice&&<p role="status" className="rounded-lg border border-primary/30 p-3 text-sm">{notice}</p>}
     {error&&<p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" aria-label="Situação comercial">
+      <div className="rounded-lg border border-border p-3"><span className="text-xs text-muted-foreground">Ofertas no rascunho</span><strong className="block text-xl tabular-nums">{draft.plans.filter(p=>p.active).length}</strong></div>
+      <div className="rounded-lg border border-border p-3"><span className="text-xs text-muted-foreground">Campanhas no rascunho</span><strong className="block text-xl tabular-nums">{draft.campaigns.filter(c=>c.active).length}</strong></div>
+      <div className="rounded-lg border border-border p-3"><span className="text-xs text-muted-foreground">Cobranças reais</span><strong className="block text-sm">{state.checkoutReady?'Habilitadas no servidor':'Ainda não habilitadas'}</strong></div>
+    </div>
     <nav aria-label="Áreas da gestão comercial" className="flex flex-wrap gap-2">
       {[['plans','Planos e combos'],['campaigns','Promoções e cupons'],['subscriptions','Assinaturas'],['history','Histórico']].map(([key,label])=><Button key={key} variant={tab===key?'default':'outline'} size="sm" aria-pressed={tab===key} onClick={()=>setTab(key as typeof tab)}>{label}</Button>)}
     </nav>
@@ -124,8 +138,8 @@ export default function PlatformCommercialTab() {
       <div className="flex gap-2"><Button disabled={saving||!state.writable||!validation?.success} onClick={()=>void publish()}>{saving?'Publicando…':'Confirmar publicação'}</Button><Button variant="outline" disabled={saving} onClick={()=>setReview(false)}>Voltar à edição</Button></div>
     </section>}
     <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-background py-3">
-      <span role="status" className="text-xs text-muted-foreground">{dirty?'Alterações ainda não publicadas':'Nenhuma alteração pendente'}</span>
-      <div className="flex gap-2"><Button variant="outline" disabled={!dirty||saving} onClick={()=>{setDraft(structuredClone(state.catalog));setFormKey(k=>k+1);setReview(false);setError('');}}>Descartar alterações</Button><Button disabled={saving||!dirty||!validation?.success||review} onClick={()=>setReview(true)}>Revisar publicação</Button></div>
+      <span role="status" className="text-xs text-muted-foreground">{dirty?'Alterações ainda não publicadas':canPublishInitial?'Catálogo inicial pronto para revisão':'Nenhuma alteração pendente'}</span>
+      <div className="flex gap-2"><Button variant="outline" disabled={!dirty||saving} onClick={()=>{setDraft(structuredClone(state.catalog));setFormKey(k=>k+1);setReview(false);setError('');}}>Descartar alterações</Button><Button disabled={saving||loading||!hasPendingPublication||!validation?.success||review} onClick={()=>setReview(true)}>{canPublishInitial&&!dirty?'Revisar catálogo inicial':'Revisar publicação'}</Button></div>
     </div>
   </section>;
 }

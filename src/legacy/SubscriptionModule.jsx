@@ -7,6 +7,7 @@ import { createAtentaiBillingPortal } from '@/lib/billing/stripe-checkout.functi
 import { createMercadoPagoCheckout } from '@/lib/billing/mercadopago.functions';
 import MercadoPagoOrders, {useMercadoPagoAvailability,useMpRequestId} from './MercadoPagoOrders';
 import { previewCommercialQuote } from '@/lib/billing/commercial-catalog.functions';
+import { availableBillingInterval } from '@/lib/billing/commercial-catalog';
 import { CommercialPrice, useCommercialCatalog } from './CommercialPlans';
 import { getEnterpriseContactUrl, getWhiteLabelContactUrl } from '@/lib/billing/commercial-contact';
 
@@ -269,14 +270,15 @@ function PlansModal({ onClose, activeOrg }) {
   const startCheckout=useServerFn(createMercadoPagoCheckout);
   const payment=useMercadoPagoAvailability();
   const requestId=useMpRequestId();
-  const [interval,setInterval]=useState('month');
+  const [preferredInterval,setInterval]=useState('month');
   const [coupon,setCoupon]=useState('');
   const [quote,setQuote]=useState(null);
   const [busy,setBusy]=useState(null);
   const [notice,setNotice]=useState('');
   const plans=catalog.data?.plans||[];
+  const interval=availableBillingInterval(plans,preferredInterval);
   const visible=plans.filter(p=>interval==='month'?p.monthly:p.annual);
-  const selectedQuote=(p)=>quote?.revision===catalog.data?.revision&&quote.quote.planId===p.key&&quote.quote.interval===interval?quote.quote:null;
+  const selectedQuote=(p)=>quote&&quote.revision===catalog.data?.revision&&quote.quote.planId===p.key&&quote.quote.interval===interval&&quote.couponCode===coupon.trim()?quote.quote:null;
 
   async function applyCoupon(p) {
     setBusy(p.key);setQuote(null);setNotice('');
@@ -313,14 +315,14 @@ function PlansModal({ onClose, activeOrg }) {
       {payment.loading?<p role="status">Consultando pagamentos…</p>:!payment.ready?<p className="rounded-lg border border-border p-3 text-sm">Mercado Pago em homologação. Nenhuma cobrança será iniciada.</p>:<p className="rounded-lg border border-border p-3 text-sm">{payment.mode==='test'?'Teste Mercado Pago: não libera acesso real.':'Pagamento único do período, sem renovação automática. Pix ou cartão conforme disponibilidade no Mercado Pago.'}</p>}
       {catalog.data?.referenceOnly&&<p className="text-xs text-muted-foreground">Valores de referência.</p>}
       {catalog.loading?<p role="status">Carregando ofertas…</p>:catalog.error?<div role="alert"><p>{catalog.error}</p><Button variant="outline" onClick={()=>void catalog.refresh()}>Tentar novamente</Button></div>:<>
-        <div className="flex flex-wrap gap-2 my-3"><Button size="sm" variant={interval==='month'?'default':'outline'} aria-pressed={interval==='month'} onClick={()=>{setInterval('month');setQuote(null);}}>Mensal</Button>{plans.some(p=>p.annual)&&<Button size="sm" variant={interval==='year'?'default':'outline'} aria-pressed={interval==='year'} onClick={()=>{setInterval('year');setQuote(null);}}>Anual</Button>}</div>
-        <label className="block mb-3 text-sm">Tem cupom? <input className="w-full rounded-lg border border-border bg-background px-3 py-2" value={coupon} maxLength={32} placeholder="Código do cupom" onChange={e=>{setCoupon(e.target.value.toUpperCase());setQuote(null);setNotice('');}}/></label>
+        <div className="flex flex-wrap gap-2 my-3"><Button size="sm" variant={interval==='month'?'default':'outline'} aria-pressed={interval==='month'} disabled={busy!==null||!plans.some(p=>p.monthly)} onClick={()=>{setInterval('month');setQuote(null);}}>Mensal</Button>{plans.some(p=>p.annual)&&<Button size="sm" variant={interval==='year'?'default':'outline'} aria-pressed={interval==='year'} disabled={busy!==null} onClick={()=>{setInterval('year');setQuote(null);}}>Anual</Button>}</div>
+        <label className="block mb-3 text-sm">Tem cupom? <input className="w-full rounded-lg border border-border bg-background px-3 py-2" value={coupon} disabled={busy!==null} maxLength={32} placeholder="Código do cupom" onChange={e=>{setCoupon(e.target.value.toUpperCase());setQuote(null);setNotice('');}}/></label>
         {notice&&<p role="status" className="auth-message">{notice}</p>}
         <div className="space-y-3">{visible.map(p=><article key={p.key} className="rounded-xl border border-border bg-card p-3 space-y-2"><strong>{p.name}</strong><p className="text-xs text-muted-foreground">{p.description}</p><CommercialPrice plan={p} interval={interval}/>
           {selectedQuote(p)&&<p className="text-sm font-medium">Com cupom: {formatBRL(selectedQuote(p).priceCents)}/{interval==='month'?'mês':'ano'}</p>}
           <div className="flex flex-wrap gap-2">{coupon.trim()&&<Button size="sm" variant="outline" disabled={busy!==null} onClick={()=>void applyCoupon(p)}>Simular cupom</Button>}
-          {payment.ready&&!catalog.data?.referenceOnly&&<Button size="sm" disabled={busy!==null} onClick={()=>void checkout(p)}>{busy===p.key?'Preparando…':payment.mode==='test'?'Testar Mercado Pago':'Pagar com Mercado Pago'}</Button>}
-          </div></article>)}</div>
+          {payment.ready&&!catalog.data?.referenceOnly&&<Button size="sm" disabled={busy!==null||!!coupon.trim()&&!selectedQuote(p)} onClick={()=>void checkout(p)}>{busy===p.key?'Preparando…':payment.mode==='test'?'Testar Mercado Pago':'Pagar com Mercado Pago'}</Button>}
+          </div>{coupon.trim()&&!selectedQuote(p)&&<p className="text-xs text-muted-foreground">Simule o cupom neste plano antes de pagar.</p>}</article>)}</div>
         {!visible.length&&<p>Nenhuma oferta neste período.</p>}
       </>}
     </section>
