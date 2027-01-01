@@ -21,6 +21,17 @@ describe('WhatsApp fiscal diagnostic (read-only, no emission)', () => {
     expect(probe).toHaveBeenCalledWith('restricted');
     expect(detectNfseWhatsappIntent('quero testar a escala')).toBe('none');
   });
+  it('simulates a WhatsApp fiscal message without accessing company data, signing or issuing', async () => {
+    const from = vi.fn(() => { throw new Error('must not access database'); });
+    const result = await tryHandleNfseWhatsAppMessage({ from }, 'tenant-a', 'Simular nota de R$ 150 para Cliente Exemplo por limpeza residencial');
+    expect(result).toMatchObject({handled:true,intent:'simulation',readyToConfirm:false});
+    expect(result.reply).toContain('SEM VALOR FISCAL');
+    expect(result.reply).toContain('071002');
+    expect(result.reply).toContain('Nenhuma nota foi emitida');
+    expect(from).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
+    expect(detectNfseWhatsappIntent('simular escala')).toBe('none');
+  });
   it('reports invalid token rather than claiming readiness', async () => {
     const from = vi.fn().mockReturnValue({ select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({data: null,error: null}) });
     probe.mockResolvedValue({status:'unauthorized'});

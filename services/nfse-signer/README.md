@@ -73,3 +73,24 @@ O piloto usa o fluxo legado de reserva atômica e o XSD 1.02 para documentos e
 eventos de cancelamento. Não envia mensagens pelo WhatsApp nem habilita cobrança,
 produção ou emissão automática. Para produção, é obrigatória uma homologação
 separada do endpoint e das regras tributárias aplicáveis.
+
+
+### Diagnóstico sem CNPJ ou certificado
+
+No Atentaí Fácil, abra **Configuração fiscal → Verificar conexão** como gestor
+de uma organização. O endpoint autenticado GET
+`/api/public/fn/nfse-api/diagnostic?company_id=<uuid>` verifica separadamente:
+
+- A comunicação autenticada do backend com `/ready` no assinador.
+- A presença da chave do cofre (sem revelar, ler ou alterar seu valor).
+- A leitura da configuração fiscal e do histórico no banco.
+- O ambiente restrito e o status do cadastro, sem transmitir XML ou A1.
+
+A simulação na interface funciona sem organização fiscal, CNPJ ou A1.
+O histórico de testes existe somente durante a sessão do módulo. As prévias usam
+identificadores TESTE-xxx e não são inseridas em `nfse_invoices`. É possível repetir
+o fluxo após limpar os testes. No WhatsApp de uma organização conectada,
+um gestor pode escrever: `Simular nota de R$ 150 para Cliente Exemplo por limpeza residencial`.
+O assistente responde de forma determinística, sem invocar a IA nem emitir, agendar
+ou transmitir uma nota. A confirmação e o cancelamento simulados são feitos no painel.
+O diagnóstico e a simulação não comprovam homologação fiscal nem ativam o piloto.

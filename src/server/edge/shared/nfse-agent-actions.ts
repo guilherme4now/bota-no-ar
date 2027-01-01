@@ -1,6 +1,7 @@
 // Server-side WhatsApp Fiscal Assistant (plain-text responses, full audit, scheduling & safe cancellation).
 import { Deno } from '../_shim';
 import { probeSigner } from './nfse-signer-client';
+import { newSimulation, simulationReducer } from '../../../lib/nfse-simulation';
 import {
   formatAuditSummaryPlainText,
   parseScheduledDateFromMessage,
@@ -17,7 +18,7 @@ import {
   type SavedNfseClient,
 } from '../../../lib/nfse-whatsapp-parser';
 
-export type NfseWhatsappIntent = 'issue' | 'schedule' | 'cancel' | 'history' | 'ibs_cbs' | 'diagnostic' | 'none';
+export type NfseWhatsappIntent = 'issue' | 'schedule' | 'cancel' | 'history' | 'ibs_cbs' | 'diagnostic' | 'simulation' | 'none';
 
 const SCHEDULE_RE = /\b(agend[ae]|program[ae]|todo\s+dia\s+\d{1,2}|me\s+lembr[ae]\s+de\s+emitir|joga\s+pra|semana\s+que\s+vem|amanh[aã])\b/i;
 const CANCEL_RE = /\b(cancel[ae]|n[aã]o\s+quero\s+mais\s+emitir|estorn[ae])\b.*\b(nota|nf|nfse|agendamento)\b|\b(nota|nf|nfse|agendamento)\b.*\b(cancel[ae])\b/i;
@@ -26,6 +27,7 @@ const IBS_CBS_RE = /\b(ibs|cbs|reforma\s+tribut[aá]ria)\b/i;
 const ISSUE_RE = /\b(emit(?:ir|[aei])|faz(?:er)?\s+a?\s*nota|gerar\s+(?:a\s+)?(?:nf|nfse|nota)|nota\s+fiscal\s+de|nota\s+de)\b/i;
 
 export function detectNfseWhatsappIntent(message: string): NfseWhatsappIntent {
+  if (/^\s*simul(?:ar|a[çc][aã]o)\s+(?:(?:uma|a)\s+)?(?:nota|nfse|nf)\b/i.test(message)) return 'simulation';
   if (/^\s*(?:teste|diagn[oó]stico)\s+fiscal[.!]?\s*$/i.test(message)) return 'diagnostic';
   if (CANCEL_RE.test(message)) return 'cancel';
   if (IBS_CBS_RE.test(message)) return 'ibs_cbs';
@@ -87,6 +89,21 @@ export function buildNfseWhatsappDraftReply(
   if (/^\s*confirmar\s+(?:nf|nfse|nota)\s*$/i.test(message)) {
     return { handled: true, intent: 'issue', readyToConfirm: false,
       plainText: 'Nenhuma nota foi emitida. A confirmação pelo WhatsApp ainda não está habilitada; abra o painel Atentaí Fiscal para revisar e emitir.' };
+  }
+  if (intent === 'simulation') {
+    const state = simulationReducer(newSimulation(), { type: 'message', text: message });
+    const draft = state.pending;
+    const plainText = draft ? [
+      'SIMULAÇÃO — SEM VALOR FISCAL',
+      'Valor de teste: ' + formatCentsBRL(draft.valueCents!),
+      'Serviço: ' + draft.description,
+      'Código sugerido para conferência: ' + draft.suggestedService.code,
+      'Para confirmar, cancelar ou revisar a prévia, acesse o simulador no painel Atentaí Fácil.',
+      'Nenhuma nota foi emitida ou registrada. Não use dados pessoais reais no teste.'
+    ].join('\n') : ['SIMULAÇÃO — SEM VALOR FISCAL', state.messages.at(-1)?.text || 'Envie um exemplo de serviço.',
+      'Exemplo: Simular nota de R$ 150 para Cliente Exemplo por limpeza residencial.',
+      'Nenhuma nota foi emitida ou registrada.'].join('\n');
+    return { handled: true, intent, readyToConfirm: false, plainText };
   }
   if (intent === 'diagnostic') return {
     handled: true, intent, readyToConfirm: false,
@@ -263,6 +280,10 @@ export async function tryHandleNfseWhatsAppMessage(
     return { handled: false };
   }
   try {
+    if (detectNfseWhatsappIntent(text) === 'simulation') {
+      const draft = buildNfseWhatsappDraftReply(text);
+      return { handled: true, intent: 'simulation', readyToConfirm: false, reply: draft.plainText };
+    }
     if (detectNfseWhatsappIntent(text) === 'diagnostic') {
       const { data: cfg, error } = await adminClient.from('nfse_company_configs')
         .select('environment,cert_cnpj,cert_valid_until,cnpj').eq('company_id', companyId).maybeSingle();

@@ -20,7 +20,7 @@ import { evaluateIbsCbsCompliance, runFiscalAudit } from '../../../lib/nfse-fisc
 import { validateCpfOrCnpj } from '../../../lib/nfse-whatsapp-parser';
 import { certificateMatches, confirmedCancellation, confirmedInvoice, fiscalLayoutBlocked, fiscalOk, invoiceResponseStatus, isAccessKey, isDpsId, validCompetence, type FiscalGovResponse } from '../../../lib/nfse-safety';
 import { decryptCertificateBundle, encryptCertificateBundle } from '../../../lib/nfse-crypto';
-import { callSigner, getSignerConfig, probeSigner } from '../shared/nfse-signer-client';
+import { callSigner, getSignerConfig, probeSigner, probeSignerConnection, fiscalVaultConfigured } from '../shared/nfse-signer-client';
 
 function pilotAllowed(companyId: string, cfg: { environment: string; cnpj: string } | null | undefined) {
   return cfg?.environment === 'restricted' &&
@@ -94,6 +94,34 @@ export async function handler(req: Request): Promise<Response> {
   const url = new URL(req.url);
 
   try {
+    // Read-only integration diagnostic, separate from loading fiscal data.
+    // No certificate, document, company CNPJ or invoice is sent to the signer.
+    if (req.method === 'GET' && subpath === '/diagnostic') {
+      const { company_id } = companyQuerySchema.parse(Object.fromEntries(url.searchParams));
+      const auth = await authenticateManager(req, company_id);
+      if (auth instanceof Response) return auth;
+      const [cfg, history, connection] = await Promise.allSettled([
+        auth.client.from('nfse_company_configs').select('environment,cnpj').eq('company_id', company_id).maybeSingle(),
+        auth.client.from('nfse_invoices').select('id').eq('company_id', company_id).limit(1),
+        probeSignerConnection('restricted'),
+      ]);
+      const configOk = cfg.status === 'fulfilled' && !cfg.value.error;
+      const historyOk = history.status === 'fulfilled' && !history.value.error;
+      const signer = connection.status === 'fulfilled' ? connection.value : { status: 'unavailable' as const };
+      const environment = configOk && cfg.status === 'fulfilled' ? cfg.value.data?.environment : null;
+      return Response.json({
+        signer_status: signer.status,
+        signer_scope: 'scope' in signer ? signer.scope ?? null : null,
+        vault_configured: fiscalVaultConfigured(),
+        config_readable: configOk,
+        history_readable: historyOk,
+        company_configured: Boolean(configOk && cfg.status === 'fulfilled' && cfg.value.data?.cnpj),
+        environment_compatible: environment !== 'production' && signer.status === 'verified' && signer.scope === 'restricted',
+        checked_at: new Date().toISOString(),
+        fiscal_submission: false,
+      }, { headers: { 'cache-control': 'no-store' } });
+    }
+
     // 1. GET /config?company_id=...
     if (req.method === 'GET' && subpath === '/config') {
       const { company_id } = companyQuerySchema.parse(Object.fromEntries(url.searchParams));

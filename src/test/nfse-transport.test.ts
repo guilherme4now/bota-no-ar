@@ -3,9 +3,9 @@ import { encryptCertificateBundle } from '../lib/nfse-crypto';
 const company_id = '11111111-1111-4111-8111-111111111111';
 const key = '1'.repeat(50);
 const master = 'a'.repeat(64);
-const state = vi.hoisted(() => ({ rows: [] as Record<string, any>[], config: {} as Record<string, any>, next: 0, calls: 0, allowed: true, fail: false, readyStatus: 200, scope: 'restricted', pilotCompany: '', pilotCnpj: '', ready102: false, reply102: true }));
+const state = vi.hoisted(() => ({ rows: [] as Record<string, any>[], config: {} as Record<string, any>, next: 0, calls: 0, allowed: true, fail: false, readyStatus: 200, scope: 'restricted', pilotCompany: '', pilotCnpj: '', ready102: false, reply102: true, configFail: false, historyFail: false, vaultKey: 'a'.repeat(64) }));
 vi.mock('../server/edge/_shim', () => ({
-  Deno: { env: { get: (k: string) => ({SUPABASE_URL:'https://test.invalid', SUPABASE_ANON_KEY:'test', NFSE_SIGNER_URL:'https://signer.invalid', NFSE_SIGNER_TOKEN:'test', NFSE_CERT_ENCRYPTION_KEY:'a'.repeat(64), NFSE_102_PILOT_COMPANY_ID:state.pilotCompany, NFSE_102_PILOT_CNPJ:state.pilotCnpj} as Record<string,string>)[k] }},
+  Deno: { env: { get: (k: string) => ({SUPABASE_URL:'https://test.invalid', SUPABASE_ANON_KEY:'test', NFSE_SIGNER_URL:'https://signer.invalid', NFSE_SIGNER_TOKEN:'test', NFSE_CERT_ENCRYPTION_KEY:state.vaultKey, NFSE_102_PILOT_COMPANY_ID:state.pilotCompany, NFSE_102_PILOT_CNPJ:state.pilotCnpj} as Record<string,string>)[k] }},
   createClient: () => ({
     auth: { getUser: async () => ({ data: { user: { id: 'user' } } }) },
     rpc: async (fn: string) => ({ data: fn === 'has_company_access' ? state.allowed : ++state.next }),
@@ -20,7 +20,8 @@ vi.mock('../server/edge/_shim', () => ({
         limit: async () => execute(true),
       };
       function execute(multiple: boolean) {
-        if (table === 'nfse_company_configs') return { data: state.config, error: null };
+        if (table === 'nfse_company_configs') return { data: state.configFail ? null : state.config, error: state.configFail ? {message:'internal secret database message'} : null };
+        if (state.historyFail) return {data:null,error:{message:'private database error'}};
         if (operation === 'insert') {
           if (state.rows.some(r => r['company_id']===payload['company_id'] && r['idempotency_key']===payload['idempotency_key'])) return { data:null, error:{code:'23505'} };
           const row = { id: '22222222-2222-4222-8222-222222222222', ...payload }; state.rows.push(row); return {data:row,error:null};
@@ -38,7 +39,7 @@ const request = (idempotency_key: string, path = '/invoices', extra: Record<stri
 describe('NFS-e API with mocked DB and signer (no fiscal network)', () => {
   beforeEach(() => {
     vi.useFakeTimers({toFake:['Date']}); vi.setSystemTime(new Date('2026-12-30T12:00:00Z'));
-    state.rows=[]; state.next=0; state.calls=0; state.allowed=true; state.fail=false; state.readyStatus=200; state.scope='restricted'; state.pilotCompany=''; state.pilotCnpj=''; state.ready102=false; state.reply102=true;
+    state.rows=[]; state.next=0; state.calls=0; state.allowed=true; state.fail=false; state.readyStatus=200; state.scope='restricted'; state.pilotCompany=''; state.pilotCnpj=''; state.ready102=false; state.reply102=true; state.configFail=false; state.historyFail=false; state.vaultKey='a'.repeat(64);
     state.config={company_id,cnpj:'11222333000181',cert_cnpj:'11222333000181',cert_valid_until:'2027-06-01',environment:'restricted',city_code:'3550308',simples_option:'3',dps_series:'1',encrypted_cert_bundle:encryptCertificateBundle({pfxB64:'test',passphrase:'test'},company_id,master)};
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
       if (input.endsWith('/ready')) {
@@ -83,6 +84,22 @@ describe('NFS-e API with mocked DB and signer (no fiscal network)', () => {
     expect(await (await config()).json()).toMatchObject({signer_ready:false,signer_status:'scope_mismatch'});
     expect((await handler(request('operation-a'))).status).toBe(503);
     expect(state.rows).toHaveLength(0); expect(state.calls).toBe(0);
+  });
+  it('diagnoses HTTPS separately from fiscal tables and vault without disclosing secrets or submitting data', async () => {
+    const check = (bearer = true) => handler(new Request('https://app.invalid/nfse-api/diagnostic?company_id='+company_id,
+      {headers:bearer ? {authorization:'Bearer test'} : {}}));
+    state.configFail=true; state.historyFail=true; state.vaultKey='';
+    const res = await check(); expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({signer_status:'verified',signer_scope:'restricted',vault_configured:false,config_readable:false,
+      history_readable:false,company_configured:false,fiscal_submission:false});
+    expect(JSON.stringify(body)).not.toContain('internal secret');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(state.calls).toBe(0); expect(state.rows).toHaveLength(0); expect(state.next).toBe(0);
+    expect((await check(false)).status).toBe(401);
+    state.allowed=false; expect((await check()).status).toBe(403);
+    state.allowed=true; state.readyStatus=401;
+    expect(await (await check()).json()).toMatchObject({signer_status:'unauthorized'});
   });
   it('checks the encrypted saved A1 without fiscal transmission or mutation, even in 2027', async () => {
     const check = () => handler(new Request('https://app.invalid/nfse-api/certificate/check', {method:'POST', headers:{authorization:'Bearer test','content-type':'application/json'}, body:JSON.stringify({company_id})}));

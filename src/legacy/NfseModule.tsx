@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   FileText,
   ShieldCheck,
@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   Upload,
   MessageCircle,
-  Send,
   Sparkles,
   Copy,
   Check,
@@ -26,10 +25,8 @@ import {
   formatCentsBRL,
   formatCpfCnpj,
   onlyDigits,
-  parseNfseWhatsappMessage,
   suggestServiceFromDescription,
   validateCpfOrCnpj,
-  type ParsedNfseMessage,
 } from '@/lib/nfse-whatsapp-parser';
 import { runFiscalAudit } from '@/lib/nfse-fiscal-audit';
 import { brasiliaDate } from '@/lib/nfse-dps';
@@ -45,6 +42,9 @@ export interface NfseModuleProps {
 
 import { ModuleNavigation } from './ModuleNavigation';
 import { NfseEasyStart } from './NfseEasyStart';
+import { NfseConnectionDiagnostic } from './NfseConnectionDiagnostic';
+import { NfseSimulation } from './NfseSimulation';
+import { newSimulation, simulationReducer } from '@/lib/nfse-simulation';
 
 type NfseTab = 'start' | 'issue' | 'invoices' | 'config' | 'simulation';
 
@@ -137,19 +137,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   // Saved recurring clients (local per company)
   const [savedTakers, setSavedTakers] = useState<SavedTaker[]>(() => readSavedTakers(companyId));
 
-  // WhatsApp simulation state (uses the real natural-language parser — no need to speak CNPJ)
-  const [simInput, setSimInput] = useState(
-    'Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva',
-  );
-  const [simPending, setSimPending] = useState<ParsedNfseMessage | null>(null);
-  const [simMessages, setSimMessages] = useState<Array<{ id: number; sender: 'user' | 'agent'; text: string }>>([
-    {
-      id: 1,
-      sender: 'agent',
-      text: 'Olá! Mande uma mensagem natural como no WhatsApp — não precisa falar o CNPJ do cliente. Só informe o nome, valor e serviço que eu busco no cadastro automaticamente e peço sua confirmação.',
-    },
-  ]);
-  const [simInvoices, setSimInvoices] = useState<Array<Pick<NfseInvoiceRow, 'id' | 'nfse_number' | 'dps_number' | 'value_cents' | 'taker_name' | 'service_code' | 'description'>>>([]);
+  const [simulation, dispatchSimulation] = useReducer(simulationReducer, undefined, newSimulation);
 
   // Fiscal config form state
   const [cfgForm, setCfgForm] = useState({
@@ -159,7 +147,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     municipal_subscription: '',
     simples_option: '3' as '2' | '3',
     simples_apuration: '1' as '1' | '2' | '3',
-    simples_total_tax_percent: '6.00',
+    simples_total_tax_percent: '',
     dps_series: '1',
     default_service_code: '010701',
     default_nbs_code: '',
@@ -207,19 +195,19 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       ]);
       const cfgBody = await cfgRes.json().catch(() => ({}));
       const invBody = await invRes.json().catch(() => ({}));
-      if (!cfgRes.ok || !invRes.ok) {
-        setBackendReady(false);
+      // Do not erase the connection result if history loading fails.
+      setBackendReady(cfgRes.ok && invRes.ok);
+      if (!cfgRes.ok) {
+        setConfig(null); setInvoices(invRes.ok ? (invBody.data ?? []) : []);
         return;
       }
-
-      setBackendReady(true);
       setSignerReady(cfgBody.signer_ready === true);
       setPilotCompany(cfgBody.restricted_issue_102 === true ? companyId : null);
       setSignerStatus(typeof cfgBody.signer_status === 'string' ? cfgBody.signer_status : 'unknown');
       setSignerScope(cfgBody.signer_scope === 'restricted' || cfgBody.signer_scope === 'mixed' ? cfgBody.signer_scope : null);
       const c = (cfgBody.data ?? null) as NfseConfigRow | null;
       setConfig(c);
-      setInvoices((invBody.data ?? []) as NfseInvoiceRow[]);
+      setInvoices(invRes.ok ? (invBody.data ?? []) as NfseInvoiceRow[] : []);
       if (c) {
         setCfgForm({
           environment: c.environment,
@@ -330,94 +318,21 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     setNotice('Dados da nota copiados para o formulário. Revise e clique em Emitir.');
   }
 
-  function handleSimSubmit(rawText?: string) {
-    const text = (rawText ?? simInput).trim();
-    if (!text) return;
-    const directory = savedTakers.map((t) => ({ name: t.name, taxId: t.tax_id, email: t.email, phone: t.phone }));
-    const parsed = parseNfseWhatsappMessage(text, config?.default_service_code || cfgForm.default_service_code, directory);
-
-    if (!parsed.readyToConfirm) {
-      setSimPending(null);
-      setSimMessages((prev) => [
-        ...prev,
-        { id: prev.length + 1, sender: 'user', text },
-        {
-          id: prev.length + 2,
-          sender: 'agent',
-          text: `Quase lá! Só faltou informar: ${parsed.missingFields.join('; ')}.`,
-        },
-      ]);
-    } else {
-      setSimPending(parsed);
-      const clientNote = parsed.matchedFromDirectory
-        ? `${parsed.takerName} (encontrado no seu cadastro)`
-        : parsed.takerName || 'Sem identificação';
-      setSimMessages((prev) => [
-        ...prev,
-        { id: prev.length + 1, sender: 'user', text },
-        {
-          id: prev.length + 2,
-          sender: 'agent',
-          text: `Entendi! Conferir NFS-e: ${formatCentsBRL(parsed.valueCents!)} · Cliente: ${clientNote} · Serviço ${parsed.suggestedService.code} (${parsed.suggestedService.label}) · "${parsed.description}". Clique em Confirmar para emitir na simulação.`,
-        },
-      ]);
-    }
-    if (rawText === undefined) setSimInput('');
-  }
-
-  function confirmSimIssue() {
-    if (!simPending?.readyToConfirm || !simPending.valueCents) return;
-    const num = 202600042 + simInvoices.length;
-    const created = {
-      id: `sim-${Date.now()}`,
-      dps_number: num,
-      nfse_number: String(num),
-      service_code: simPending.suggestedService.code,
-      description: simPending.description || 'Serviço prestado',
-      value_cents: simPending.valueCents,
-      taker_name: simPending.takerName || 'Cliente da Simulação',
-    };
-    setSimInvoices((prev) => [created, ...prev]);
-    setSimMessages((prev) => [
-      ...prev,
-      { id: prev.length + 1, sender: 'user', text: 'Confirmar e emitir' },
-      {
-        id: prev.length + 2,
-        sender: 'agent',
-        text: `[SIMULAÇÃO — SEM VALOR FISCAL] Prévia #${num} concluída, valor ${formatCentsBRL(created.value_cents)}. Nenhuma nota fiscal foi emitida. Você pode compartilhar apenas esta prévia de teste.`,
-      },
-    ]);
-    setSimPending(null);
-  }
-
-  function transferSimToRealForm(parsed: ParsedNfseMessage) {
-    setServiceCodeManual(false);
-    setIssueForm((prev) => ({
-      ...prev,
-      service_code: parsed.suggestedService.code,
-      description: parsed.description || '',
-      value_brl: parsed.valueCents ? (parsed.valueCents / 100).toFixed(2).replace('.', ',') : '',
-      taker_tax_id: '',
-      taker_name: '',
-      taker_email: '',
-    }));
-    setTab('issue');
-    setNotice('Prévia copiada. Preencha os dados reais do cliente antes de emitir.');
-  }
-
   async function saveConfig(e: React.FormEvent) {
     e.preventDefault();
+    if (!companyId) { setError('Selecione uma organização para salvar dados fiscais.'); return; }
     if (!cfgCnpjCheck?.valid || cfgCnpjCheck.type !== 'cnpj') {
       setError('Informe um CNPJ numérico válido. Para CNPJ alfanumérico ou técnico, consulte a área Começar.');
       return;
     }
+    if (cfgForm.simples_option === '3' && !cfgForm.simples_total_tax_percent.trim()) { setError('Informe a alíquota conferida pelo responsável fiscal.'); return; }
     setBusy(true);
     setError('');
     setNotice('');
     try {
       const res = await nfseApiFetch('/config', {
         method: 'POST',
-        body: JSON.stringify({ company_id: companyId, ...cfgForm }),
+        body: JSON.stringify({ company_id: companyId, ...cfgForm, simples_total_tax_percent: cfgForm.simples_option === '2' ? '0' : cfgForm.simples_total_tax_percent.replace(',', '.') }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || 'Erro ao salvar configuração fiscal.');
@@ -620,7 +535,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     }
   }
 
-  if (loading && tab !== 'start') {
+  if (loading && tab !== 'start' && tab !== 'simulation') {
     return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando Atentaí Fiscal…</p>;
   }
 
@@ -674,22 +589,22 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         <div>
           <span className="text-xs uppercase tracking-wide text-muted-foreground">{companyName}</span>
           <h2 className="text-xl font-semibold flex flex-wrap items-center gap-2">
-            Atentaí Fiscal
+            Atentaí Fácil
           </h2>
         </div>
       </header>
       <ModuleNavigation label="NFSe" value={tab} onSelect={key => setTab(key as NfseTab)} items={[
         { key: 'start', label: 'Começar', icon: ShieldCheck },
+        { key: 'simulation', label: 'Simulação WhatsApp', icon: MessageCircle },
         { key: 'issue', label: 'Emitir nota', icon: FileText },
         { key: 'invoices', label: 'Notas emitidas', icon: CheckCircle2 },
         { key: 'config', label: 'Configuração fiscal', icon: Settings },
-        { key: 'simulation', label: 'Simulação WhatsApp', icon: MessageCircle },
       ]} />
 
       {tab === 'start' && <NfseEasyStart companyConfigured={Boolean(config?.has_certificate)} backendReady={!loading && backendReady} hasCompany={Boolean(companyId)} onConfigure={() => setTab('config')} onIssue={() => setTab('issue')} onSimulation={() => setTab('simulation')} />}
 
       {/* Checklist de prontidão em 3 passos */}
-      {tab !== 'start' && <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+      {tab !== 'start' && tab !== 'simulation' && <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
         <button
           type="button"
           onClick={() => setTab('config')}
@@ -755,11 +670,11 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         </button>
       </div>}
 
-      {!backendReady && tab !== 'start' && (
+      {!backendReady && tab !== 'start' && tab !== 'simulation' && (
         <div role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2.5">
           <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
           <div>
-            <strong>Modo demonstração ativo:</strong> teste a <strong>Simulação WhatsApp</strong> com extração inteligente de valor, CNPJ e código de serviço. Para emitir notas com valor fiscal real, ative as tabelas e Secrets no Lovable Cloud.
+            <strong>Dados fiscais não disponíveis.</strong> {companyId ? "Verifique a conexão e as permissões em Configuração fiscal." : "Selecione uma organização para configurar a emissão."} Você pode testar a simulação sem CNPJ ou A1.
           </div>
         </div>
       )}
@@ -777,142 +692,13 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         </div>
       )}
 
-      {tab === 'simulation' && (
-        <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4">
-          <div className="rounded-xl border border-border bg-card p-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
-              <strong className="text-sm flex items-center gap-1.5">
-                <MessageCircle className="h-4 w-4 text-primary" /> Simulador: Emita NF através do WhatsApp
-              </strong>
-              <span className="text-[11px] text-muted-foreground">Simulação · sem valor fiscal</span>
-            </div>
-
-            <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1" role="log" aria-live="polite">
-              {simMessages.map((m) => (
-                <div
-                  key={m.id}
-                  className={
-                    m.sender === 'user'
-                      ? 'ml-auto max-w-[85%] rounded-xl bg-primary text-primary-foreground px-3 py-2 text-xs'
-                      : 'mr-auto max-w-[92%] rounded-xl bg-muted text-foreground px-3 py-2 text-xs'
-                  }
-                >
-                  {m.text}
-                </div>
-              ))}
-            </div>
-
-            {simPending && (
-              <div className="rounded-xl border border-primary/40 bg-primary/5 p-3 text-xs space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <strong className="text-foreground">Confirmação antes de emitir</strong>
-                  <span className="font-semibold text-primary">{formatCentsBRL(simPending.valueCents!)}</span>
-                </div>
-                <p className="text-muted-foreground m-0">
-                  Tomador: <strong>{simPending.takerName || 'Não informado'}</strong>
-                  {simPending.takerTaxId ? ` · ${formatCpfCnpj(simPending.takerTaxId)}` : ''} · Serviço:{' '}
-                  <strong>{simPending.suggestedService.code}</strong> ({simPending.suggestedService.label})
-                </p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <Button type="button" size="sm" onClick={confirmSimIssue}>
-                    <Check className="h-3.5 w-3.5 mr-1" /> Confirmar e emitir (simulação)
-                  </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => transferSimToRealForm(simPending)}>
-                    Abrir no formulário
-                  </Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setSimPending(null)}>
-                    Cancelar
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                'Emitir NF de R$ 450,00 para Clínica Central por manutenção preventiva',
-                'Emitir NF de R$ 1.200,00 para Padaria Sol por consultoria empresarial mensal',
-                'Nota de 890 reais para Tech Ltda por suporte técnico de TI',
-              ].map((sample) => (
-                <button
-                  key={sample}
-                  type="button"
-                  onClick={() => handleSimSubmit(sample)}
-                  className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground hover:border-primary hover:text-foreground transition truncate max-w-full"
-                >
-                  {sample.slice(0, 48)}…
-                </button>
-              ))}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSimSubmit();
-              }}
-              className="flex gap-2 pt-2 border-t border-border"
-            >
-              <input
-                className="flex-1 min-w-0 text-xs"
-                aria-label="Mensagem de simulação de NFS-e"
-                placeholder="Ex.: Emitir NF de R$ 320,00 para João Silva por consultoria"
-                value={simInput}
-                onChange={(e) => setSimInput(e.target.value)}
-              />
-              <Button type="submit" size="sm">
-                <Send className="h-3.5 w-3.5 mr-1" /> Enviar
-              </Button>
-            </form>
-          </div>
-
-          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <strong className="text-sm block">Prévias sem valor fiscal ({simInvoices.length})</strong>
-            {simInvoices.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                Envie uma mensagem e confirme para visualizar a prévia de teste. Nenhuma nota fiscal será emitida.
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                {simInvoices.map((inv) => (
-                  <div key={inv.id} className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <strong>Prévia #{inv.nfse_number}</strong>
-                      <span className="rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-medium">
-                        Sem valor fiscal
-                      </span>
-                    </div>
-                    <p className="text-muted-foreground m-0">
-                      <strong>{formatCentsBRL(inv.value_cents)}</strong> · {inv.taker_name} · cód. {inv.service_code}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground m-0 line-clamp-2">{inv.description}</p>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      <a
-                        href={buildClientWhatsappShareUrl({
-                          companyName,
-                          nfseNumber: inv.nfse_number || String(inv.dps_number),
-                          valueCents: inv.value_cents,
-                          takerName: inv.taker_name || undefined,
-                          environment: 'simulation',
-                        })}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium hover:border-primary no-underline text-foreground"
-                      >
-                        <Share2 className="h-3 w-3 text-primary" /> Compartilhar prévia de teste
-                      </a>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {tab === 'simulation' && <NfseSimulation state={simulation} dispatch={dispatchSimulation} />}
 
       {tab === 'issue' && (
         <form onSubmit={(e) => void issueInvoice(e)} className="rounded-xl border border-border bg-card p-5 space-y-4">
           {!readyToIssue && (
             <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
-              Complete os dados fiscais e envie o certificado digital A1 na aba <strong>Fiscal &amp; A1</strong> antes de emitir notas reais.
+              Para emitir, configure os dados fiscais e o A1 em <strong>Configuração fiscal</strong>. Se ainda não tem CNPJ ou A1, experimente a simulação.
             </p>
           )}
 
@@ -940,7 +726,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               <input
                 required
                 placeholder="450,00"
-                className="w-full mt-1"
+                className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                 value={issueForm.value_brl}
                 onChange={(e) => setIssueForm({ ...issueForm, value_brl: e.target.value })}
               />
@@ -983,7 +769,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               <input
                 type="date"
                 required
-                className="w-full mt-1"
+                className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                 value={issueForm.competence}
                 onChange={(e) => setIssueForm({ ...issueForm, competence: e.target.value })}
               />
@@ -1011,7 +797,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 )}
               </span>
               <input
-                className="w-full mt-1"
+                className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                 placeholder="Somente números"
                 value={issueForm.taker_tax_id}
                 maxLength={30}
@@ -1021,7 +807,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
             <label className="text-xs font-medium">
               Nome / Razão Social do Tomador
               <input
-                className="w-full mt-1"
+                className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                 required={Boolean(issueForm.taker_tax_id)}
                 value={issueForm.taker_name}
                 onChange={(e) => setIssueForm({ ...issueForm, taker_name: e.target.value })}
@@ -1031,7 +817,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               E-mail do Tomador (opcional)
               <input
                 type="email"
-                className="w-full mt-1"
+                className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                 value={issueForm.taker_email}
                 onChange={(e) => setIssueForm({ ...issueForm, taker_email: e.target.value })}
               />
@@ -1256,17 +1042,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
       {tab === 'config' && (
         <div className="space-y-5">
-          <section className="rounded-xl border border-border bg-card p-5 space-y-3" aria-label="Conexão fiscal">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold">Conexão fiscal</h3>
-                <p role="status" className={cn('text-sm', signerReady ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground')}>{signerMessage}</p>
-              </div>
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void loadAll()}>Verificar conexão</Button>
-            </div>
-            <p className="text-xs text-muted-foreground">Este teste verifica o acesso ao assinador, sem enviar nota ou certificado. A emissão de 2027 permanece bloqueada até a homologação do leiaute 1.02 e IBS/CBS.</p>
-            <a className="text-xs underline" href={NATIONAL_NFSE_PORTAL_URL} target="_blank" rel="noopener noreferrer">Acessar emissor oficial</a>
-          </section>
+          <NfseConnectionDiagnostic key={companyId} companyId={companyId} onSimulation={() => setTab('simulation')} />
           <form onSubmit={(e) => void saveConfig(e)} className="rounded-xl border border-border bg-card p-5 space-y-4">
             <h3 className="text-sm font-semibold">1. Dados Fiscais da Empresa</h3>
             <p className="text-xs text-muted-foreground">Configuração do emissor integrado para MEI e ME/EPP do Simples com CNPJ numérico. Para CPF, CNPJ técnico ou alfanumérico, consulte a área Começar.</p>
@@ -1293,7 +1069,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 </span>
                 <input
                   required
-                  className="w-full mt-1"
+                  className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                   value={cfgForm.cnpj}
                   maxLength={30}
                   onChange={(e) => setCfgForm({ ...cfgForm, cnpj: e.target.value })}
@@ -1303,7 +1079,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 Código IBGE Município (7 dígitos)
                 <input
                   required
-                  className="w-full mt-1"
+                  className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                   placeholder="Ex.: 3550308"
                   value={cfgForm.city_code}
                   onChange={(e) => setCfgForm({ ...cfgForm, city_code: onlyDigits(e.target.value).slice(0, 7) })}
@@ -1323,9 +1099,10 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               <label className="text-xs font-medium">
                 Alíquota Simples (%)
                 <input
-                  required
-                  className="w-full mt-1"
-                  placeholder="6.00"
+                  disabled={cfgForm.simples_option === '2'}
+                  required={cfgForm.simples_option === '3'}
+                  className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  placeholder="Informe a alíquota conferida"
                   value={cfgForm.simples_total_tax_percent}
                   onChange={(e) => setCfgForm({ ...cfgForm, simples_total_tax_percent: e.target.value })}
                 />
@@ -1334,7 +1111,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 Série DPS (1–49999)
                 <input
                   required
-                  className="w-full mt-1"
+                  className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                   value={cfgForm.dps_series}
                   onChange={(e) => setCfgForm({ ...cfgForm, dps_series: onlyDigits(e.target.value).slice(0, 5) })}
                 />
@@ -1377,7 +1154,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 <input
                   type="file"
                   accept=".pfx,.p12"
-                  className="w-full mt-1"
+                  className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                   onChange={(e) => setPfxFile(e.target.files?.[0] ?? null)}
                 />
               </label>
@@ -1386,7 +1163,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
                 <input
                   type="password"
                   autoComplete="new-password"
-                  className="w-full mt-1"
+                  className="w-full mt-1 min-h-10 rounded-md border border-border bg-background px-3 py-2 text-sm"
                   value={pfxPassword}
                   onChange={(e) => setPfxPassword(e.target.value)}
                 />

@@ -142,19 +142,14 @@ export interface ParsedNfseMessage {
 
 function parseBrazilianAmount(raw: string): number | null {
   const cleaned = raw.trim().replace(/\s+/g, '');
-  if (!cleaned) return null;
-  // Handle "1.200,50" or "450,00" or "1200.50" or "450"
-  let normalized = cleaned;
-  if (cleaned.includes(',') && cleaned.includes('.')) {
-    normalized = cleaned.replace(/\./g, '').replace(',', '.');
-  } else if (cleaned.includes(',')) {
-    normalized = cleaned.replace(',', '.');
-  } else if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
-    normalized = cleaned.replace(/\./g, '');
-  }
-  const num = Number(normalized);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  return Math.round(num * 100);
+  // Do not turn negative, malformed, over-limit or ambiguous amounts into a charge.
+  const grouped = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(cleaned);
+  const ungrouped = /^\d+(?:[.,]\d{1,2})?$/.test(cleaned);
+  if (!grouped && !ungrouped) return null;
+  const normalized = grouped ? cleaned.replace(/\./g, '').replace(',', '.') : cleaned.replace(',', '.');
+  const [whole, fraction = ''] = normalized.split('.');
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  return Number.isSafeInteger(cents) && cents > 0 && cents <= 999_999_999 ? cents : null;
 }
 
 function findClientsByName(name: string | null, knownClients?: readonly SavedNfseClient[]): SavedNfseClient[] {
@@ -188,11 +183,10 @@ export function parseNfseWhatsappMessage(
   const textWithoutTax = rawTax ? text.replace(taxMatch![0], ' ') : text;
 
   // 2. Extract monetary value
-  const moneyMatch =
-    textWithoutTax.match(/R\$\s*([\d.,]+)/i) ||
-    textWithoutTax.match(/\b([\d.,]+)\s*(?:reais|real|brl)\b/i) ||
-    textWithoutTax.match(/\bde\s+([\d]+(?:[.,]\d{1,3})*)\b/i);
-  const valueCents = moneyMatch?.[1] ? parseBrazilianAmount(moneyMatch[1]) : null;
+  const amounts = [...textWithoutTax.matchAll(/R\$\s*([+-]?\s*[\d.,]+)(?:\s*(?:reais|real|brl)\b)?|([+-]?\s*[\d.,]+)\s*(?:reais|real|brl)\b/gi)];
+  const fallback = textWithoutTax.match(/\bde\s+([+-]?\s*[\d.,]+)/i);
+  const amount = amounts.length === 1 ? (amounts[0]?.[1] ?? amounts[0]?.[2]) : amounts.length === 0 ? fallback?.[1] : undefined;
+  const valueCents = amount ? parseBrazilianAmount(amount) : null;
 
   // 3. Extract taker name ("para / pra <Nome>" before CNPJ/CPF/por/referente/de)
   const nameMatch = text.match(
@@ -258,4 +252,5 @@ export function buildClientWhatsappShareUrl(params: {
   const target = digitsPhone.length >= 10 ? (digitsPhone.startsWith('55') ? digitsPhone : `55${digitsPhone}`) : '';
   return `https://wa.me/${target}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
+
 

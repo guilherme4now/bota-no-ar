@@ -174,6 +174,11 @@ describe('NFS-e Nacional E2E — real OpenSSL A1 (.pfx) + live nfse-signer serve
     expect((await post('/get-102',{host:'sefin.producaorestrita.nfse.gov.br',pfxB64,passphrase,cnpj})).status).toBe(403);
   });
 
+  it('compiles all four official restricted 1.02 XSD entrypoints without network access', () => {
+    const code = "from pathlib import Path\nfrom lxml import etree\nbase=Path('services/nfse-signer/schemas/1.02')\nfor name in ('DPS','NFSe','pedRegEvento','evento'):\n etree.XMLSchema(etree.parse(str(base/(name+'_v1.02.xsd')),etree.XMLParser(resolve_entities=False,no_network=True,load_dtd=False)))";
+    expect(() => execFileSync('python3',['-c',code],{stdio:'pipe'})).not.toThrow();
+  });
+
   it('validates signed 1.02 cancellation XSD and rejects tampering or false government replies offline', () => {
     const key = '1'.repeat(50);
     const xml = buildCancellationXml({environment:'restricted',layout:'1.02',cnpj,accessKey:key,

@@ -21,6 +21,10 @@ export function NfseEasyStart({ companyConfigured, backendReady, hasCompany, onC
   const canUseCompany = hasCompany && backendReady;
   return (
     <div className="space-y-4">
+      <div className="rounded-xl border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div><h3 className="text-sm font-semibold">Experimente sem CNPJ ou certificado</h3><p className="text-xs text-muted-foreground">Simule uma nota pelo WhatsApp, sem emitir documento real.</p></div>
+        <Button onClick={onSimulation}>Testar simulação</Button>
+      </div>
       <section className="rounded-2xl border border-border bg-card p-4 sm:p-6 space-y-4">
         <div className="space-y-1">
           <h3 className="text-lg font-semibold">Seu trabalho, sua nota fiscal.</h3>
@@ -84,10 +88,7 @@ export function NfseEasyStart({ companyConfigured, backendReady, hasCompany, onC
         </div>}
         <Button className="whitespace-normal h-auto min-h-9 py-2 text-center" asChild variant="outline"><a href={CNPJ_STATUS_URL} {...external}>Consultar cadastro na Receita <ArrowUpRight className="h-4 w-4" /></a></Button>
       </section>
-      <div className="rounded-xl border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div><h3 className="text-sm font-semibold">Experimente emitir uma nota</h3><p className="text-xs text-muted-foreground">Simule por mensagem, sem gerar documento fiscal real.</p></div>
-        <Button variant="outline" onClick={onSimulation}>Testar simulação</Button>
-      </div>
+
     </div>
   );
 }
