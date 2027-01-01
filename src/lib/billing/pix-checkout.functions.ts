@@ -1,7 +1,8 @@
 import { createServerFn } from '@tanstack/react-start';
 import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
-import { ATENTAI_PLANS_CATALOG, ATENTAI_TOKEN_PACKS_CATALOG } from './stripe-checkout.functions';
+import { ATENTAI_TOKEN_PACKS_CATALOG } from './stripe-checkout.functions';
+import { intervalSchema, verifyCommercialSelection } from './commercial-catalog';
 
 function sanitizeOrigin(origin?: string): string {
   const allowed = [
@@ -44,12 +45,27 @@ const pixCheckoutSchema = z.object({
   itemId: z.string().min(1).max(40),
   couponCode: z.string().trim().max(40).optional(),
   origin: z.string().optional(),
+  interval: intervalSchema.optional(),
+  revision: z.number().int().nonnegative().optional(),
+  expectedCents: z.number().int().min(100).max(100_000_000).optional(),
 });
 
 export const createAtentaiPixCheckout = createServerFn({ method: 'POST' })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => pixCheckoutSchema.parse(input))
   .handler(async ({ data, context }) => {
+    if (data.kind === 'subscription') {
+      if(data.revision===undefined || data.expectedCents===undefined || !data.interval) return {ok:false as const,code:'offer_changed',message:'Confira o preço e o período atualizados antes de continuar.'};
+      const {loadCommercialCatalog}=await import('./commercial-catalog.server');
+      const {catalog,revision}=await loadCommercialCatalog();
+      try {
+        verifyCommercialSelection(catalog,revision,{planId:data.itemId,interval:data.interval,couponCode:data.couponCode,revision:data.revision,expectedCents:data.expectedCents},Date.now());
+      } catch(e) {
+        return {ok:false as const,code:'offer_changed',message:e instanceof Error?e.message:'Oferta inválida.'};
+      }
+      // PIX subscription activation does not yet have a reconciled paid order.
+      return {ok:false as const,code:'subscription_not_ready',message:'Assinaturas em homologação. Nenhum PIX será gerado.'};
+    }
     const apiKey = await getAbacatePayKey();
     if (!apiKey) {
       return {
@@ -63,8 +79,8 @@ export const createAtentaiPixCheckout = createServerFn({ method: 'POST' })
     let priceCents = 0;
     let tokens = 0;
 
-    if (data.kind === 'token_pack') {
-      const pack = ATENTAI_TOKEN_PACKS_CATALOG[data.itemId as keyof typeof ATENTAI_TOKEN_PACKS_CATALOG];
+    {
+      const pack = Object.hasOwn(ATENTAI_TOKEN_PACKS_CATALOG,data.itemId) ? ATENTAI_TOKEN_PACKS_CATALOG[data.itemId as keyof typeof ATENTAI_TOKEN_PACKS_CATALOG] : undefined;
       if (!pack) return { ok: false as const, code: 'invalid_item' as const, message: 'Pacote inválido.' };
       productName = pack.name;
       priceCents = pack.priceCents;
@@ -85,15 +101,10 @@ export const createAtentaiPixCheckout = createServerFn({ method: 'POST' })
           priceCents = Math.max(100, Math.round(priceCents * (1 - discount / 100)));
         }
       }
-    } else {
-      const plan = ATENTAI_PLANS_CATALOG[data.itemId as keyof typeof ATENTAI_PLANS_CATALOG];
-      if (!plan) return { ok: false as const, code: 'invalid_item' as const, message: 'Plano inválido.' };
-      productName = `${plan.name} (Mensal via PIX)`;
-      priceCents = plan.priceCents;
     }
 
     const returnOrigin = sanitizeOrigin(data.origin);
-    const returnPath = data.kind === 'token_pack' ? '/#/tokens' : '/#/subscription';
+    const returnPath = '/#/tokens';
 
     const res = await fetch('https://api.abacatepay.com/v1/billing/create', {
       method: 'POST',

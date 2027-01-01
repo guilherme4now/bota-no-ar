@@ -3,7 +3,9 @@ import { useServerFn } from '@tanstack/react-start';
 import { apiFetch } from './lib/api';
 import { Button } from '@/components/ui/button';
 import { useTokenBalance } from './TokenBalanceModule';
-import { ATENTAI_PLANS_CATALOG, createAtentaiBillingPortal, createAtentaiPlanCheckout } from '@/lib/billing/stripe-checkout.functions';
+import { createAtentaiBillingPortal, createAtentaiPlanCheckout } from '@/lib/billing/stripe-checkout.functions';
+import { previewCommercialQuote } from '@/lib/billing/commercial-catalog.functions';
+import { CommercialPrice, useCommercialCatalog } from './CommercialPlans';
 import { createAtentaiPixCheckout } from '@/lib/billing/pix-checkout.functions';
 import { getEnterpriseContactUrl, getWhiteLabelContactUrl } from '@/lib/billing/commercial-contact';
 
@@ -37,7 +39,6 @@ export default function SubscriptionModule({ onNavigate }) {
   const { balance, loading: balanceLoading } = useTokenBalance();
   const [subscription, setSubscription] = useState(null);
   const [usage, setUsage] = useState(null);
-  const [plans, setPlans] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showPlans, setShowPlans] = useState(false);
@@ -66,14 +67,12 @@ export default function SubscriptionModule({ onNavigate }) {
     async function load() {
       setLoading(true);
       try {
-        const [subRes, usageRes, plansRes] = await Promise.all([
+        const [subRes, usageRes] = await Promise.all([
           apiFetch('/me/subscription'),
           apiFetch('/me/usage'),
-          apiFetch('/plans'),
         ]);
         if (subRes.ok) setSubscription((await subRes.json()).data || null);
         if (usageRes.ok) setUsage((await usageRes.json()).summary || null);
-        if (plansRes.ok) setPlans((await plansRes.json()).data || null);
       } catch {
         setError('Erro ao carregar dados da assinatura.');
       } finally {
@@ -131,11 +130,11 @@ export default function SubscriptionModule({ onNavigate }) {
               <>
                 <div className="sub-detail-row">
                   <span>Início</span>
-                  <strong>{formatDate(subscription.current_period_start)}</strong>
+                  <strong>{formatDate(subscription.billing_period_start)}</strong>
                 </div>
                 <div className="sub-detail-row">
                   <span>Próxima cobrança</span>
-                  <strong>{formatDate(subscription.current_period_end)}</strong>
+                  <strong>{formatDate(subscription.billing_period_end)}</strong>
                 </div>
               </>
             )}
@@ -258,85 +257,67 @@ export default function SubscriptionModule({ onNavigate }) {
         </div>
       </section>
 
-      {showPlans && <PlansModal plans={plans} currentPlanId={subscription?.plan_id} onClose={() => setShowPlans(false)} />}
+      {showPlans && <PlansModal onClose={() => setShowPlans(false)} />}
     </div>
   );
 }
 
-function PlansModal({ plans, currentPlanId, onClose }) {
-  const startPlanCheckout = useServerFn(createAtentaiPlanCheckout);
-  const startPixCheckout = useServerFn(createAtentaiPixCheckout);
-  const [busyPlan, setBusyPlan] = useState(null);
-  const [notice, setNotice] = useState('');
+function PlansModal({ onClose }) {
+  const catalog=useCommercialCatalog();
+  const previewQuote=useServerFn(previewCommercialQuote);
+  const startPlanCheckout=useServerFn(createAtentaiPlanCheckout);
+  const startPixCheckout=useServerFn(createAtentaiPixCheckout);
+  const [interval,setInterval]=useState('month');
+  const [coupon,setCoupon]=useState('');
+  const [quote,setQuote]=useState(null);
+  const [busy,setBusy]=useState(null);
+  const [notice,setNotice]=useState('');
+  const plans=catalog.data?.plans||[];
+  const visible=plans.filter(p=>interval==='month'?p.monthly:p.annual);
+  const selectedQuote=(p)=>quote?.revision===catalog.data?.revision&&quote.quote.planId===p.key&&quote.quote.interval===interval?quote.quote:null;
 
-  const catalogList = [
-    { key: 'wallet', name: ATENTAI_PLANS_CATALOG.wallet.name, price_cents: ATENTAI_PLANS_CATALOG.wallet.priceCents, desc: 'Finanças pessoais + WhatsApp + IA' },
-    { key: 'scale', name: ATENTAI_PLANS_CATALOG.scale.name, price_cents: ATENTAI_PLANS_CATALOG.scale.priceCents, desc: 'Escala 5x2 + CRM + WhatsApp + bônus de orientação sobre a reforma tributária (IA conforme créditos)' },
-    { key: 'protege', name: ATENTAI_PLANS_CATALOG.protege.name, price_cents: ATENTAI_PLANS_CATALOG.protege.priceCents, desc: 'Antigolpe + Cofre patrimonial privado' },
-    { key: 'combo', name: ATENTAI_PLANS_CATALOG.combo.name, price_cents: ATENTAI_PLANS_CATALOG.combo.priceCents, desc: 'Bolso + Escala 5x2 + bônus de orientação tributária (economia de R$ 19/mês)' },
-    { key: 'combo_total', name: ATENTAI_PLANS_CATALOG.combo_total.name, price_cents: ATENTAI_PLANS_CATALOG.combo_total.priceCents, desc: 'Todos os 3 módulos (economia de R$ 38/mês)' },
-  ];
-
-  async function handleSelectPlan(planKey, method = 'stripe') {
-    setBusyPlan(`${method}:${planKey}`);
-    setNotice('');
+  async function applyCoupon(p) {
+    setBusy(p.key);setQuote(null);setNotice('');
     try {
-      const res = method === 'pix'
-        ? await startPixCheckout({ data: { kind: 'subscription', itemId: planKey, origin: window.location.origin } })
-        : await startPlanCheckout({ data: { planId: planKey, origin: window.location.origin } });
-      if (res.ok && res.url) {
-        window.location.assign(res.url);
-        return;
-      }
-      setNotice(res.message || 'Não foi possível iniciar o upgrade agora.');
-    } catch {
-      setNotice('Não foi possível conectar ao checkout.');
-    } finally {
-      setBusyPlan(null);
-    }
+      const result=await previewQuote({data:{planId:p.key,interval,couponCode:coupon.trim()||undefined}});
+      if(result.revision!==catalog.data?.revision){setNotice('O catálogo mudou. Confira as ofertas atualizadas.');await catalog.refresh();return;}
+      setQuote({...result,couponCode:coupon.trim()});
+      setNotice('Valor simulado. Nenhum pagamento ou uso do cupom foi registrado.');
+    } catch(e){setNotice(e instanceof Error?e.message:'Não foi possível simular o cupom.');}
+    finally{setBusy(null);}
+  }
+  async function checkout(p,method) {
+    if(!catalog.data?.checkoutReady)return;
+    const applied=selectedQuote(p);
+    const offer=applied||(interval==='month'?p.monthly:p.annual);
+    if(!offer)return;
+    const selection={planId:p.key,interval,revision:catalog.data.revision,expectedCents:offer.priceCents,couponCode:applied?quote.couponCode:undefined,origin:window.location.origin};
+    setBusy(p.key);setNotice('');
+    try{
+      const response=method==='pix'?await startPixCheckout({data:{kind:'subscription',itemId:p.key,interval,revision:selection.revision,expectedCents:selection.expectedCents,couponCode:selection.couponCode,origin:selection.origin}}):await startPlanCheckout({data:selection});
+      if(response.ok&&response.url){window.location.assign(response.url);return;}
+      setNotice(response.message||'A oferta não pôde ser confirmada.');
+      await catalog.refresh();setQuote(null);
+    }catch{setNotice('Não foi possível confirmar o checkout.');}finally{setBusy(null);}
   }
 
-  return (
-    <div className="auth-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="auth-card" style={{ width: 'min(100%, 580px)' }}>
-        <button className="auth-close" onClick={onClose} aria-label="Fechar">×</button>
-        <div className="auth-heading">
-          <h2 style={{ fontSize: 20 }}>Planos e Upgrade</h2>
-          <p>Escolha seu plano no PIX (sem cartão) ou via Stripe. Os módulos são liberados automaticamente.</p>
-        </div>
-        <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-900">
-          <strong>Pagamento 100% protegido:</strong> o Atentai <strong>nunca salva</strong> os dados do seu cartão de crédito. Pague no PIX sem cartão ou no checkout blindado Stripe (PCI-DSS + 3D Secure).
-        </div>
-        {notice && <div className="auth-message" style={{ marginBottom: 14 }} role="status">{notice}</div>}
-        <div className="admin-list">
-          {catalogList.map((p) => (
-            <div key={p.key} className="admin-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ flex: 1, minWidth: 180 }}>
-                <span className="row-title">{p.name}</span>
-                <span className="row-sub">{formatBRL(p.price_cents)}/mês · {p.desc}</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                <Button
-                  size="sm"
-                  variant={p.key === 'combo_total' || p.key === 'scale' ? 'default' : 'outline'}
-                  disabled={busyPlan !== null}
-                  onClick={() => void handleSelectPlan(p.key, 'pix')}
-                >
-                  {busyPlan === `pix:${p.key}` ? 'PIX…' : 'PIX'}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busyPlan !== null}
-                  onClick={() => void handleSelectPlan(p.key, 'stripe')}
-                >
-                  {busyPlan === `stripe:${p.key}` ? 'Abrindo…' : 'Cartão'}
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
-  );
+  return <div className="auth-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
+    <section role="dialog" aria-modal="true" aria-label="Planos e assinatura" className="auth-card" style={{width:'min(100%, 680px)',maxHeight:'85dvh',overflowY:'auto'}}>
+      <button className="auth-close" onClick={onClose} aria-label="Fechar">×</button>
+      <div className="auth-heading"><h2>Planos e assinatura</h2><p>Compare os planos disponíveis para novas contratações.</p></div>
+      {catalog.data&&!catalog.data.checkoutReady&&<p className="rounded-lg border border-border p-3 text-sm">Pagamentos de assinatura em homologação. Nenhuma cobrança será iniciada.</p>}
+      {catalog.data?.referenceOnly&&<p className="text-xs text-muted-foreground">Valores de referência.</p>}
+      {catalog.loading?<p role="status">Carregando ofertas…</p>:catalog.error?<div role="alert"><p>{catalog.error}</p><Button variant="outline" onClick={()=>void catalog.refresh()}>Tentar novamente</Button></div>:<>
+        <div className="flex flex-wrap gap-2 my-3"><Button size="sm" variant={interval==='month'?'default':'outline'} aria-pressed={interval==='month'} onClick={()=>{setInterval('month');setQuote(null);}}>Mensal</Button>{plans.some(p=>p.annual)&&<Button size="sm" variant={interval==='year'?'default':'outline'} aria-pressed={interval==='year'} onClick={()=>{setInterval('year');setQuote(null);}}>Anual</Button>}</div>
+        <label className="block mb-3 text-sm">Tem cupom? <input className="w-full rounded-lg border border-border bg-background px-3 py-2" value={coupon} maxLength={32} placeholder="Código do cupom" onChange={e=>{setCoupon(e.target.value.toUpperCase());setQuote(null);setNotice('');}}/></label>
+        {notice&&<p role="status" className="auth-message">{notice}</p>}
+        <div className="space-y-3">{visible.map(p=><article key={p.key} className="rounded-xl border border-border bg-card p-3 space-y-2"><strong>{p.name}</strong><p className="text-xs text-muted-foreground">{p.description}</p><CommercialPrice plan={p} interval={interval}/>
+          {selectedQuote(p)&&<p className="text-sm font-medium">Com cupom: {formatBRL(selectedQuote(p).priceCents)}/{interval==='month'?'mês':'ano'}</p>}
+          <div className="flex flex-wrap gap-2">{coupon.trim()&&<Button size="sm" variant="outline" disabled={busy!==null} onClick={()=>void applyCoupon(p)}>Simular cupom</Button>}
+          {catalog.data?.checkoutReady&&<><Button size="sm" disabled={busy!==null} onClick={()=>void checkout(p,'pix')}>PIX</Button><Button size="sm" variant="outline" disabled={busy!==null} onClick={()=>void checkout(p,'stripe')}>Cartão</Button></>}
+          </div></article>)}</div>
+        {!visible.length&&<p>Nenhuma oferta neste período.</p>}
+      </>}
+    </section>
+  </div>;
 }

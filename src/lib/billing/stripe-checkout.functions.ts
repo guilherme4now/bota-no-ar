@@ -2,13 +2,7 @@ import { createServerFn } from '@tanstack/react-start';
 import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 
-export const ATENTAI_PLANS_CATALOG = {
-  wallet: { name: 'Atentai no Bolso', priceCents: 4900, interval: 'month' as const },
-  scale: { name: 'Atentai Escala 5x2', priceCents: 5900, interval: 'month' as const },
-  protege: { name: 'Atentai Protege', priceCents: 4900, interval: 'month' as const },
-  combo: { name: 'Combo Bolso + Escala', priceCents: 8900, interval: 'month' as const },
-  combo_total: { name: 'Combo Total 3 em 1 (Bolso + Escala + Protege)', priceCents: 11900, interval: 'month' as const },
-} as const;
+import { commercialSelectionSchema, verifyCommercialSelection } from './commercial-catalog';
 
 export const ATENTAI_TOKEN_PACKS_CATALOG = {
   starter: { name: 'Pacote Inicial · 50.000 tokens IA', tokens: 50_000, priceCents: 1900 },
@@ -132,60 +126,24 @@ export const createAtentaiTokenCheckout = createServerFn({ method: 'POST' })
     return { ok: true as const, url: body.url };
   });
 
-const planCheckoutSchema = z.object({
-  planId: z.enum(['wallet', 'scale', 'protege', 'combo', 'combo_total']),
-  origin: z.string().optional(),
-});
+const planCheckoutSchema = commercialSelectionSchema.extend({ origin: z.string().optional() });
 
 export const createAtentaiPlanCheckout = createServerFn({ method: 'POST' })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => planCheckoutSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const stripeKey = await getStripeSecretKey();
-    if (!stripeKey) {
-      return {
-        ok: false as const,
-        code: 'stripe_not_configured' as const,
-        message: 'Stripe pronta para ativação. Adicione STRIPE_SECRET_KEY nas variáveis de ambiente para liberar assinaturas online.',
-      };
+  .handler(async ({ data }) => {
+    const { loadCommercialCatalog } = await import('./commercial-catalog.server');
+    const { catalog, revision } = await loadCommercialCatalog();
+    try {
+      verifyCommercialSelection(catalog, revision, {
+        planId:data.planId,interval:data.interval,couponCode:data.couponCode,revision:data.revision,expectedCents:data.expectedCents,
+      }, Date.now());
+    } catch(e) {
+      return {ok:false as const,code:'offer_changed',message:e instanceof Error?e.message:'Oferta inválida.'};
     }
-
-    const plan = ATENTAI_PLANS_CATALOG[data.planId];
-    const returnOrigin = sanitizeOrigin(data.origin);
-    const params = new URLSearchParams();
-    params.set('mode', 'subscription');
-    params.set('success_url', `${returnOrigin}/#/subscription?checkout=success`);
-    params.set('cancel_url', `${returnOrigin}/#/subscription?checkout=cancel`);
-    params.set('client_reference_id', context.userId);
-    params.set('line_items[0][quantity]', '1');
-    params.set('line_items[0][price_data][currency]', 'brl');
-    params.set('line_items[0][price_data][unit_amount]', String(plan.priceCents));
-    params.set('line_items[0][price_data][recurring][interval]', plan.interval);
-    params.set('line_items[0][price_data][product_data][name]', plan.name);
-    params.set('metadata[kind]', 'subscription');
-    params.set('metadata[user_id]', context.userId);
-    params.set('metadata[plan_key]', data.planId);
-    params.set('subscription_data[metadata][user_id]', context.userId);
-    params.set('subscription_data[metadata][plan_key]', data.planId);
-
-    const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${stripeKey}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: params.toString(),
-    });
-    const body = (await res.json().catch(() => ({}))) as { url?: string; error?: { message?: string } };
-    if (!res.ok || !body.url) {
-      return {
-        ok: false as const,
-        code: 'stripe_error' as const,
-        message: body.error?.message || 'Não foi possível iniciar a assinatura na Stripe.',
-      };
-    }
-
-    return { ok: true as const, url: body.url };
+    // Do not create a recurring Stripe session before an immutable checkout and
+    // atomic payment/entitlement reconciliation contract is installed and tested.
+    return {ok:false as const,code:'subscription_not_ready',message:'Assinaturas em homologação. Nenhuma cobrança será iniciada.'};
   });
 
 const portalSchema = z.object({
