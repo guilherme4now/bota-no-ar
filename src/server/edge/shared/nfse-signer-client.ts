@@ -35,7 +35,7 @@ export async function callSigner<T>(path: string, body: Record<string, unknown>)
 }
 
 export type SignerStatus = 'not_configured' | 'unavailable' | 'unauthorized' | 'update_required' | 'scope_mismatch' | 'verified';
-export async function probeSigner(environment?: NfseEnvironment): Promise<{ status: SignerStatus; scope?: 'restricted' | 'mixed' }> {
+export async function probeSigner(environment?: NfseEnvironment): Promise<{ status: SignerStatus; scope?: 'restricted' | 'mixed'; restricted102?: boolean }> {
   let signer: ReturnType<typeof getSignerConfig>;
   try { signer = getSignerConfig(); } catch { return { status: 'not_configured' }; }
   try {
@@ -54,7 +54,7 @@ export async function probeSigner(environment?: NfseEnvironment): Promise<{ stat
         (Deno.env.get('NFSE_SIGNER_REQUIRE_RESTRICTED') === 'true' && scope !== 'restricted')) {
       return { status: 'scope_mismatch', scope };
     }
-    return { status: 'verified', scope };
+    return { status: 'verified', scope, restricted102: scope === 'restricted' && body.restricted_issue_102 === true };
   } catch { return { status: 'unavailable' }; }
 }
 

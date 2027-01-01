@@ -44,7 +44,7 @@ Escopo inicial: DPS regular de prestação doméstica, prestador numérico, toma
 
 Fontes oficiais: [Produção restrita NFS-e](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita), pacote **Esquemas XSD Produção Restrita 20261208**, **Anexo I 1.02 (20261210)** e **Anexo II 1.02 (20261208)**, e [Anexo VII IndOp IBS/CBS v1.03.00 NT009](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovii-indop_ibscbs_v1-03-00-nt009.xlsx/@@download/file).
 
-Em `schemas/1.02`, os quatro XSD necessários à DPS são cópias byte a byte, sem alterações, do ZIP oficial acima (SHA-256 do ZIP: `1674752917cda3f7d7ba318c4550e2dd9a1c5af93009680f24f42616db4529e3`). Fonte: Portal Nacional NFS-e, Governo Federal, documentação técnica, licença do portal CC BY-ND 3.0 Brasil; preservadas as atribuições internas dos esquemas. Anexos Excel não são redistribuídos.
+Em `schemas/1.02`, os oito XSD necessários à DPS, NFS-e e eventos são cópias byte a byte, sem alterações, do ZIP oficial acima (SHA-256 do ZIP: `1674752917cda3f7d7ba318c4550e2dd9a1c5af93009680f24f42616db4529e3`). Fonte: Portal Nacional NFS-e, Governo Federal, documentação técnica, licença do portal CC BY-ND 3.0 Brasil; preservadas as atribuições internas dos esquemas. Anexos Excel não são redistribuídos.
 
 Teste local:
 ```bash
@@ -52,3 +52,24 @@ python3 -m pip install lxml cryptography
 bunx vitest run src/test/nfse-102-preview.test.ts src/test/nfse-transport.test.ts
 ```
 As chaves e certificados sintéticos de teste são gerados temporariamente e removidos. Nunca use certificado real no CI ou repositório.
+
+
+### Piloto 1.02 (desativado por padrão)
+
+O piloto é **exclusivo de produção restrita** e não equivale a homologação oficial.
+No assinador, mantenha `NFSE_SIGNER_SCOPE=restricted` e configure
+`NFSE_102_PILOT_CNPJ` com o CNPJ numérico da empresa autorizada. No backend
+Atentaí, configure o mesmo `NFSE_102_PILOT_CNPJ` e
+`NFSE_102_PILOT_COMPANY_ID` (UUID da empresa autorizada) via Secrets.
+Não altere tokens, chave de criptografia ou certificados existentes.
+
+1. Atualize apenas o container de homologação e confirme `/health` e `/ready` autenticado. O campo `restricted_issue_102` deve ser true somente quando habilitado.
+2. No Atentaí Fácil, selecione a empresa autorizada, ambiente Homologação e importe um A1 válido de titularidade correspondente. Confira a autorização municipal, regime e códigos com o responsável fiscal.
+3. Valide a prévia 1.02, sem transmissão. Com autorização explícita do responsável, use **Enviar teste 1.02**. Apenas uma operação por empresa é reservada; qualquer tentativa repetida retorna a operação existente. Se houver falha ambígua, consulte o histórico; não reenvie.
+4. Verifique o XML retornado pelo SEFIN e consulte o documento no ambiente oficial de testes. Teste o cancelamento apenas da nota de teste. O XSD comprova estrutura, não enquadramento fiscal nem validade em produção.
+5. Remova os dois parâmetros do backend e o CNPJ do assinador para desativar novas operações. Caso haja operação inconclusiva, preserve a configuração para consulta ou use o portal oficial. Não apague o histórico.
+
+O piloto usa o fluxo legado de reserva atômica e o XSD 1.02 para documentos e
+eventos de cancelamento. Não envia mensagens pelo WhatsApp nem habilita cobrança,
+produção ou emissão automática. Para produção, é obrigatória uma homologação
+separada do endpoint e das regras tributárias aplicáveis.

@@ -123,6 +123,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   const [loading, setLoading] = useState(true);
   const [backendReady, setBackendReady] = useState(true);
   const [signerReady, setSignerReady] = useState(false);
+  const [pilotCompany, setPilotCompany] = useState<string | null>(null);
   const [signerStatus, setSignerStatus] = useState('unknown');
   const [signerScope, setSignerScope] = useState<'restricted' | 'mixed' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -193,6 +194,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
       setLoading(false);
       return;
     }
+    setPilotCompany(null);
     setLoading(true);
     setSignerReady(false);
     setSignerStatus('unknown');
@@ -212,6 +214,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
 
       setBackendReady(true);
       setSignerReady(cfgBody.signer_ready === true);
+      setPilotCompany(cfgBody.restricted_issue_102 === true ? companyId : null);
       setSignerStatus(typeof cfgBody.signer_status === 'string' ? cfgBody.signer_status : 'unknown');
       setSignerScope(cfgBody.signer_scope === 'restricted' || cfgBody.signer_scope === 'mixed' ? cfgBody.signer_scope : null);
       const c = (cfgBody.data ?? null) as NfseConfigRow | null;
@@ -260,11 +263,12 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   }, [config?.cert_valid_until]);
 
   const invoiceStats = useMemo(() => {
-    const authorized = invoices.filter((i) => i.status === 'authorized');
-    const cancelled = invoices.filter((i) => i.status === 'cancelled');
+    const authorized = invoices.filter((i) => i.status === 'authorized' && i.environment === 'production');
+    const cancelled = invoices.filter((i) => i.status === 'cancelled' && i.environment === 'production');
     const totalAuthorizedCents = authorized.reduce((acc, i) => acc + i.value_cents, 0);
     return {
       authorizedCount: authorized.length,
+      testCount: invoices.filter(i => i.status === 'authorized' && i.environment === 'restricted').length,
       cancelledCount: cancelled.length,
       totalAuthorizedCents,
     };
@@ -476,24 +480,39 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
     }
   }
 
-  async function preview102() {
+  async function preview102(sendTest = false) {
     if (previewBusy || busy || config?.environment !== 'restricted') return;
+    if (sendTest && (pilotCompany !== companyId || issueLock.current ||
+      !window.confirm('Enviar uma única DPS 1.02 ao ambiente oficial de TESTE, sem valor fiscal? Confirme que o responsável fiscal revisou todos os códigos e que os dados são autorizados para homologação.'))) return;
+    if (sendTest) issueLock.current = true;
     setPreviewBusy(true); setError(''); setNotice('');
     try {
       const value_cents = Math.round(Number(issueForm.value_brl.replace(/\./g, '').replace(',', '.')) * 100);
-      const res = await nfseApiFetch('/preview-102', { method: 'POST', body: JSON.stringify({
+      const res = await nfseApiFetch(sendTest ? '/invoices/test-102' : '/preview-102', { method: 'POST', body: JSON.stringify({
         company_id: companyId, competence: issueForm.competence, service_code: issueForm.service_code,
         nbs_code: issueForm.nbs_code || undefined, description: issueForm.description, value_cents,
         taker: { tax_id: onlyDigits(issueForm.taker_tax_id), name: issueForm.taker_name, email: issueForm.taker_email || '' },
-        ibs_cbs: previewTax,
+        ibs_cbs: previewTax, ...(sendTest ? { confirm_test: true } : {}),
       }) });
       const result = await res.json();
+      if (sendTest) {
+        if (result.data) {
+          await loadAll(); setTab('invoices');
+          if (res.ok && result.data.status === 'authorized' && result.data.environment === 'restricted') {
+            setNotice(result.idempotent ? 'Piloto já realizado. Confira a nota de teste no histórico; nenhuma nova nota foi enviada.' : 'NFS-e de teste autorizada pela SEFIN, sem valor fiscal. Ainda não libera emissão em produção.');
+          } else {
+            setError(result.error || result.data.error_message || 'Piloto já reservado ou aguardando confirmação. Consulte o histórico; não reenvie.');
+          }
+          return;
+        }
+        throw new Error(result.error || 'Teste não confirmado. Consulte o histórico antes de repetir.');
+      }
       if (!res.ok || result.xsd_valid !== true || result.signed !== true || result.fiscal_submission !== false) {
         throw new Error(result.error || 'Não foi possível validar a prévia.');
       }
       setNotice('Prévia 1.02 assinada e validada no XSD oficial. Nenhuma nota foi emitida; regras tributárias e aceite SEFIN continuam pendentes.');
     } catch (err) { setError(err instanceof Error ? err.message : 'Falha ao validar prévia 1.02.'); }
-    finally { setPreviewBusy(false); }
+    finally { setPreviewBusy(false); if (sendTest) issueLock.current = false; }
   }
 
   async function issueInvoice(e: React.FormEvent) {
@@ -1108,6 +1127,14 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
               <Button type="button" variant="outline" disabled={previewBusy || busy || !readyToIssue || !takerCheck?.valid || !issueForm.taker_name.trim() || !previewTax.ind_final || previewTax.ind_op.length !== 6 || previewTax.cst.length !== 3 || previewTax.class_trib.length !== 6} onClick={() => void preview102()}>
                 {previewBusy ? 'Validando XML e assinatura…' : 'Validar prévia 1.02'}
               </Button>
+              {pilotCompany === companyId && (
+                <div className="space-y-2">
+                  <p className="text-xs text-muted-foreground">Piloto autorizado: uma única operação de teste por empresa. Não gera faturamento real nem libera produção.</p>
+                  <Button type="button" disabled={previewBusy || busy || !readyToIssue || !takerCheck?.valid || !issueForm.taker_name.trim() || !previewTax.ind_final || previewTax.ind_op.length !== 6 || previewTax.cst.length !== 3 || previewTax.class_trib.length !== 6} onClick={() => void preview102(true)}>
+                    Enviar teste 1.02
+                  </Button>
+                </div>
+              )}
             </section>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -1127,12 +1154,13 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="rounded-xl border border-border bg-card p-3.5">
-              <span className="text-xs text-muted-foreground block">Total faturado (autorizadas)</span>
+              <span className="text-xs text-muted-foreground block">Total faturado (produção)</span>
               <strong className="text-lg font-semibold tabular-nums">{formatCentsBRL(invoiceStats.totalAuthorizedCents)}</strong>
             </div>
             <div className="rounded-xl border border-border bg-card p-3.5">
               <span className="text-xs text-muted-foreground block">Notas autorizadas</span>
               <strong className="text-lg font-semibold tabular-nums">{invoiceStats.authorizedCount}</strong>
+              {invoiceStats.testCount > 0 && <span className="text-xs text-muted-foreground block">{invoiceStats.testCount} de teste · sem valor fiscal</span>}
             </div>
             <div className="rounded-xl border border-border bg-card p-3.5">
               <span className="text-xs text-muted-foreground block">Canceladas</span>

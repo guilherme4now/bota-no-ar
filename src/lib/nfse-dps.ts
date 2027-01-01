@@ -113,6 +113,7 @@ export const nfse102PreflightSchema = nfseIssueSchema.omit({ idempotency_key: tr
   taker: nfseIssueSchema.shape.taker.unwrap(),
   ibs_cbs: nfse102TaxSchema,
 }).strict();
+export const nfse102PilotSchema = nfse102PreflightSchema.extend({ confirm_test: z.literal(true) });
 export type Nfse102Tax = z.infer<typeof nfse102TaxSchema>;
 
 
@@ -181,7 +182,7 @@ export function buildDpsXml(input: DpsBuildInput): { id: string; xml: string } {
   return serializeDps(input);
 }
 
-/** Regular restricted-layout preview; never send this XML to an issuance endpoint. */
+/** Restricted 1.02 XML; transmission is only allowed by the separately gated pilot. */
 export function buildDps102Preview(input: DpsBuildInput, tax: Nfse102Tax): { id: string; xml: string } {
   if (input.environment !== 'restricted' || !input.taker || input.replaces) {
     throw new Error('Prévia 1.02 exclusiva de homologação, com tomador igual ao destinatário e sem substituição.');
@@ -268,7 +269,9 @@ export function buildCancellationXml(input: {
   at: Date;
   reasonCode: '1' | '2' | '9';
   reason: string;
+  layout?: '1.01' | '1.02';
 }): string {
+  if (input.layout === '1.02' && input.environment !== 'restricted') throw new Error('Evento 1.02 exclusivo de homologação.');
   const eventCode = '101101';
   const id = `PRE${input.accessKey}${eventCode}`;
   const body = [
@@ -280,10 +283,10 @@ export function buildCancellationXml(input: {
     el(`e${eventCode}`, [
       el('xDesc', 'Cancelamento de NFS-e'),
       el('cMotivo', input.reasonCode),
-      el('xMotivo', input.reason.trim().padEnd(15, '.').slice(0, 255)),
+      el('xMotivo', input.reason.replace(/\r\n?/g, '\n').trim().padEnd(15, '.').slice(0, 255)),
     ]),
   ].join('');
-  return `<?xml version="1.0" encoding="UTF-8"?><pedRegEvento xmlns="${NFSE_NS}" versao="${LAYOUT_VERSION}"><infPedReg Id="${id}">${body}</infPedReg></pedRegEvento>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><pedRegEvento xmlns="${NFSE_NS}" versao="${input.layout || LAYOUT_VERSION}"><infPedReg Id="${id}">${body}</infPedReg></pedRegEvento>`;
 }
 
 export const xmlValue = (xml: string, tag: string): string | undefined =>

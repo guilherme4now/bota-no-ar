@@ -79,7 +79,7 @@ describe('NFS-e Nacional E2E — real OpenSSL A1 (.pfx) + live nfse-signer serve
     certPem = readFileSync(certPath, 'utf8');
 
     serverProc = spawn('node', ['services/nfse-signer/server.mjs'], {
-      env: { ...process.env, PORT: String(port), NFSE_SIGNER_TOKEN: token, NFSE_SIGNER_SCOPE: 'restricted' },
+      env: { ...process.env, PORT: String(port), NFSE_SIGNER_TOKEN: token, NFSE_SIGNER_SCOPE: 'restricted', NFSE_102_PILOT_CNPJ: '' },
       stdio: 'pipe',
     });
     await waitForHealth(baseUrl);
@@ -146,7 +146,7 @@ describe('NFS-e Nacional E2E — real OpenSSL A1 (.pfx) + live nfse-signer serve
     });
     expect((await post('/ready', {}, 'wrong-token')).status).toBe(401);
     expect(await (await post('/ready', {})).json()).toMatchObject({ok:true,status:200,scope:'restricted',layout:'1.01'});
-    for (const path of ['/dps','/event','/get']) {
+    for (const path of ['/dps','/event','/get','/dps-102','/event-102','/get-102']) {
       for (const host of ['sefin.nfse.gov.br','adn.nfse.gov.br']) {
         expect((await post(path, {host})).status).toBe(403);
       }
@@ -169,6 +169,23 @@ describe('NFS-e Nacional E2E — real OpenSSL A1 (.pfx) + live nfse-signer serve
     expect((await post('/preview-102',{xml,pfxB64,passphrase,cnpj},'wrong')).status).toBe(401);
     expect((await post('/preview-102',{xml,pfxB64,passphrase,cnpj:'11222333000181'})).status).toBe(400);
     expect((await post('/dps',{xml,host:'sefin.producaorestrita.nfse.gov.br'})).status).toBe(400);
+    expect((await post('/dps-102',{xml,host:'sefin.producaorestrita.nfse.gov.br',pfxB64,passphrase,cnpj})).status).toBe(403);
+    expect((await post('/event-102',{host:'sefin.producaorestrita.nfse.gov.br',pfxB64,passphrase,cnpj})).status).toBe(403);
+    expect((await post('/get-102',{host:'sefin.producaorestrita.nfse.gov.br',pfxB64,passphrase,cnpj})).status).toBe(403);
+  });
+
+  it('validates signed 1.02 cancellation XSD and rejects tampering or false government replies offline', () => {
+    const key = '1'.repeat(50);
+    const xml = buildCancellationXml({environment:'restricted',layout:'1.02',cnpj,accessKey:key,
+      at:new Date('2027-01-01T12:00:00Z'),reasonCode:'1',reason:'Cancelamento de teste autorizado'});
+    const signed = signXml(xml,keyPem,certPem.replace(/-----[^-]+-----|\s/g, '')) as string;
+    const args = ['services/nfse-signer/validate-preview.py','event',cnpj,key];
+    expect(() => execFileSync('python3',args,{input:signed,stdio:'pipe'})).not.toThrow();
+    expect(() => execFileSync('python3',args,{input:signed.replace('Cancelamento de teste autorizado','Cancelamento de teste alterado'),stdio:'pipe'})).toThrow();
+    expect(() => execFileSync('python3',args,{input:signed.replace('<tpAmb>2</tpAmb>','<tpAmb>1</tpAmb>'),stdio:'pipe'})).toThrow();
+    expect(() => execFileSync('python3',['services/nfse-signer/validate-reply-102.py','event',key,''],{input:signed,stdio:'pipe'})).toThrow();
+    expect(() => execFileSync('python3',['services/nfse-signer/validate-reply-102.py','note',key,'DPS'+'1'.repeat(42)],{input:'<NFSe><infNFSe Id="NFS'+key+'"/></NFSe>',stdio:'pipe'})).toThrow();
+    expect(() => buildCancellationXml({environment:'production',layout:'1.02',cnpj,accessKey:key,at:new Date(),reasonCode:'1',reason:'Cancelamento de teste autorizado'})).toThrow();
   });
 
   it('completes full vault round-trip + DPS & Cancellation XMLDSig signing verified against the real X.509 certificate', () => {

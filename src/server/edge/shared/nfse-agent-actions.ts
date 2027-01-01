@@ -1,4 +1,5 @@
 // Server-side WhatsApp Fiscal Assistant (plain-text responses, full audit, scheduling & safe cancellation).
+import { Deno } from '../_shim';
 import { probeSigner } from './nfse-signer-client';
 import {
   formatAuditSummaryPlainText,
@@ -283,6 +284,9 @@ export async function tryHandleNfseWhatsAppMessage(
           'Dados fiscais da empresa: ' + (cfg ? 'cadastrados' : 'pendentes'),
           'Certificado: ' + (cfg?.cert_cnpj && cfg?.cert_valid_until ? 'há metadados cadastrados; confira o A1 salvo no painel' : 'pendente de cadastro ou conferência'),
           'Leiaute 2027 / IBS-CBS: aguardando homologação.',
+          ...(result.restricted102 && cfg?.environment === 'restricted' &&
+            companyId === Deno.env.get('NFSE_102_PILOT_COMPANY_ID') && cfg?.cnpj === Deno.env.get('NFSE_102_PILOT_CNPJ')
+            ? ['Piloto 1.02 disponível no painel fiscal, após conferência e confirmação do responsável. Não é possível emitir pelo WhatsApp.'] : []),
           'Nenhuma nota foi emitida, agendada ou enviada ao governo.',
         ].join('\n'),
       };

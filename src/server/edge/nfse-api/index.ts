@@ -9,17 +9,28 @@ import {
   buildDpsXml,
   buildDps102Preview,
   nfse102PreflightSchema,
+  nfse102PilotSchema,
   nfseCancelSchema,
   nfseCertificateUploadSchema,
   nfseCompanyConfigSchema,
   nfseIssueSchema,
   type NfseEnvironment,
 } from '../../../lib/nfse-dps';
-import { runFiscalAudit } from '../../../lib/nfse-fiscal-audit';
+import { evaluateIbsCbsCompliance, runFiscalAudit } from '../../../lib/nfse-fiscal-audit';
 import { validateCpfOrCnpj } from '../../../lib/nfse-whatsapp-parser';
 import { certificateMatches, confirmedCancellation, confirmedInvoice, fiscalLayoutBlocked, fiscalOk, invoiceResponseStatus, isAccessKey, isDpsId, validCompetence, type FiscalGovResponse } from '../../../lib/nfse-safety';
 import { decryptCertificateBundle, encryptCertificateBundle } from '../../../lib/nfse-crypto';
 import { callSigner, getSignerConfig, probeSigner } from '../shared/nfse-signer-client';
+
+function pilotAllowed(companyId: string, cfg: { environment: string; cnpj: string } | null | undefined) {
+  return cfg?.environment === 'restricted' &&
+    companyId === Deno.env.get('NFSE_102_PILOT_COMPANY_ID') &&
+    cfg.cnpj === Deno.env.get('NFSE_102_PILOT_CNPJ') &&
+    validateCpfOrCnpj(cfg.cnpj).valid;
+}
+
+const isPilotInvoice = (invoice: { idempotency_key?: string }) =>
+  String(invoice.idempotency_key || '').startsWith('fiscal-102-pilot:');
 
 const companyQuerySchema = z.object({ company_id: z.string().uuid() });
 const danfseQuerySchema = z.object({ company_id: z.string().uuid(), invoice_id: z.string().uuid() });
@@ -96,7 +107,7 @@ export async function handler(req: Request): Promise<Response> {
       if (error) throw error;
       const signer = await probeSigner(data?.environment as NfseEnvironment | undefined);
       return Response.json({ data: sanitizeConfigRow(data as Record<string, unknown> | null),
-        signer_ready: signer.status === 'verified', signer_status: signer.status, signer_scope: signer.scope ?? null });
+        signer_ready: signer.status === 'verified', signer_status: signer.status, signer_scope: signer.scope ?? null, restricted_issue_102: Boolean(pilotAllowed(company_id, data) && signer.restricted102) });
     }
 
     // 2. POST /config
@@ -291,22 +302,26 @@ export async function handler(req: Request): Promise<Response> {
     }
 
     // 5. POST /invoices (idempotent issue)
-    if (req.method === 'POST' && subpath === '/invoices') {
-      const parsed = nfseIssueSchema.parse(await req.json());
+    if (req.method === 'POST' && (subpath === '/invoices' || subpath === '/invoices/test-102')) {
+      const is102 = subpath === '/invoices/test-102';
+      const body = await req.json();
+      const pilot = is102 ? nfse102PilotSchema.parse(body) : null;
+      const parsed = nfseIssueSchema.parse(pilot ? { ...pilot, idempotency_key: 'restricted-pilot-only' } : body);
       const auth = await authenticateManager(req, parsed.company_id);
       if (auth instanceof Response) return auth;
 
-      const { data: existingInvoice, error: idempError } = await auth.client
-        .from('nfse_invoices')
-        .select('*')
-        .eq('company_id', parsed.company_id)
-        .eq('idempotency_key', parsed.idempotency_key)
-        .maybeSingle();
-      if (idempError) throw idempError;
-      if (existingInvoice) {
-        return Response.json({ data: existingInvoice, idempotent: true }, { status: invoiceResponseStatus(existingInvoice.status) });
+      if (!is102) {
+        const { data: existingInvoice, error: idempError } = await auth.client
+          .from('nfse_invoices')
+          .select('*')
+          .eq('company_id', parsed.company_id)
+          .eq('idempotency_key', parsed.idempotency_key)
+          .maybeSingle();
+        if (idempError) throw idempError;
+        if (existingInvoice) {
+          return Response.json({ data: existingInvoice, idempotent: true }, { status: invoiceResponseStatus(existingInvoice.status) });
+        }
       }
-
       const { data: cfg, error: cfgError } = await auth.client
         .from('nfse_company_configs')
         .select('*')
@@ -320,7 +335,10 @@ export async function handler(req: Request): Promise<Response> {
       const environment = cfg.environment as NfseEnvironment;
       const competence = parsed.competence || brasiliaDate(now);
       if (!validCompetence(competence, now)) return Response.json({ error: 'Competência inválida ou futura.' }, { status: 400 });
-      if (fiscalLayoutBlocked(competence, now)) return Response.json({ error: 'Emissão suspensa: o leiaute fiscal 1.02 / IBS-CBS ainda precisa de homologação. Utilize o emissor oficial.' }, { status: 409 });
+      if (is102 && (!pilotAllowed(parsed.company_id, cfg) || !['2', '3'].includes(cfg.simples_option))) return Response.json({
+        error: 'Piloto 1.02 não habilitado para este emitente ou regime. Nenhuma DPS foi enviada.',
+      }, { status: 403 });
+      if (!is102 && fiscalLayoutBlocked(competence, now)) return Response.json({ error: 'Emissão suspensa: o leiaute fiscal 1.02 / IBS-CBS ainda precisa de homologação. Utilize o emissor oficial.' }, { status: 409 });
       if (!certificateMatches(cfg.cnpj, cfg.cert_cnpj, cfg.cert_valid_until, now)) return Response.json({ error: 'Certificado vencido, sem CNPJ confirmado ou incompatível. Reenvie o A1.' }, { status: 400 });
       if (parsed.replaces) return Response.json({ error: 'Substituição de nota requer homologação específica; utilize o emissor oficial.' }, { status: 409 });
       const audit = runFiscalAudit({
@@ -331,11 +349,14 @@ export async function handler(req: Request): Promise<Response> {
           description: parsed.description, valueCents: parsed.value_cents },
         now,
       });
-      if (!audit.canEmit) return Response.json({ error: audit.blockers[0] || audit.pending[0] || 'Auditoria fiscal pendente.' }, { status: 400 });
+      const ibsBlocker = evaluateIbsCbsCompliance({ simplesOption: cfg.simples_option, operationDate: brasiliaDate(now) }).blockingMessage;
+      const pilotAuditOk = is102 && !audit.pending.length && audit.blockers.every(b => b === ibsBlocker) &&
+        Boolean(parsed.taker && validateCpfOrCnpj(parsed.taker.tax_id).valid);
+      if (!audit.canEmit && !pilotAuditOk) return Response.json({ error: audit.blockers[0] || audit.pending[0] || 'Auditoria fiscal pendente.' }, { status: 400 });
       // Stable fingerprint across tabs/devices for an identical fiscal operation.
       // A deliberate identical second document must use an independently verified
       // workflow; do not issue another merely because a browser produced a new UUID.
-      const operationKey = 'fiscal-v2:' + createHash('sha256').update(JSON.stringify([
+      const operationKey = is102 ? 'fiscal-102-pilot:' + createHash('sha256').update(parsed.company_id).digest('hex') : 'fiscal-v2:' + createHash('sha256').update(JSON.stringify([
         parsed.company_id, environment, cfg.cnpj, competence, parsed.service_code,
         parsed.nbs_code || cfg.default_nbs_code || '', parsed.description.trim().replace(/\s+/g, ' '), parsed.value_cents,
         parsed.taker?.tax_id || '', parsed.taker?.name?.trim().replace(/\s+/g, ' ') || '',
@@ -351,6 +372,7 @@ export async function handler(req: Request): Promise<Response> {
       if (unresolved?.length) return Response.json({ error: 'Existe uma operação fiscal pendente neste ambiente. Consulte o histórico antes de emitir outra.', data: unresolved[0] }, { status: 409 });
       const signerFailure = await requireSigner(environment);
       if (signerFailure) return signerFailure;
+      if (is102 && !(await probeSigner('restricted')).restricted102) return Response.json({ error: 'Assinador do piloto 1.02 ainda não habilitado.' }, { status: 503 });
       const { masterKey } = getSignerConfig();
       const certBundle = decryptCertificateBundle(cfg.encrypted_cert_bundle, parsed.company_id, masterKey);
       // Validate the actual decrypted A1 before claiming a fiscal operation.
@@ -366,7 +388,7 @@ export async function handler(req: Request): Promise<Response> {
       const { data: nextNumber, error: seqError } = await auth.client.rpc('next_nfse_dps_number', { p_company_id: parsed.company_id });
       if (seqError || !Number.isSafeInteger(nextNumber) || nextNumber <= 0) throw seqError ?? new Error('Não foi possível reservar o número da DPS.');
 
-      const { id: dpsIdStr, xml } = buildDpsXml({
+      const dpsInput: Parameters<typeof buildDpsXml>[0] = {
         environment,
         issuer: {
           cnpj: cfg.cnpj,
@@ -392,7 +414,18 @@ export async function handler(req: Request): Promise<Response> {
               phone: parsed.taker.phone || undefined,
             }
           : undefined,
-      });
+      };
+      const { id: dpsIdStr, xml } = pilot ? buildDps102Preview(dpsInput, pilot.ibs_cbs) : buildDpsXml(dpsInput);
+      if (pilot) {
+        try {
+          const result = await callSigner<{ status: number; layout: string; xsd_valid: boolean; signed: boolean; fiscal_submission: boolean }>(
+            '/preview-102', { xml, ...certBundle, cnpj: cfg.cnpj });
+          if (result.status !== 200 || result.layout !== '1.02' || result.xsd_valid !== true || result.signed !== true || result.fiscal_submission !== false)
+            throw new Error('Prévia não validada');
+        } catch {
+          return Response.json({ error: 'XML de teste não validado. Nenhuma nota foi transmitida.' }, { status: 422 });
+        }
+      }
 
       // The unique (company_id, idempotency_key) constraint is the durable claim.
       // Never upsert an already claimed fiscal operation, even after rejection.
@@ -414,10 +447,10 @@ export async function handler(req: Request): Promise<Response> {
       }
       let govRes: FiscalGovResponse = {};
       try {
-        govRes = await callSigner<FiscalGovResponse>('/dps', { host: NFSE_HOSTS[environment].sefin, xml,
+        govRes = await callSigner<FiscalGovResponse>(is102 ? '/dps-102' : '/dps', { host: NFSE_HOSTS[environment].sefin, xml, cnpj: cfg.cnpj, dpsId: dpsIdStr,
           pfxB64: certBundle.pfxB64, passphrase: certBundle.passphrase });
       } catch { /* The government may have received the DPS. Never retry blindly. */ }
-      const authorized = confirmedInvoice(govRes, dpsIdStr);
+      const authorized = (!is102 || govRes.schema_valid_102 === true) ? confirmedInvoice(govRes, dpsIdStr) : null;
       const governmentCodes = Array.isArray(govRes.erros) ? govRes.erros.map(e => String(e?.codigo || '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 40)).filter(Boolean).slice(0, 5) : [];
       const errText = authorized ? null : 'Emissão sem confirmação definitiva. Consulte a DPS no governo antes de qualquer nova tentativa.' + (governmentCodes.length ? ' Códigos do governo: ' + governmentCodes.join(', ') : '');
       const { data: updated, error: updateError } = await auth.client.from('nfse_invoices')
@@ -445,22 +478,25 @@ export async function handler(req: Request): Promise<Response> {
         return Response.json({ error: 'Certificado fiscal válido necessário à consulta.' }, { status: 400 });
       if (!isDpsId(invoice.dps_id) || invoice.dps_id.slice(11, 25) !== cfg.cnpj)
         return Response.json({ error: 'A DPS pertence a outro emitente ou não está identificada. Consulte o portal oficial.' }, { status: 409 });
+      const is102 = isPilotInvoice(invoice);
+      if (is102 && (invoice.environment !== 'restricted' || !pilotAllowed(parsed.company_id, { ...cfg, environment: invoice.environment })))
+        return Response.json({ error: 'Consulta do piloto fora do escopo autorizado. Utilize o portal oficial.' }, { status: 403 });
       const signerFailure = await requireSigner(invoice.environment as NfseEnvironment);
       if (signerFailure) return signerFailure;
       const { masterKey } = getSignerConfig();
       const cert = decryptCertificateBundle(cfg.encrypted_cert_bundle, parsed.company_id, masterKey);
       const host = NFSE_HOSTS[invoice.environment as NfseEnvironment].sefin;
-      const get = (path: string) => callSigner<FiscalGovResponse>('/get', { host, path, pfxB64: cert.pfxB64, passphrase: cert.passphrase });
+      const get = (path: string) => callSigner<FiscalGovResponse>(is102 ? '/get-102' : '/get', { host, path, cnpj: cfg.cnpj, dpsId: invoice.dps_id, pfxB64: cert.pfxB64, passphrase: cert.passphrase });
       let changes: Record<string, unknown> | null = null;
       try {
         if (isAccessKey(invoice.access_key)) {
           const event = await get('/SefinNacional/nfse/' + invoice.access_key + '/eventos/101101/1');
-          if (confirmedCancellation(event, invoice.access_key)) changes = { status: 'cancelled', cancelled_at: new Date().toISOString(), error_message: null };
+          if ((!is102 || event.schema_valid_102 === true) && confirmedCancellation(event, invoice.access_key)) changes = { status: 'cancelled', cancelled_at: new Date().toISOString(), error_message: null };
         } else if (isDpsId(invoice.dps_id)) {
           const dps = await get('/SefinNacional/dps/' + invoice.dps_id);
           if (fiscalOk(dps) && isAccessKey(dps.chaveAcesso)) {
             const note = await get('/SefinNacional/nfse/' + dps.chaveAcesso);
-            const confirmed = confirmedInvoice({ ...note, chaveAcesso: note.chaveAcesso || dps.chaveAcesso }, invoice.dps_id);
+            const confirmed = (!is102 || note.schema_valid_102 === true) ? confirmedInvoice({ ...note, chaveAcesso: note.chaveAcesso || dps.chaveAcesso }, invoice.dps_id) : null;
             if (confirmed) changes = { ...confirmed, status: 'authorized', error_message: null, issued_at: new Date().toISOString() };
           }
         }
@@ -505,7 +541,11 @@ export async function handler(req: Request): Promise<Response> {
         return Response.json({ error: 'Identidade fiscal da nota não corresponde ao emitente configurado.' }, { status: 409 });
       const signerFailure = await requireSigner(environment);
       if (signerFailure) return signerFailure;
+      const is102 = isPilotInvoice(invoice);
+      if (is102 && (!pilotAllowed(parsed.company_id, { ...cfg, environment }) || !(await probeSigner('restricted')).restricted102))
+        return Response.json({ error: 'Cancelamento do piloto fora do escopo autorizado.' }, { status: 403 });
       const cancelXml = buildCancellationXml({
+        layout: is102 ? '1.02' : '1.01',
         environment,
         cnpj: cfg.cnpj,
         accessKey: invoice.access_key,
@@ -521,10 +561,10 @@ export async function handler(req: Request): Promise<Response> {
       if (!claimed) return Response.json({ error: 'Já existe uma operação para esta nota.' }, { status: 409 });
       let response: FiscalGovResponse = {};
       try {
-        response = await callSigner<FiscalGovResponse>('/event', { host: NFSE_HOSTS[environment].sefin,
+        response = await callSigner<FiscalGovResponse>(is102 ? '/event-102' : '/event', { cnpj: cfg.cnpj, host: NFSE_HOSTS[environment].sefin,
           chave: invoice.access_key, xml: cancelXml, pfxB64: certBundle.pfxB64, passphrase: certBundle.passphrase });
       } catch { /* Do not resend an ambiguous cancellation. */ }
-      if (!confirmedCancellation(response, invoice.access_key)) return Response.json({ data: claimed, error: 'Cancelamento ainda não confirmado. Consulte a nota antes de tentar novamente.' }, { status: 202 });
+      if ((is102 && response.schema_valid_102 !== true) || !confirmedCancellation(response, invoice.access_key)) return Response.json({ data: claimed, error: 'Cancelamento ainda não confirmado. Consulte a nota antes de tentar novamente.' }, { status: 202 });
       const { data: updated, error: updError } = await auth.client.from('nfse_invoices')
         .update({ status: 'cancelled', cancelled_at: new Date().toISOString(), error_message: null })
         .eq('company_id', parsed.company_id).eq('id', invoice.id).eq('status', 'pending_reconciliation').select('*').maybeSingle();

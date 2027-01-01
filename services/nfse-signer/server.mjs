@@ -19,6 +19,10 @@ if (!['restricted', 'mixed'].includes(SIGNER_SCOPE)) {
   throw new Error('NFSE_SIGNER_SCOPE inválido (restricted ou mixed).');
 }
 
+const PILOT_CNPJ = process.env.NFSE_102_PILOT_CNPJ || '';
+const RESTRICTED_HOST = 'sefin.producaorestrita.nfse.gov.br';
+const pilotEnabled = SIGNER_SCOPE === 'restricted' && /^\d{14}$/.test(PILOT_CNPJ);
+
 const ALLOWED_GOV_HOSTS = new Set([
   'sefin.nfse.gov.br',
   'sefin.producaorestrita.nfse.gov.br',
@@ -168,6 +172,51 @@ function readJsonBody(request) {
   });
 }
 
+// No caller can choose a different destination or certificate in the pilot.
+function pilotCertificate(body) {
+  if (!pilotEnabled || body.host !== RESTRICTED_HOST || body.cnpj !== PILOT_CNPJ)
+    throw Object.assign(new Error('Piloto 1.02 não habilitado para este emitente/ambiente.'), { status: 403 });
+  const cert = parseCertificate(body.pfxB64, body.passphrase);
+  if (cert.expired || cert.cnpj !== PILOT_CNPJ)
+    throw Object.assign(new Error('Certificado incompatível com o piloto.'), { status: 400 });
+  return cert;
+}
+
+function signedPilotXml(body, cert, kind, identifier) {
+  if (typeof body.xml !== 'string' || body.xml.length > 60_000 || /<!DOCTYPE|<!ENTITY|<Signature[ >]/i.test(body.xml))
+    throw Object.assign(new Error('XML de teste inválido.'), { status: 400 });
+  try {
+    const signed = signXml(body.xml, cert.keyPem, cert.certB64);
+    execFileSync('python3', [fileURLToPath(new URL('./validate-preview.py', import.meta.url)), kind, cert.cnpj, identifier],
+      { input: signed, stdio: 'pipe', timeout: 8000, maxBuffer: 16_384 });
+    return signed;
+  } catch {
+    throw Object.assign(new Error('XML de teste não validado. Nenhum envio iniciado.'), { status: 422 });
+  }
+}
+
+function validatedPilotReply(response, kind, key, dpsId) {
+  const json = decodeGovJson(response.body);
+  // Only this bridge, not an upstream JSON field, may set the validation flag.
+  delete json.schema_valid_102;
+  delete json.signedXml;
+  if (kind === 'lookup') return { status: response.status, json };
+  const expectedKey = key || json.chaveAcesso;
+  const xml = kind === 'note' ? json.nfseXml : json.eventoXml;
+  let valid = false;
+  if (response.status >= 200 && response.status < 300 && !json.erros?.length &&
+      /^\d{50}$/.test(expectedKey || '') && typeof xml === 'string' &&
+      (!json.chaveAcesso || json.chaveAcesso === expectedKey)) {
+    try {
+      execFileSync('python3', [fileURLToPath(new URL('./validate-reply-102.py', import.meta.url)), kind, expectedKey, dpsId || ''],
+        { input: xml, stdio: 'pipe', timeout: 8000, maxBuffer: 16_384 });
+      valid = true;
+    } catch { /* Invalid or mismatched echoes are never treated as authorizations. */ }
+  }
+  if (valid && kind === 'note') json.chaveAcesso = expectedKey;
+  return { status: response.status, json: { ...json, schema_valid_102: valid } };
+}
+
 const routes = {
   'GET /health': async () => {
     if (!SIGNER_TOKEN) throw Object.assign(new Error('Serviço não configurado.'), { status: 503 });
@@ -177,7 +226,7 @@ const routes = {
   // A health response alone does not establish token authorization or scope.
   'POST /ready': async () => ({
     status: 200,
-    json: { ok: true, mode: 'multi-tenant-stateless', scope: SIGNER_SCOPE, layout: '1.01' },
+    json: { ok: true, mode: 'multi-tenant-stateless', scope: SIGNER_SCOPE, layout: '1.01', restricted_issue_102: pilotEnabled },
   }),
 
   'POST /validate-cert': async ({ pfxB64, passphrase }) => {
@@ -214,6 +263,41 @@ const routes = {
     return { status: 200, json: { layout: '1.02', xsd_valid: true, signed: true, fiscal_submission: false } };
   },
 
+  'POST /dps-102': async (body) => {
+    const cert = pilotCertificate(body);
+    if (!/^DPS\d{42}$/.test(body.dpsId || '') || body.dpsId.slice(11, 25) !== cert.cnpj)
+      throw Object.assign(new Error('DPS incompatível com o piloto.'), { status: 400 });
+    const signed = signedPilotXml(body, cert, 'dps', body.dpsId);
+    const response = await govRequest(cert, RESTRICTED_HOST, 'POST', '/SefinNacional/nfse', {
+      dpsXmlGZipB64: gzipSync(signed).toString('base64'),
+    });
+    const result = validatedPilotReply(response, 'note', null, body.dpsId);
+    return { ...result, json: { ...result.json, signedXml: signed } };
+  },
+
+  'POST /event-102': async (body) => {
+    const cert = pilotCertificate(body);
+    if (!/^\d{50}$/.test(body.chave || ''))
+      throw Object.assign(new Error('Chave inválida.'), { status: 400 });
+    const signed = signedPilotXml(body, cert, 'event', body.chave);
+    const response = await govRequest(cert, RESTRICTED_HOST, 'POST', '/SefinNacional/nfse/' + body.chave + '/eventos', {
+      pedidoRegistroEventoXmlGZipB64: gzipSync(signed).toString('base64'),
+    });
+    return validatedPilotReply(response, 'event', body.chave, '');
+  },
+
+  'POST /get-102': async (body) => {
+    const cert = pilotCertificate(body);
+    if (typeof body.path !== 'string' || !/^DPS\d{42}$/.test(body.dpsId || '') || body.dpsId.slice(11, 25) !== cert.cnpj)
+      throw Object.assign(new Error('Consulta incompatível com o piloto.'), { status: 400 });
+    const lookup = body.path === '/SefinNacional/dps/' + body.dpsId;
+    const note = body.path.match(/^\/SefinNacional\/nfse\/(\d{50})$/);
+    const event = body.path.match(/^\/SefinNacional\/nfse\/(\d{50})\/eventos\/101101\/1$/);
+    if (!lookup && !note && !event) throw Object.assign(new Error('Consulta não permitida.'), { status: 400 });
+    const response = await govRequest(cert, RESTRICTED_HOST, 'GET', body.path);
+    return validatedPilotReply(response, lookup ? 'lookup' : note ? 'note' : 'event', note?.[1] || event?.[1], body.dpsId);
+  },
+
   'POST /dps': async ({ host, xml, pfxB64, passphrase }) => {
     assertAllowedHost(host);
     if (typeof xml !== 'string' || !/<DPS\b[^>]*\bversao="1\.01">/.test(xml))
@@ -229,6 +313,8 @@ const routes = {
 
   'POST /event': async ({ host, chave, xml, pfxB64, passphrase }) => {
     assertAllowedHost(host);
+    if (typeof xml !== 'string' || !/<pedRegEvento\b[^>]*\bversao="1\.01">/.test(xml))
+      throw Object.assign(new Error('Evento legado aceita somente leiaute 1.01.'), { status: 400 });
     if (typeof chave !== 'string' || !/^\d{50}$/.test(chave)) {
       throw Object.assign(new Error('Chave de acesso inválida (50 dígitos).'), { status: 400 });
     }

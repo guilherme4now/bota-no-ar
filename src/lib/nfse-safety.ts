@@ -9,6 +9,7 @@ export type FiscalGovResponse = {
   eventoXml?: string;
   erros?: Array<{ codigo?: string; descricao?: string }>;
   raw?: string;
+  schema_valid_102?: boolean;
 };
 
 export const isAccessKey = (value: unknown): value is string => typeof value === 'string' && /^\d{50}$/.test(value);
