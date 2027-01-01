@@ -66,7 +66,7 @@ export default function ProtegeModule(props:ProtegeModuleProps){
     <div><ShieldCheck/><h1>Atentai <strong>Protege</strong></h1></div>
     <div className="flex flex-wrap items-center gap-2">
      <Button type="button" variant="outline" onClick={()=>setSection('scams')}><ScanEye className="mr-1.5 h-3.5 w-3.5"/>Testar golpe</Button>
-     <EmergencyQuickAccess onChecklist={()=>{setSection('emergency');window.scrollTo({top:0,behavior:'instant'});}}/>
+     <EmergencyQuickAccess userId={props.userId} onChecklist={()=>{setSection('emergency');window.scrollTo({top:0,behavior:'instant'});}}/>
     </div>
    </header>
   <ProtectionBoundary>

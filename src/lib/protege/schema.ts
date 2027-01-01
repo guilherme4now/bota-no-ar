@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sosSettingsSchema } from './sos';
 export const questionIds = ['home','vehicle','wealth','devices','pix','incident','insurance','dependents','receipts','phone','twoFactor','banks'] as const;
 export const answerSchema = z.enum(['yes','no','unknown','own','rent','family','often','sometimes','never','under10','under100','over100']);
 export const answersSchema = z.record(z.enum(questionIds), answerSchema);
@@ -15,6 +16,7 @@ export const stateSchema = z.object({
   mockPhone: z.string().regex(/^55\d{10,11}$/).nullable().default(null),
   mockMessages: z.array(z.object({id:z.string().uuid(),kind:z.enum(['diagnosis','emergency','quiz','reminder','menu']),at:z.string().datetime(),text:z.string().max(1600),status:z.literal('simulated')})).max(30).default([]),
   reminded: z.array(z.string().max(60)).max(50).default([]),
+  sos: sosSettingsSchema.default({senderName:'',contacts:[]}),
 }).strict();
 export type ProtectionState = z.infer<typeof stateSchema>;
 export type Answers = z.infer<typeof answersSchema>;

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Phone, Siren } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { emergencies } from '@/lib/protege/content';
+const SosPanel = lazy(() => import('./SosPanel'));
 
 // Public telephone numbers, not a dispatch API. Links only open the device's dialer.
 // Source: https://www.gov.br/mcom/pt-br/noticias/2026/setembro/emergencia-voce-sabe-para-quem-ligar-quando-precisa-de-ajuda
@@ -27,16 +28,17 @@ export function EmergencyContacts() {
           <strong className="text-lg tabular-nums">{service.number}</strong>
         </a>
       ))}
-      <p className="text-xs text-muted-foreground">Os links abrem o discador, quando disponível. O Atentai não faz a ligação, não envia sua localização e não aciona equipes de resgate automaticamente.</p>
+      <p className="text-xs text-muted-foreground">Os links abrem o discador, quando disponível. O Atentai não faz a ligação, não envia sua localização sem sua confirmação e não aciona equipes de resgate automaticamente.</p>
     </div>
   );
 }
 
 /** Independent of the private workspace query: no login data, AI or WhatsApp request. */
-export function EmergencyQuickAccess({ onChecklist }: { onChecklist: () => void }) {
+export function EmergencyQuickAccess({ onChecklist, userId }: { onChecklist: () => void; userId?: string }) {
   const [open, setOpen] = useState(false);
+  const [showSos, setShowSos] = useState(false);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={value=>{setOpen(value);if(!value)setShowSos(false);}}>
       <DialogTrigger asChild>
         <Button type="button" variant="destructive" className="min-h-11">
           <Siren size={18} aria-hidden="true" /> Emergência
@@ -48,6 +50,7 @@ export function EmergencyQuickAccess({ onChecklist }: { onChecklist: () => void 
           <DialogDescription>Se estiver em perigo imediato, procure um local seguro e acione o serviço adequado. Não espere uma resposta do WhatsApp.</DialogDescription>
         </DialogHeader>
         <EmergencyContacts />
+        {userId&&<><Button variant="outline" onClick={()=>setShowSos(!showSos)}>{showSos?'Ocultar contatos de confiança':'Avisar contatos de confiança (SOS)'}</Button>{showSos&&<Suspense fallback={<p role="status">Carregando contatos…</p>}><SosPanel userId={userId}/></Suspense>}</>}
         <div className="space-y-2 border-t border-border pt-3">
           <h3 className="text-sm font-semibold">Orientações rápidas</h3>
           {emergencies.map(flow => (
@@ -59,7 +62,7 @@ export function EmergencyQuickAccess({ onChecklist }: { onChecklist: () => void 
             </details>
           ))}
         </div>
-        <Button variant="outline" onClick={() => { setOpen(false); onChecklist(); }}>
+        <Button variant="outline" onClick={() => { setOpen(false); setShowSos(false); onChecklist(); }}>
           Abrir meu checklist de emergência
         </Button>
       </DialogContent>
