@@ -31,6 +31,6 @@ describe('persistência comercial',()=>{
  it('trata concorrência atômica sem sobrescrever versão e impede cobranças prematuras',async()=>{
   mock.saved.mockResolvedValue({data:null,error:{code:'23505'}});
   await expect(publishCommercialCatalog(DEFAULT_COMMERCIAL_CATALOG,0,'other')).rejects.toThrow(/Outro gestor/);
-  expect(subscriptionCheckoutReady()).toBe(false);
+  await expect(subscriptionCheckoutReady()).resolves.toBe(false);
  });
 });
