@@ -4,7 +4,7 @@ import AppSidebar from "@/legacy/AppSidebar";
 import { searchWorkspace } from "@/lib/workspace-search";
 
 afterEach(cleanup);
-const items = [
+const items = ([
   ["home", "Início", "home"], ["bolso", "Atentai no Bolso", "wallet"],
   ["scale", "Escala 5x2", "calendar"], ["protege", "Atentai Protege", "shield"],
   ["nfse", "Atentaí Fiscal", "document"], ["agents", "Agentes IA", "spark"],
@@ -12,12 +12,12 @@ const items = [
   ["subscription", "Minha assinatura", "bolt"], ["tokens", "Saldo de tokens", "zap"],
   ["company-admin", "Organização", "building"], ["platform-admin", "Plataforma", "shield"],
   ["support", "Suporte", "headphones"], ["whatsapp-test", "Teste WhatsApp", "chat"],
-].map(([view, label, icon]) => ({ view, label, icon }));
+] as const).map(([view, label, icon]) => ({ view, label, icon }));
 const props = () => ({
   navItems: items, view: "home", isOpen: false, canAccessTax: true,
   onClose: vi.fn(), onNavigate: vi.fn(), onSignOut: vi.fn(),
 });
-const button = (name: string) => screen.getByRole("button", { name, exact: true });
+const button = (name: string) => screen.getByRole("button", { name });
 
 describe("Grouped workspace sidebar", () => {
   it("prioritizes personal and company products and hides secondary options initially", () => {

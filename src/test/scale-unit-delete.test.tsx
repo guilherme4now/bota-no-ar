@@ -49,7 +49,7 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
     const { rerender } = render(<ScaleModule activeOrg={org} initialSection="fiscal" navigationRequest={1} onSectionChange={onSectionChange} />);
     await screen.findByRole('region', { name: 'Reforma tributária' });
     expect(onSectionChange).toHaveBeenLastCalledWith('fiscal');
-    fireEvent.click(screen.getByRole('button', { name: 'Início', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Início' }));
     await waitFor(() => expect(onSectionChange).toHaveBeenLastCalledWith('overview'));
     rerender(<ScaleModule activeOrg={org} initialSection="fiscal" navigationRequest={2} onSectionChange={onSectionChange} />);
     await screen.findByRole('region', { name: 'Reforma tributária' });
