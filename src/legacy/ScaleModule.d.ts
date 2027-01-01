@@ -8,6 +8,8 @@ export interface ScaleModuleProps {
   } | null;
   initialSection?: string;
   userId?: string;
+  navigationRequest?: number;
+  onSectionChange?: (section: string) => void;
 }
 
 declare const ScaleModule: ComponentType<ScaleModuleProps>;

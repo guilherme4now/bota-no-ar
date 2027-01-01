@@ -42,6 +42,20 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
     expect(mockApiFetch.mock.calls.some(([path]) => String(path).includes('run-agent'))).toBe(false);
   });
 
+  it('reports the active tab and honors repeated sidebar navigation', async () => {
+    mockApiFetch.mockImplementation((path: string) => jsonRes({ data: path.startsWith('/org/units') ? [unitA] : [] }));
+    const org = { company_id: companyId, role: 'owner' };
+    const onSectionChange = vi.fn();
+    const { rerender } = render(<ScaleModule activeOrg={org} initialSection="fiscal" navigationRequest={1} onSectionChange={onSectionChange} />);
+    await screen.findByRole('region', { name: 'Reforma tributária' });
+    expect(onSectionChange).toHaveBeenLastCalledWith('fiscal');
+    fireEvent.click(screen.getByRole('button', { name: 'Início', exact: true }));
+    await waitFor(() => expect(onSectionChange).toHaveBeenLastCalledWith('overview'));
+    rerender(<ScaleModule activeOrg={org} initialSection="fiscal" navigationRequest={2} onSectionChange={onSectionChange} />);
+    await screen.findByRole('region', { name: 'Reforma tributária' });
+    expect(onSectionChange).toHaveBeenLastCalledWith('fiscal');
+  });
+
   it('deletes the selected unit after confirmation and switches to the remaining unit', async () => {
     mockApiFetch.mockImplementation((path: string, init?: RequestInit) => {
       if (path.startsWith('/org/units') && (!init?.method || init.method === 'GET')) {

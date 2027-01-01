@@ -312,7 +312,7 @@ export function workspaceAreas(
       ...areas.map((area) => ({
         view: item.view,
         section: area.key,
-        label: `${name === "NFSe" ? "Atentaí Fácil" : name} · ${area.label}`,
+        label: `${name === "NFSe" ? "Atentaí Fiscal" : name} · ${area.label}`,
         keywords: area.keywords,
       })),
     ];

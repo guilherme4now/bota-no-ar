@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import Icon from './Icon';
 import logoLight from '@/assets/atentai-logo-light.webp.asset.json';
 import './app-sidebar.css';
 
-export default function AppSidebar({ navItems, view, isOpen, onClose, onNavigate, onSignOut }) {
+export default function AppSidebar({ navItems, view, section, canAccessTax = false, isOpen, onClose, onNavigate, onSignOut }) {
   const [collapsed, setCollapsed] = useState(false);
   const sidebarRef = useRef(null);
   const closeRef = useRef(null);
@@ -37,29 +37,47 @@ export default function AppSidebar({ navItems, view, isOpen, onClose, onNavigate
     };
   }, [isOpen, onClose]);
 
-  const primaryOrder = ['home', 'bolso', 'scale', 'protege', 'nfse', 'whatsapp-inbox', 'agents', 'support'];
-  const accountOrder = ['profile', 'subscription', 'tokens', 'company-admin', 'platform-admin'];
+  const groupId = useId();
+  const [expanded, setExpanded] = useState({});
+  const itemsFor = (keys) => keys.map((key) => navItems.find((item) => item.view === key)).filter(Boolean);
+  const personal = itemsFor(['bolso', 'protege']);
+  const business = itemsFor(['scale', 'nfse']).flatMap((item) =>
+    item.view === 'scale' && canAccessTax
+      ? [item, { view: 'scale', section: 'fiscal', label: 'Reforma tributária', icon: 'calculator' }]
+      : [item]);
+  const groups = [
+    { id: 'tools', title: 'Ferramentas', icon: 'spark', items: itemsFor(['agents', 'whatsapp-inbox']) },
+    { id: 'account', title: 'Minha conta', icon: 'user', items: itemsFor(['profile', 'subscription', 'tokens']) },
+    { id: 'admin', title: 'Administração', icon: 'building', items: itemsFor(['company-admin', 'platform-admin']) },
+  ];
+  const activeGroup = groups.find((group) => group.items.some((item) => item.view === view))?.id;
+  useEffect(() => {
+    if (activeGroup) setExpanded((previous) => ({ ...previous, [activeGroup]: true }));
+  }, [activeGroup, view]);
 
-  const primary = primaryOrder
-    .map((key) => navItems.find((item) => item.view === key))
-    .filter(Boolean);
-
-  const account = accountOrder
-    .map((key) => navItems.find((item) => item.view === key))
-    .filter(Boolean);
+  const isCurrent = (item) => view === item.view &&
+    (item.view !== 'scale' || (canAccessTax && section === 'fiscal' ? item.section === 'fiscal' : !item.section));
 
   const renderItem = (item) => (
     <Button
-      key={item.view}
+      key={item.section ? `${item.view}/${item.section}` : item.view}
       variant="ghost"
       title={item.label}
-      aria-current={view === item.view ? 'page' : undefined}
-      className={cn('nav-item', view === item.view && 'active')}
-      onClick={() => onNavigate(item.view)}
+      aria-label={item.label}
+      aria-current={isCurrent(item) ? 'page' : undefined}
+      className={cn('nav-item', item.section && 'nav-subitem', isCurrent(item) && 'active')}
+      onClick={() => item.section ? onNavigate(item.view, item.section) : onNavigate(item.view)}
     >
       <Icon name={item.icon} size={18} />
-      <span>{item.label}</span>
+      <span className="nav-label">{item.label}</span>
     </Button>
+  );
+
+  const renderSection = (title, items) => items.length > 0 && (
+    <section className="nav-section" aria-label={title}>
+      <h2 className="nav-section-title">{title}</h2>
+      {items.map(renderItem)}
+    </section>
   );
 
   return (
@@ -85,16 +103,35 @@ export default function AppSidebar({ navItems, view, isOpen, onClose, onNavigate
       </div>
 
       <nav className="main-nav" aria-label="Navegação principal" data-tour="sidebar-nav">
-        {primary.map(renderItem)}
+        {itemsFor(['home']).map(renderItem)}
+        {renderSection('Pessoal', personal)}
+        {renderSection('Empresa', business)}
+        <div className="nav-separator" />
+        {groups.filter((group) => group.items.length > 0).map((group) => {
+          const open = expanded[group.id] ?? activeGroup === group.id;
+          return (
+            <div className="nav-disclosure" key={group.id}>
+              <Button variant="ghost" className={cn('nav-item nav-group-toggle', activeGroup === group.id && 'group-active')}
+                title={group.title} aria-label={group.title} aria-expanded={open}
+                aria-controls={`${groupId}-${group.id}`}
+                onClick={() => setExpanded((previous) => ({ ...previous, [group.id]: !open }))}>
+                <Icon name={group.icon} size={18} />
+                <span className="nav-label">{group.title}</span>
+                <span className={cn('nav-chevron', open && 'is-expanded')}><Icon name="arrow" size={15} /></span>
+              </Button>
+              <div id={`${groupId}-${group.id}`} className="nav-group-items" hidden={!open}>
+                {open && group.items.map(renderItem)}
+              </div>
+            </div>
+          );
+        })}
       </nav>
 
-      <div className="nav-separator" />
-
-      <nav className="utility-nav" aria-label="Minha conta e gestão">
-        {account.map(renderItem)}
-        <Button variant="ghost" className="nav-item" title="Sair" onClick={onSignOut}>
+      <nav className="utility-nav sidebar-footer" aria-label="Ajuda e saída">
+        {itemsFor(['support']).map(renderItem)}
+        <Button variant="ghost" className="nav-item" title="Sair" aria-label="Sair" onClick={onSignOut}>
           <Icon name="logout" size={18} />
-          <span>Sair</span>
+          <span className="nav-label">Sair</span>
         </Button>
       </nav>
     </aside>

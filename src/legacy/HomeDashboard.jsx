@@ -12,7 +12,7 @@ const AgentModule = lazy(() => import('./AgentModule'));
 const CONTEXTS = {
   wallet: { label: 'Atentai no Bolso', icon: Wallet, view: 'bolso', prompt: 'Me ajude a organizar meus gastos e assinaturas.' },
   scale: { label: 'Atentai Escala 5x2', icon: CalendarDays, view: 'scale', prompt: 'Me dá um resumo sobre a escala 5x2.' },
-  nfse: { label: 'Atentaí Fácil', icon: FileText, view: 'nfse', prompt: '' },
+  nfse: { label: 'Atentaí Fiscal', icon: FileText, view: 'nfse', prompt: '' },
   protege: { label: 'Atentai Protege', icon: ShieldCheck, view: 'protege', prompt: '' },
 };
 
@@ -31,7 +31,7 @@ function HomeNfseWhatsappSim({ onOpenModule }) {
     if (!text) return;
     const parsed = parseNfseWhatsappMessage(text);
     const reply = parsed.readyToConfirm
-      ? `[PRÉVIA — SEM VALOR FISCAL] ${formatCentsBRL(parsed.valueCents)} · cód. ${parsed.suggestedService.code} (${parsed.suggestedService.label}). Nenhuma nota foi emitida. Abra o Atentaí Fácil para revisar e confirmar.`
+      ? `[PRÉVIA — SEM VALOR FISCAL] ${formatCentsBRL(parsed.valueCents)} · cód. ${parsed.suggestedService.code} (${parsed.suggestedService.label}). Nenhuma nota foi emitida. Abra o Atentaí Fiscal para revisar e confirmar.`
       : `Para revisar a prévia, informe: ${parsed.missingFields.join('; ')}. Nenhuma nota foi emitida.`;
     setMessages((prev) => [
       ...prev,
@@ -60,7 +60,7 @@ function HomeNfseWhatsappSim({ onOpenModule }) {
         </div>
         <Button size="sm" variant="outline" className="shrink-0" onClick={onOpenModule}>
           <FileText size={14} className="mr-1.5" />
-          Abrir Atentaí Fácil
+          Abrir Atentaí Fiscal
           <ArrowUpRight size={13} className="ml-1" />
         </Button>
       </div>

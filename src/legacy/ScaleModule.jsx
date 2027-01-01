@@ -94,7 +94,7 @@ const TABS_EMPLOYEE = [
   { key: 'my-requests', label: 'Minhas solicitações' },
 ];
 
-export default function ScaleModule({ activeOrg, initialSection, userId }) {
+export default function ScaleModule({ activeOrg, initialSection, userId, navigationRequest, onSectionChange }) {
   const [tab, setTab] = useState(() => validSection(ALL_MANAGER_SECTIONS, initialSection, 'overview'));
   const [units, setUnits] = useState(null);
   const [unitLoadError, setUnitLoadError] = useState('');
@@ -132,6 +132,13 @@ export default function ScaleModule({ activeOrg, initialSection, userId }) {
   // still comes from the fresh server list, never from browser storage.
   const unitPreferenceKey = userId && companyId ? `atentai:scale:last-unit:${userId}:${companyId}` : null;
   const isManager = activeOrg?.role === 'owner' || activeOrg?.role === 'admin' || activeOrg?.role === 'manager';
+  // Keep the sidebar aligned with in-module navigation, including repeated shortcuts.
+  useEffect(() => {
+    setTab(validSection(ALL_MANAGER_SECTIONS, initialSection, 'overview'));
+  }, [initialSection, navigationRequest]);
+  useEffect(() => {
+    if (isManager) onSectionChange?.(tab);
+  }, [isManager, tab, onSectionChange]);
   const tabs = isManager ? TABS_MANAGER : TABS_EMPLOYEE;
   const selectedUnitObj = (units || []).find((u) => u.id === selectedUnit) || null;
   const unitTimezone = selectedUnitObj?.timezone || 'America/Sao_Paulo';

@@ -77,6 +77,7 @@ describe("Mobile navigation", () => {
   it("provides direct navigation and accessible current section", () => {
     render(<AppSidebar {...sidebar} />);
     expect(screen.getByRole("button", { name: "Escala 5x2" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Minha conta" }));
     fireEvent.click(screen.getByRole("button", { name: "Minha assinatura" }));
     expect(sidebar.onNavigate).toHaveBeenCalledWith("subscription");
     fireEvent.click(screen.getByRole("button", { name: "Suporte" }));

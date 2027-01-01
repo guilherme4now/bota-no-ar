@@ -554,7 +554,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
   }
 
   if (loading && tab !== 'start') {
-    return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando Atentaí Fácil…</p>;
+    return <p role="status" className="p-6 text-sm text-muted-foreground">Carregando Atentaí Fiscal…</p>;
   }
 
   const readyToIssue = backendReady && signerReady && Boolean(config?.has_certificate) &&
@@ -599,7 +599,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         <div>
           <span className="text-xs uppercase tracking-wide text-muted-foreground">{companyName}</span>
           <h2 className="text-xl font-semibold flex flex-wrap items-center gap-2">
-            Atentaí Fácil
+            Atentaí Fiscal
           </h2>
         </div>
       </header>

@@ -10,6 +10,7 @@ const keywords: Record<string, string> = {
   profile: "perfil nome email telefone whatsapp contato conta",
   bolso: "financas gastos despesas receitas supermercado academia netflix spotify orçamento",
   scale: "escala 5x2 cinco dois equipe colaboradores funcionarios turnos ferias folgas jornada crm",
+  nfse: "nfse nfs-e nota fiscal emissão serviços fácil",
   protege: "protecao seguros patrimonio documentos golpes emergencia apolices sinistros",
   agents: "ia assistentes conversar",
   tokens: "creditos saldo recarregar tokens",

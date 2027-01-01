@@ -18,7 +18,7 @@ const TOUR_STEPS: TourStep[] = [
     badge: 'Navegação',
     title: 'Escolha seu módulo',
     description:
-      'No menu lateral você alterna entre Início, Atentai Bolso (finanças), Escala 5x2 (equipe), Atentai Protege e Minha Conta.',
+      'No menu lateral, Pessoal reúne Bolso e Protege; Empresa reúne Escala 5x2, Reforma tributária (quando disponível) e Atentaí Fiscal. Abra Minha conta ou Ferramentas para outras opções.',
     tip: 'No celular, toque no menu no topo para abrir a navegação.',
   },
   {
