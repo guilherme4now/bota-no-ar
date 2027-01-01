@@ -14,7 +14,7 @@ export default function WorkspaceSearch({ items, onNavigate }: WorkspaceSearchPr
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" className="workspace-search-trigger">
+        <Button variant="outline" className="workspace-search-trigger" aria-label="Buscar no Atentai">
           <Search size={16} />
           <span>Buscar no Atentai</span>
         </Button>

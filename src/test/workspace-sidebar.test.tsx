@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import AppSidebar from "@/legacy/AppSidebar";
 import { searchWorkspace } from "@/lib/workspace-search";
 
@@ -101,4 +101,133 @@ describe("Grouped workspace sidebar", () => {
     expect(searchWorkspace(items, "Atentaí Fiscal").map((item) => item.view)).toContain("nfse");
     expect(searchWorkspace(items, "nota fiscal").map((item) => item.view)).toContain("nfse");
   });
+});
+
+describe("Personalized responsive sidebar", () => {
+  afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); });
+  const scoped = { userId: "user-a", organizationId: "org-a" };
+
+  it("remembers explicitly opened groups and compact mode after remount", () => {
+    const p = props();
+    const first = render(<AppSidebar {...p} {...scoped} />);
+    fireEvent.click(button("Minha conta"));
+    fireEvent.click(button("Recolher menu"));
+    expect(screen.queryByRole("button", { name: "Minha assinatura" })).toBeNull();
+    expect(button("Minha conta")).toHaveAttribute("aria-expanded", "false");
+    first.unmount();
+    render(<AppSidebar {...p} {...scoped} />);
+    expect(button("Expandir menu")).toBeVisible();
+    fireEvent.click(button("Expandir menu"));
+    expect(button("Minha conta")).toHaveAttribute("aria-expanded", "true");
+    expect(button("Minha assinatura")).toBeVisible();
+  });
+
+  it("opens the full menu for a compact group and keeps its actions available", () => {
+    render(<AppSidebar {...props()} {...scoped} />);
+    fireEvent.click(button("Recolher menu"));
+    fireEvent.click(button("Ferramentas"));
+    expect(button("Recolher menu")).toBeVisible();
+    expect(button("Ferramentas")).toHaveAttribute("aria-expanded", "true");
+    expect(button("Chat WhatsApp")).toBeVisible();
+  });
+
+  it("separates preferences across organizations and accounts even on mounted scope changes", () => {
+    const p = props();
+    const { rerender } = render(<AppSidebar {...p} {...scoped} />);
+    fireEvent.click(button("Administração"));
+    rerender(<AppSidebar {...p} {...scoped} organizationId="org-b" />);
+    expect(button("Administração")).toHaveAttribute("aria-expanded", "false");
+    rerender(<AppSidebar {...p} {...scoped} userId="user-b" />);
+    expect(button("Administração")).toHaveAttribute("aria-expanded", "false");
+    rerender(<AppSidebar {...p} {...scoped} />);
+    expect(button("Administração")).toHaveAttribute("aria-expanded", "true");
+    rerender(<AppSidebar {...p} {...scoped} navItems={items.filter((item) => !["company-admin", "platform-admin"].includes(item.view))} />);
+    expect(screen.queryByRole("button", { name: "Administração" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Plataforma" })).toBeNull();
+  });
+
+  it("temporarily reveals a deep-linked group without permanently opening it", () => {
+    const p = props();
+    const first = render(<AppSidebar {...p} {...scoped} view="subscription" />);
+    expect(button("Minha conta")).toHaveAttribute("aria-expanded", "true");
+    first.rerender(<AppSidebar {...p} {...scoped} view="home" />);
+    expect(button("Minha conta")).toHaveAttribute("aria-expanded", "false");
+    first.unmount();
+    render(<AppSidebar {...p} {...scoped} />);
+    expect(button("Minha conta")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("does not carry compact desktop mode into the mobile drawer and restores it on desktop", () => {
+    const p = props();
+    const first = render(<AppSidebar {...p} {...scoped} />);
+    fireEvent.click(button("Recolher menu"));
+    first.unmount();
+    let matches = true;
+    const listeners = new Set<(event: { matches: boolean }) => void>();
+    vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
+      get matches() { return matches; }, media, onchange: null,
+      addListener: vi.fn(), removeListener: vi.fn(),
+      addEventListener: (_type: string, listener: any) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: any) => listeners.delete(listener),
+      dispatchEvent: () => true,
+    }));
+    const { rerender } = render(<AppSidebar {...p} {...scoped} isOpen />);
+    expect(screen.getByRole("dialog", { name: "Menu de navegação" })).not.toHaveClass("is-collapsed");
+    expect(button("Escala 5x2")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Expandir menu" })).toBeNull();
+    matches = false;
+    // A real viewport transition changes the media query and closes the drawer.
+    fireEvent(window, new Event("resize"));
+    act(() => { for (const listener of listeners) listener({ matches }); });
+    rerender(<AppSidebar {...p} {...scoped} isOpen={false} />);
+    expect(button("Expandir menu")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("makes the background inert while mobile navigation is open and restores focus", () => {
+    vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
+      matches: true, media, onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: () => true,
+    }));
+    const p = props();
+    const renderShell = (open: boolean) => <div className="app-shell">
+      <AppSidebar {...p} {...scoped} isOpen={open} />
+      <main><button>Menu principal</button><button>Conteúdo</button></main>
+    </div>;
+    const { rerender } = render(renderShell(false));
+    const opener = button("Menu principal");
+    const main = screen.getByRole("main");
+    opener.focus();
+    expect(document.getElementById("workspace-sidebar")).toHaveAttribute("inert");
+    rerender(renderShell(true));
+    expect(main).toHaveAttribute("inert");
+    expect(screen.getByRole("dialog")).toHaveAttribute("aria-modal", "true");
+    expect(button("Fechar menu")).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(p.onClose).toHaveBeenCalledOnce();
+    rerender(renderShell(false));
+    expect(main).not.toHaveAttribute("inert");
+    expect(opener).toHaveFocus();
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("cycles keyboard focus inside the open mobile drawer", () => {
+    vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
+      matches: true, media, onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: () => true,
+    }));
+    // jsdom has no layout; model rendered vs hidden buttons for the focus trap.
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(function (this: HTMLElement) {
+      return (this.closest("[hidden]") ? [] : [{}]) as unknown as DOMRectList;
+    });
+    render(<AppSidebar {...props()} {...scoped} isOpen />);
+    const close = button("Fechar menu");
+    const last = button("Sair");
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(close).toHaveFocus();
+  });
+
 });

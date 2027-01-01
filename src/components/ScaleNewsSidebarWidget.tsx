@@ -86,6 +86,7 @@ export function ScaleNewsSidebarWidget({
         <button
           type="button"
           className="topbar-news-pill"
+          aria-label="Radar de mudanças da Escala 5x2"
           title={latest ? `Radar Escala 5x2: ${latest.title}` : 'Notícias e mudanças na Escala 5x2'}
           onClick={() => setOpen(true)}
         >

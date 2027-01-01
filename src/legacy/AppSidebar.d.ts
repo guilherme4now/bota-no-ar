@@ -1,9 +1,17 @@
-import type { JSX } from "react";
-export default function AppSidebar(props: {
-  navItems: {view: string; label: string; icon: string}[];
+import type { ComponentType } from "react";
+
+export interface AppSidebarProps {
+  navItems: readonly { view: string; label: string; icon: string }[];
   view: string;
+  section?: string | undefined;
+  canAccessTax?: boolean;
+  userId?: string | undefined;
+  organizationId?: string | null | undefined;
   isOpen: boolean;
   onClose: () => void;
-  onNavigate: (view: string) => void;
+  onNavigate: (view: string, section?: string) => void;
   onSignOut: () => void;
-}): JSX.Element;
+}
+
+declare const AppSidebar: ComponentType<AppSidebarProps>;
+export default AppSidebar;
