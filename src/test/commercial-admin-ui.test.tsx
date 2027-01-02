@@ -16,6 +16,39 @@ beforeEach(()=>{
 });
 afterEach(cleanup);
 describe('fluxo comercial na interface',()=>{
+ it('cria um rascunho dos quatro módulos sem mudar os planos existentes ou o preço',async()=>{
+  render(<PlatformCommercialTab/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Criar combo completo'}));
+  const newPlan=screen.getByRole('heading',{name:'Atentaí Completo'}).closest('article')!;
+  const card=within(newPlan);
+  expect(card.getByRole('checkbox',{name:'À venda'})).not.toBeChecked();
+  expect(card.getByLabelText('Mensal (R$) · Atentaí Completo')).toHaveValue(null);
+  for(const module of ['Atentaí no Bolso','Atentaí Escala 5x2','Atentaí Protege','Atentaí Fiscal'])expect(card.getByRole('checkbox',{name:module})).toBeChecked();
+  expect(screen.getByRole('heading',{name:'Combo Total'})).toBeInTheDocument();
+  expect(screen.getByLabelText('Mensal (R$) · Combo Total')).toHaveValue(119);
+  expect(within(screen.getByRole('region',{name:'Criar combos'})).getByRole('button',{name:'Já existe no catálogo'})).toBeDisabled();
+  expect(mocks.save).not.toHaveBeenCalled();
+  fireEvent.click(card.getByRole('checkbox',{name:'À venda'}));
+  expect(screen.getByRole('button',{name:'Revisar publicação'})).toBeDisabled();
+  fireEvent.change(card.getByLabelText('Mensal (R$) · Atentaí Completo'),{target:{value:'149'}});
+  fireEvent.click(screen.getByRole('button',{name:'Revisar publicação'}));
+  expect(within(screen.getByLabelText('Revisão das ofertas')).getByText('Atentaí Completo')).toBeVisible();
+  expect(mocks.save).not.toHaveBeenCalled();
+ });
+ it('prepara os modelos pessoal e empresa, permitindo descartar sem salvar',async()=>{
+  render(<PlatformCommercialTab/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Criar combo pessoal'}));
+  fireEvent.click(screen.getByRole('button',{name:'Criar combo empresa'}));
+  const personal=within(screen.getByRole('heading',{name:'Atentaí Pessoal'}).closest('article')!);
+  const business=within(screen.getByRole('heading',{name:'Atentaí Empresa'}).closest('article')!);
+  expect(personal.getByRole('checkbox',{name:'Atentaí Protege'})).toBeChecked();
+  expect(personal.getByRole('checkbox',{name:'Atentaí Fiscal'})).not.toBeChecked();
+  expect(business.getByRole('checkbox',{name:'Atentaí Escala 5x2'})).toBeChecked();
+  expect(business.getByRole('checkbox',{name:'Atentaí Fiscal'})).toBeChecked();
+  fireEvent.click(screen.getByRole('button',{name:'Descartar alterações'}));
+  expect(screen.queryByRole('heading',{name:'Atentaí Pessoal'})).toBeNull();
+  expect(mocks.save).not.toHaveBeenCalled();
+ });
  it('edita Protege, mostra revisão e exige confirmação explícita de publicação',async()=>{
   render(<PlatformCommercialTab/>);
   const field=await screen.findByLabelText('Mensal (R$) · Atentaí Protege');

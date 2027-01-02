@@ -8,6 +8,14 @@ import { catalogSchema, formatCommercialMoney, MODULES, moduleKeys, publicCommer
 type AdminState=Awaited<ReturnType<typeof getAdminCommercialCatalog>>;
 const ZONE='America/Sao_Paulo';
 const inputClass='w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
+// Templates create inactive drafts; pricing and publication remain a global-admin decision.
+const comboTemplates: ReadonlyArray<Pick<CommercialPlan,'name'|'description'|'modules'> & {label:string}> = [
+  {label:'Pessoal',name:'Atentaí Pessoal',description:'Finanças pessoais e proteção patrimonial em um plano.',modules:['wallet','protege']},
+  {label:'Empresa',name:'Atentaí Empresa',description:'Gestão da equipe, orientação tributária e área fiscal.',modules:['scale','facil']},
+  {label:'Completo',name:'Atentaí Completo',description:'Bolso, Escala 5x2, Protege e Fiscal em uma assinatura.',modules:[...moduleKeys]},
+];
+const sameModules=(a:CommercialPlan['modules'],b:CommercialPlan['modules'])=>a.length===b.length&&a.every(m=>b.includes(m));
+
 function localDate(iso:string) {
   return Number.isFinite(Date.parse(iso))?formatInTimeZone(iso,ZONE,"yyyy-MM-dd'T'HH:mm"):'';
 }
@@ -54,7 +62,13 @@ export default function PlatformCommercialTab({onDirtyChange}:{onDirtyChange?:(d
   const validation=draft?catalogSchema.safeParse(draft):null;
   const changePlan=(key:string,patch:Partial<CommercialPlan>)=>{setReview(false);setDraft(d=>d?{...d,plans:d.plans.map(p=>p.key===key?{...p,...patch}:p)}:d);};
   const changeCampaign=(id:string,patch:Partial<CommercialCampaign>)=>{setReview(false);setDraft(d=>d?{...d,campaigns:d.campaigns.map(c=>c.id===id?{...c,...patch}:c)}:d);};
-  const addCombo=()=>{setReview(false);setDraft(d=>d?{...d,plans:[...d.plans,{key:'combo_'+crypto.randomUUID().replaceAll('-','').slice(0,16),name:'Novo combo',description:'Escolha os módulos incluídos.',modules:['wallet','protege'],monthlyCents:null,annualCents:null,active:false}]}:d);};
+  const addCombo=(template?:Pick<CommercialPlan,'name'|'description'|'modules'>)=>{
+    setReview(false);
+    setDraft(d=>{
+      if(!d||d.plans.length>=30||(template&&d.plans.some(p=>sameModules(p.modules,template.modules))))return d;
+      return {...d,plans:[...d.plans,{key:'combo_'+crypto.randomUUID().replaceAll('-','').slice(0,16),name:template?.name??'Novo combo',description:template?.description??'Escolha os módulos incluídos.',modules:template?[...template.modules]:['wallet','protege'],monthlyCents:null,annualCents:null,active:false}]};
+    });
+  };
   const newCampaign=(coupon:boolean)=>{
     const now=new Date();
     setReview(false);setDraft(d=>d?{...d,campaigns:[...d.campaigns,{id:crypto.randomUUID(),name:coupon?'Novo cupom':'Nova promoção',plans:[(d.plans.find(p=>p.active)??d.plans[0]!).key],interval:'month',kind:'percentage',value:10,code:coupon?'NOVO_'+crypto.randomUUID().slice(0,8).toUpperCase():null,startsAt:now.toISOString(),endsAt:new Date(now.getTime()+7*86400000).toISOString(),maxUses:null,active:false}]}:d);
@@ -91,6 +105,25 @@ export default function PlatformCommercialTab({onDirtyChange}:{onDirtyChange?:(d
     </nav>
     <fieldset disabled={saving||loading} className="min-w-0 space-y-4" key={formKey}>
     {tab==='plans'&&<>
+      <section aria-label="Criar combos" className="space-y-3 rounded-xl border border-border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-semibold">Criar combo</h4>
+          <Button variant="outline" size="sm" type="button" onClick={()=>addCombo()} disabled={draft.plans.length>=30}>Personalizado</Button>
+        </div>
+        <p className="text-sm text-muted-foreground">Escolha um modelo ou combine os módulos. O combo nasce como rascunho, sem preço e fora de venda, até sua revisão.</p>
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+          {comboTemplates.map(template=>{
+            const exists=draft.plans.some(p=>sameModules(p.modules,template.modules));
+            return <article key={template.label} className="flex flex-col gap-2 rounded-xl border border-border p-3">
+              <strong>{template.name}</strong>
+              <p className="flex-1 text-sm text-muted-foreground">{template.modules.map(m=>MODULES[m]).join(' + ')}</p>
+              <Button type="button" variant="outline" size="sm" className="w-full" disabled={exists||draft.plans.length>=30} onClick={()=>addCombo(template)}>
+                {exists?'Já existe no catálogo':'Criar combo '+template.label.toLowerCase()}
+              </Button>
+            </article>;
+          })}
+        </div>
+      </section>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
       {draft.plans.map(p=><article key={p.key} className="space-y-3 rounded-xl border border-border bg-card p-4">
         <div className="flex items-start justify-between gap-2"><div><h4 className="font-semibold text-base">{p.name}</h4><p className="text-xs text-muted-foreground">{p.modules.map(m=>MODULES[m]).join(' · ')}</p></div><label className="flex items-center gap-1 text-xs whitespace-nowrap"><input type="checkbox" checked={p.active} onChange={e=>changePlan(p.key,{active:e.target.checked})}/> À venda</label></div>
@@ -102,7 +135,6 @@ export default function PlatformCommercialTab({onDirtyChange}:{onDirtyChange?:(d
         <p className="text-xs text-muted-foreground">{p.active?'Oferta visível quando publicada.':'Não disponível para novas contratações.'}</p>
       </article>)}
       </div>
-      <Button variant="outline" onClick={addCombo} disabled={draft.plans.length>=30}>+ Criar combo personalizado</Button>
     </>}
     {tab==='campaigns'&&<>
       <p className="text-sm text-muted-foreground">Descontos não acumulam. A campanha automática mais vantajosa é exibida; ao informar cupom, aplica-se apenas o cupom selecionado. Vigência em horário de Brasília.</p>
