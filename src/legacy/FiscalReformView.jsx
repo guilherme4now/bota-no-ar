@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 const AgentModule = lazy(() => import('./AgentModule'));
 
 // A benefit of Escala, not a separate subscription or a scheduling workspace.
-export default function FiscalReformView({ activeOrg, onSectionChange }) {
+export default function FiscalReformView({ activeOrg, onSectionChange, growthOffer }) {
   const [consultation, setConsultation] = useState(null);
   useEffect(() => { onSectionChange?.('fiscal'); }, [onSectionChange]);
   const openConsultation = prompt => setConsultation(previous => ({
@@ -43,6 +43,7 @@ export default function FiscalReformView({ activeOrg, onSectionChange }) {
           </Suspense>
         </section>
       )}
+      {growthOffer && <div className="mt-4">{growthOffer}</div>}
     </div>
   );
 }

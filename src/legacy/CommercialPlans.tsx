@@ -63,7 +63,7 @@ export default function PublicCommercialPlans({onAuth}:{onAuth:(mode:string,plan
       {hasAnnual&&<div className="flex justify-center gap-2 my-4" aria-label="Período da assinatura"><Button variant={interval==='month'?'default':'outline'} aria-pressed={interval==='month'} disabled={!hasMonthly} onClick={()=>setInterval('month')}>Mensal</Button><Button variant={interval==='year'?'default':'outline'} aria-pressed={interval==='year'} onClick={()=>setInterval('year')}>Anual</Button></div>}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 max-w-[1080px] mx-auto">{shown.map(p=>{
         const PlanIcon=p.modules.length===1?icons[p.modules[0]!] : Layers;
-        const highlights=p.modules.length===1?features[p.modules[0]!]??[]:p.modules.map(m=>'Inclui '+MODULES[m]);
+        const highlights=p.modules.length===1?features[p.modules[0]!]??[]:[...p.modules.map(m=>'Inclui '+MODULES[m]),...(p.modules.includes('scale')?['Reforma Tributária inclusa na Escala 5x2']:[]),...(p.modules.includes('facil')?['NFS-e conforme habilitação e integração fiscal']:[])];
         return <article key={p.key} className={`pricing-card ${p.key==='scale'?'featured':''}`}>
           <div className="pricing-header"><span className="pricing-icon"><PlanIcon size={24}/></span><h3>{p.name}</h3></div>
           <CommercialPrice plan={p} interval={interval}/><p className="text-sm text-muted-foreground">{p.description}</p>

@@ -38,6 +38,7 @@ export interface NfseModuleProps {
   companyId: string;
   companyName: string;
   initialSection?: string | undefined;
+  growthOffer?: import("react").ReactNode;
 }
 
 import { ModuleNavigation } from './ModuleNavigation';
@@ -116,7 +117,7 @@ function writeSavedTakers(companyId: string, list: SavedTaker[]) {
   }
 }
 
-export default function NfseModule({ companyId, companyName, initialSection }: NfseModuleProps) {
+export default function NfseModule({ companyId, companyName, initialSection, growthOffer }: NfseModuleProps) {
   const [tab, setTab] = useState<NfseTab>(() => resolveTab(initialSection));
   const [config, setConfig] = useState<NfseConfigRow | null>(null);
   const [invoices, setInvoices] = useState<NfseInvoiceRow[]>([]);
@@ -601,7 +602,7 @@ export default function NfseModule({ companyId, companyName, initialSection }: N
         { key: 'config', label: 'Configuração fiscal', icon: Settings },
       ]} />
 
-      {tab === 'start' && <NfseEasyStart companyConfigured={Boolean(config?.has_certificate)} backendReady={!loading && backendReady} hasCompany={Boolean(companyId)} onConfigure={() => setTab('config')} onIssue={() => setTab('issue')} onSimulation={() => setTab('simulation')} />}
+      {tab === 'start' && <><NfseEasyStart companyConfigured={Boolean(config?.has_certificate)} backendReady={!loading && backendReady} hasCompany={Boolean(companyId)} onConfigure={() => setTab('config')} onIssue={() => setTab('issue')} onSimulation={() => setTab('simulation')} />{growthOffer}</>}
 
       {/* Checklist de prontidão em 3 passos */}
       {tab !== 'start' && tab !== 'simulation' && <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">

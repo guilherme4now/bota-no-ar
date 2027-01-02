@@ -11,7 +11,7 @@ const inputClass='w-full min-w-0 rounded-md border border-border bg-background p
 // Templates create inactive drafts; pricing and publication remain a global-admin decision.
 const comboTemplates: ReadonlyArray<Pick<CommercialPlan,'name'|'description'|'modules'> & {label:string}> = [
   {label:'Pessoal',name:'Atentaí Pessoal',description:'Finanças pessoais e proteção patrimonial em um plano.',modules:['wallet','protege']},
-  {label:'Empresa',name:'Atentaí Empresa',description:'Gestão da equipe, orientação tributária e área fiscal.',modules:['scale','facil']},
+  {label:'Empresa',name:'Atentaí Empresa',description:'Escala 5x2 com Reforma Tributária inclusa, formalização e área fiscal para NFS-e conforme habilitação.',modules:['scale','facil']},
   {label:'Completo',name:'Atentaí Completo',description:'Bolso, Escala 5x2, Protege e Fiscal em uma assinatura.',modules:[...moduleKeys]},
 ];
 const sameModules=(a:CommercialPlan['modules'],b:CommercialPlan['modules'])=>a.length===b.length&&a.every(m=>b.includes(m));

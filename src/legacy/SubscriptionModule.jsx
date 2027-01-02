@@ -7,7 +7,8 @@ import { createAtentaiBillingPortal } from '@/lib/billing/stripe-checkout.functi
 import { createMercadoPagoCheckout } from '@/lib/billing/mercadopago.functions';
 import MercadoPagoOrders, {useMercadoPagoAvailability,useMpRequestId} from './MercadoPagoOrders';
 import { previewCommercialQuote } from '@/lib/billing/commercial-catalog.functions';
-import { availableBillingInterval } from '@/lib/billing/commercial-catalog';
+import { availableBillingInterval, MODULES } from '@/lib/billing/commercial-catalog';
+import { commercialFocus, contextualPlans, rankContextualPlans, contextualCheckoutAllowed, contextualPlanKind, hasModuleAccess, publishedBundleSavings } from '@/lib/billing/module-recommendations';
 import { CommercialPrice, useCommercialCatalog } from './CommercialPlans';
 import { getEnterpriseContactUrl, getWhiteLabelContactUrl } from '@/lib/billing/commercial-contact';
 
@@ -37,13 +38,14 @@ const STATUS_LABELS = {
   canceled: 'Cancelado', expired: 'Expirado', incomplete: 'Incompleto',
 };
 
-export default function SubscriptionModule({ onNavigate, activeOrg }) {
+export default function SubscriptionModule({ onNavigate, activeOrg, initialSection, enabledModules = [] }) {
   const { balance, loading: balanceLoading } = useTokenBalance();
   const [subscription, setSubscription] = useState(null);
   const [usage, setUsage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [showPlans, setShowPlans] = useState(false);
+  const [planFocus, setPlanFocus] = useState(() => commercialFocus(initialSection));
+  const [showPlans, setShowPlans] = useState(() => Boolean(commercialFocus(initialSection)));
   const [portalBusy, setPortalBusy] = useState(false);
   const [portalNotice, setPortalNotice] = useState('');
   const openPortal = useServerFn(createAtentaiBillingPortal);
@@ -179,7 +181,7 @@ export default function SubscriptionModule({ onNavigate, activeOrg }) {
       <section className="sub-actions-section">
         <h3 className="section-h3">Ações</h3>
         <div className="sub-actions-grid">
-          <button className="sub-action-card" onClick={() => setShowPlans(true)}>
+          <button className="sub-action-card" onClick={() => { setPlanFocus(null); setShowPlans(true); }}>
             <span className="sub-action-icon"><SubIcon name="bolt" size={20} /></span>
             <div>
               <strong>Ver planos disponíveis</strong>
@@ -259,25 +261,36 @@ export default function SubscriptionModule({ onNavigate, activeOrg }) {
         </div>
       </section>
 
-      {showPlans && <PlansModal onClose={() => setShowPlans(false)} activeOrg={activeOrg} />}
+      {showPlans && <PlansModal onClose={() => setShowPlans(false)} activeOrg={activeOrg} focus={planFocus} enabledModules={enabledModules} onNavigate={onNavigate} />}
     </div>
   );
 }
 
-function PlansModal({ onClose, activeOrg }) {
+export function PlansModal({ onClose, activeOrg, focus = null, enabledModules = [], onNavigate }) {
   const catalog=useCommercialCatalog();
   const previewQuote=useServerFn(previewCommercialQuote);
   const startCheckout=useServerFn(createMercadoPagoCheckout);
   const payment=useMercadoPagoAvailability();
   const requestId=useMpRequestId();
   const [preferredInterval,setInterval]=useState('month');
+  const [showAll,setShowAll]=useState(!focus);
   const [coupon,setCoupon]=useState('');
   const [quote,setQuote]=useState(null);
   const [busy,setBusy]=useState(null);
   const [notice,setNotice]=useState('');
   const plans=catalog.data?.plans||[];
-  const interval=availableBillingInterval(plans,preferredInterval);
-  const visible=plans.filter(p=>interval==='month'?p.monthly:p.annual);
+  const originTarget=commercialFocus(focus);
+  const target=showAll?null:originTarget;
+  const alreadyAvailable=target&&hasModuleAccess(enabledModules,target);
+  const candidates=target?contextualPlans(plans,target,enabledModules):plans;
+  const interval=availableBillingInterval(candidates,preferredInterval);
+  const visible=target?rankContextualPlans(candidates,target,enabledModules,interval):plans.filter(p=>interval==='month'?p.monthly:p.annual);
+  const canManage=Boolean(activeOrg?.company_id&&['owner','admin'].includes(activeOrg.role));
+  const isContextPlan=(p)=>Boolean(originTarget&&p.modules.includes(originTarget));
+  const canCheckout=(p)=>Boolean(payment.ready&&catalog.data&&!catalog.data.referenceOnly&&(!isContextPlan(p)||((payment.mode==='test'||catalog.data.checkoutReady)&&contextualCheckoutAllowed(p,originTarget,enabledModules,canManage))));
+  const savings=(p)=>target&&contextualPlanKind(p,enabledModules)==='bundle'&&!catalog.data?.referenceOnly?publishedBundleSavings(p,plans,interval):null;
+  const isFiscalOffer=target==='facil';
+  const openModule=()=>{onClose();onNavigate?.(isFiscalOffer?'nfse':'scale',isFiscalOffer?'simulation':undefined);};
   const selectedQuote=(p)=>quote&&quote.revision===catalog.data?.revision&&quote.quote.planId===p.key&&quote.quote.interval===interval&&quote.couponCode===coupon.trim()?quote.quote:null;
 
   async function applyCoupon(p) {
@@ -291,7 +304,7 @@ function PlansModal({ onClose, activeOrg }) {
     finally{setBusy(null);}
   }
   async function checkout(p) {
-    if(!payment.ready||catalog.data?.referenceOnly)return;
+    if(!canCheckout(p)||busy!==null)return;
     const applied=selectedQuote(p);
     const offer=applied||(interval==='month'?p.monthly:p.annual);
     if(!offer)return;
@@ -311,19 +324,31 @@ function PlansModal({ onClose, activeOrg }) {
   return <div className="auth-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
     <section role="dialog" aria-modal="true" aria-label="Planos e assinatura" className="auth-card" style={{width:'min(100%, 680px)',maxHeight:'85dvh',overflowY:'auto'}}>
       <button className="auth-close" onClick={onClose} aria-label="Fechar">×</button>
-      <div className="auth-heading"><h2>Planos e assinatura</h2><p>Compare os planos disponíveis para novas contratações.</p></div>
+      <div className="auth-heading"><h2>{target ? (isFiscalOffer?'Adicione o Atentaí Fiscal':'Escala 5x2 + Reforma Tributária') : 'Planos e assinatura'}</h2><p>{target ? 'Compare o módulo individual e os combos disponíveis. Sua assinatura atual não será alterada ao consultar as ofertas.' : 'Compare os planos disponíveis para novas contratações.'}</p></div>
+      {target && <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-2 text-sm">
+        <p>{isFiscalOffer?'Simule notas de serviço e conheça a formalização. A emissão oficial depende da habilitação e da integração fiscal.':'A Reforma Tributária está inclusa em qualquer plano com Escala 5x2, sem assinatura separada.'}</p>
+        {isFiscalOffer&&<Button size="sm" variant="outline" onClick={openModule}>Experimentar simulação de nota</Button>}
+        {!canManage&&<p className="text-xs text-muted-foreground">A contratação é realizada pelo responsável da empresa.</p>}
+        <Button variant="ghost" size="sm" disabled={busy!==null} onClick={()=>{setShowAll(true);setQuote(null);setNotice('');}}>Comparar todos os planos</Button>
+      </div>}
+      {!target&&focus&&<Button variant="ghost" size="sm" disabled={busy!==null} onClick={()=>{setShowAll(false);setQuote(null);setNotice('');}}>Voltar às recomendações</Button>}
       {payment.loading?<p role="status">Consultando pagamentos…</p>:!payment.ready?<p className="rounded-lg border border-border p-3 text-sm">Mercado Pago em homologação. Nenhuma cobrança será iniciada.</p>:<p className="rounded-lg border border-border p-3 text-sm">{payment.mode==='test'?'Teste Mercado Pago: não libera acesso real.':'Pagamento único do período, sem renovação automática. Pix ou cartão conforme disponibilidade no Mercado Pago.'}</p>}
       {catalog.data?.referenceOnly&&<p className="text-xs text-muted-foreground">Valores de referência.</p>}
       {catalog.loading?<p role="status">Carregando ofertas…</p>:catalog.error?<div role="alert"><p>{catalog.error}</p><Button variant="outline" onClick={()=>void catalog.refresh()}>Tentar novamente</Button></div>:<>
-        <div className="flex flex-wrap gap-2 my-3"><Button size="sm" variant={interval==='month'?'default':'outline'} aria-pressed={interval==='month'} disabled={busy!==null||!plans.some(p=>p.monthly)} onClick={()=>{setInterval('month');setQuote(null);}}>Mensal</Button>{plans.some(p=>p.annual)&&<Button size="sm" variant={interval==='year'?'default':'outline'} aria-pressed={interval==='year'} disabled={busy!==null} onClick={()=>{setInterval('year');setQuote(null);}}>Anual</Button>}</div>
-        <label className="block mb-3 text-sm">Tem cupom? <input className="w-full rounded-lg border border-border bg-background px-3 py-2" value={coupon} disabled={busy!==null} maxLength={32} placeholder="Código do cupom" onChange={e=>{setCoupon(e.target.value.toUpperCase());setQuote(null);setNotice('');}}/></label>
+        <div className="flex flex-wrap gap-2 my-3"><Button size="sm" variant={interval==='month'?'default':'outline'} aria-pressed={interval==='month'} disabled={busy!==null||!candidates.some(p=>p.monthly)} onClick={()=>{setInterval('month');setQuote(null);}}>Mensal</Button>{candidates.some(p=>p.annual)&&<Button size="sm" variant={interval==='year'?'default':'outline'} aria-pressed={interval==='year'} disabled={busy!==null} onClick={()=>{setInterval('year');setQuote(null);}}>Anual</Button>}</div>
+        {!!visible.length&&<label className="block mb-3 text-sm">Tem cupom? <input className="w-full rounded-lg border border-border bg-background px-3 py-2" value={coupon} disabled={busy!==null} maxLength={32} placeholder="Código do cupom" onChange={e=>{setCoupon(e.target.value.toUpperCase());setQuote(null);setNotice('');}}/></label>}
         {notice&&<p role="status" className="auth-message">{notice}</p>}
-        <div className="space-y-3">{visible.map(p=><article key={p.key} className="rounded-xl border border-border bg-card p-3 space-y-2"><strong>{p.name}</strong><p className="text-xs text-muted-foreground">{p.description}</p><CommercialPrice plan={p} interval={interval}/>
+        <div className="space-y-3">{visible.map(p=><article key={p.key} className="rounded-xl border border-border bg-card p-3 space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><strong>{p.name}</strong>{target&&<span className="text-xs font-medium text-primary">{contextualPlanKind(p,enabledModules)==='addition'?'Módulo individual':contextualPlanKind(p,enabledModules)==='comparison'?'Combo para comparar':'Plano combinado'}</span>}</div><p className="text-xs text-muted-foreground">{p.description}</p>
+          <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{p.modules.map(m=><li key={m}>✓ {MODULES[m]}</li>)}{p.modules.includes('scale')&&<li>✓ Reforma Tributária inclusa</li>}</ul>
+          <CommercialPrice plan={p} interval={interval}/>
+          {savings(p)!==null&&<p className="text-xs font-medium text-primary">{formatBRL(savings(p))} a menos que contratar esses módulos separadamente no mesmo período, pelos preços publicados.</p>}
+          {isContextPlan(p)&&contextualPlanKind(p,enabledModules)==='comparison'&&<p className="text-xs text-muted-foreground">Este combo contém módulo já disponível na sua conta. O valor é do período integral; não há troca com cobrança proporcional automática. Compare para uma contratação futura.</p>}
           {selectedQuote(p)&&<p className="text-sm font-medium">Com cupom: {formatBRL(selectedQuote(p).priceCents)}/{interval==='month'?'mês':'ano'}</p>}
           <div className="flex flex-wrap gap-2">{coupon.trim()&&<Button size="sm" variant="outline" disabled={busy!==null} onClick={()=>void applyCoupon(p)}>Simular cupom</Button>}
-          {payment.ready&&!catalog.data?.referenceOnly&&<Button size="sm" disabled={busy!==null||!!coupon.trim()&&!selectedQuote(p)} onClick={()=>void checkout(p)}>{busy===p.key?'Preparando…':payment.mode==='test'?'Testar Mercado Pago':'Pagar com Mercado Pago'}</Button>}
+          {canCheckout(p)&&<Button size="sm" disabled={busy!==null||!!coupon.trim()&&!selectedQuote(p)} onClick={()=>void checkout(p)}>{busy===p.key?'Preparando…':payment.mode==='test'?'Testar Mercado Pago':'Pagar com Mercado Pago'}</Button>}
           </div>{coupon.trim()&&!selectedQuote(p)&&<p className="text-xs text-muted-foreground">Simule o cupom neste plano antes de pagar.</p>}</article>)}</div>
-        {!visible.length&&<p>Nenhuma oferta neste período.</p>}
+        {!visible.length&&<p role="status">{alreadyAvailable?'Este módulo já está disponível para a sua empresa. Não é necessário contratá-lo novamente.':target?'Não há oferta publicada para este módulo no período selecionado. Você pode continuar usando os recursos disponíveis.':'Nenhuma oferta neste período.'}</p>}
+        {alreadyAvailable&&!isFiscalOffer&&<Button variant="outline" onClick={openModule}>Abrir Escala 5x2</Button>}
       </>}
     </section>
   </div>;

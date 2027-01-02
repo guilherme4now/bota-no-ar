@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 
 export interface ScaleModuleProps {
   activeOrg?: {
@@ -11,6 +11,7 @@ export interface ScaleModuleProps {
   navigationRequest?: number | undefined;
   onSectionChange?: ((section: string) => void) | undefined;
   onOpenFiscal?: (() => void) | undefined;
+  growthOffer?: ReactNode;
 }
 
 declare const ScaleModule: ComponentType<ScaleModuleProps>;

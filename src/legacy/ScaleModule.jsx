@@ -92,7 +92,7 @@ const TABS_EMPLOYEE = [
   { key: 'my-requests', label: 'Minhas solicitações' },
 ];
 
-export default function ScaleModule({ activeOrg, initialSection, userId, navigationRequest, onSectionChange, onOpenFiscal }) {
+export default function ScaleModule({ activeOrg, initialSection, userId, navigationRequest, onSectionChange, onOpenFiscal, growthOffer }) {
   const [tab, setTab] = useState(() => validSection(ALL_MANAGER_SECTIONS, initialSection, 'overview'));
   const [units, setUnits] = useState(null);
   const [unitLoadError, setUnitLoadError] = useState('');
@@ -401,6 +401,7 @@ export default function ScaleModule({ activeOrg, initialSection, userId, navigat
               <div className="flex-1 min-w-0"><h3 className="text-base font-semibold">Reforma tributária</h3><p className="text-sm text-muted-foreground">Orientação inclusa no plano Escala, com uso de IA conforme saldo.</p></div>
               <Button variant="outline" className="min-h-11" onClick={onOpenFiscal}>Abrir orientação tributária</Button>
             </section>
+            {growthOffer}
             <details className="rounded-xl border border-border bg-card px-4 py-2"><summary className="cursor-pointer py-3 text-sm font-medium"><ShieldCheck className="inline size-4 mr-2 text-primary" aria-hidden="true" /> Legislação, sindicato e atualizações</summary><ScaleLegalUpdatePanel /></details>
           </div>
         )}
