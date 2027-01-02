@@ -10,7 +10,7 @@ export type SimulationState = {
   previews: SimulationPreview[];
 };
 export type SimulationAction = { type: 'message'; text: string } | { type: 'confirm' } |
-  { type: 'discard' } | { type: 'cancel'; id: string } | { type: 'reset' };
+  { type: 'discard' } | { type: 'edit' } | { type: 'cancel'; id: string } | { type: 'reset' };
 
 export function newSimulation(): SimulationState {
   return { messages: [{ id: 1, sender: 'agent', text: 'Olá! Vamos simular uma nota de serviço. Escolha um exemplo ou informe o cliente fictício, valor e serviço. Não precisa de CNPJ, certificado ou dados reais.' }], pending: null, previews: [] };
@@ -27,6 +27,8 @@ function append(state: SimulationState, user: string | null, agent: string, upda
 
 export function simulationReducer(state: SimulationState, action: SimulationAction): SimulationState {
   if (action.type === 'reset') return newSimulation();
+  if (action.type === 'edit') return state.pending ? append(state, null, 'Edite o pedido e envie novamente para revisar os dados.', { pending: null }) : state;
+  if (action.type === 'discard' && !state.pending) return append(state, null, 'Não há uma prévia aguardando revisão.');
   if (action.type === 'discard') return append(state, 'Cancelar', 'Prévia descartada. Nenhum documento foi emitido.', { pending: null });
   if (action.type === 'cancel') {
     const preview = state.previews.find(p => p.id === action.id);
@@ -60,7 +62,7 @@ export function simulationReducer(state: SimulationState, action: SimulationActi
   if (/^cancel(?:ar|o)[.!]?$/i.test(input)) return simulationReducer(state, { type: 'discard' });
   const parsed = parseNfseWhatsappMessage(input);
   // Demo never resolves actual client records and never retains tax identifiers.
-  if (parsed.takerTaxId || /\b(?:cpf|cnpj)\s*[:#-]?\s*[\dA-Z./-]*\d/i.test(input))
+  if (parsed.takerTaxId || /\b(?:\d{11}|\d{14})\b/.test(input) || /\b[A-Z0-9]{2}\.[A-Z0-9]{3}\.[A-Z0-9]{3}\/[A-Z0-9]{4}-\d{2}\b/i.test(input) || /\b(?:cpf|cnpj)\s*[:#-]?\s*[\dA-Z./-]*\d/i.test(input))
     return append(state, null, 'Não informe CPF/CNPJ reais na simulação. Use somente nome fictício, valor e serviço.', { pending: null });
   if (!parsed.readyToConfirm) return append(state, input, 'Para concluir a prévia, envie uma mensagem completa com: ' + parsed.missingFields.join('; ') + '.', { pending: null });
   const existing = state.previews.find(p => p.fingerprint === fingerprint(parsed));

@@ -1,0 +1,16 @@
+/* Breakpoints follow the available workspace width, not the full desktop window. */
+.nfse-sim { container-type: inline-size; min-width: 0; }
+.nfse-sim-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+@container (min-width: 900px) {
+  .nfse-sim-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); }
+}
+.nfse-sim-steps { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin: 0; padding: .65rem 0; list-style: none; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.nfse-sim-steps li { display: inline-flex; align-items: center; gap: .35rem; }
+.nfse-sim-steps svg { width: .95rem; height: .95rem; flex: 0 0 auto; }
+.nfse-sim-chat { background-image: radial-gradient(circle, color-mix(in srgb, var(--border) 48%, transparent) 1px, transparent 1px); background-size: 18px 18px; }
+.nfse-sim-compose { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; align-items: end; }
+@container (min-width: 520px) {
+  .nfse-sim-compose { grid-template-columns: minmax(0, 1fr) auto; }
+}
+.nfse-sim textarea { min-height: 3rem; max-height: 10rem; }
+.nfse-sim [hidden] { display: none !important; }
