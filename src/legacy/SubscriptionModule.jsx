@@ -9,6 +9,8 @@ import MercadoPagoOrders, {useMercadoPagoAvailability,useMpRequestId} from './Me
 import { previewCommercialQuote } from '@/lib/billing/commercial-catalog.functions';
 import { availableBillingInterval, MODULES } from '@/lib/billing/commercial-catalog';
 import { commercialFocus, contextualPlans, rankContextualPlans, contextualCheckoutAllowed, contextualPlanKind, hasModuleAccess, publishedBundleSavings } from '@/lib/billing/module-recommendations';
+import BusinessUpgradePreview from './BusinessUpgradePreview';
+import { isBusinessUpgrade } from '@/lib/billing/subscription-upgrade';
 import { CommercialPrice, useCommercialCatalog } from './CommercialPlans';
 import { getEnterpriseContactUrl, getWhiteLabelContactUrl } from '@/lib/billing/commercial-contact';
 
@@ -343,6 +345,7 @@ export function PlansModal({ onClose, activeOrg, focus = null, enabledModules = 
           <CommercialPrice plan={p} interval={interval}/>
           {savings(p)!==null&&<p className="text-xs font-medium text-primary">{formatBRL(savings(p))} a menos que contratar esses módulos separadamente no mesmo período, pelos preços publicados.</p>}
           {isContextPlan(p)&&contextualPlanKind(p,enabledModules)==='comparison'&&<p className="text-xs text-muted-foreground">Este combo contém módulo já disponível na sua conta. O valor é do período integral; não há troca com cobrança proporcional automática. Compare para uma contratação futura.</p>}
+          {isContextPlan(p)&&canManage&&catalog.data?.revision>0&&!catalog.data.referenceOnly&&isBusinessUpgrade(enabledModules.filter(m=>m==='scale'||m==='facil'),p.modules)&&<BusinessUpgradePreview key={`${activeOrg.company_id}:${p.key}:${interval}:${catalog.data.revision}:${(interval==='month'?p.monthly:p.annual)?.priceCents}`} companyId={activeOrg.company_id} plan={p} interval={interval} revision={catalog.data.revision} />}
           {selectedQuote(p)&&<p className="text-sm font-medium">Com cupom: {formatBRL(selectedQuote(p).priceCents)}/{interval==='month'?'mês':'ano'}</p>}
           <div className="flex flex-wrap gap-2">{coupon.trim()&&<Button size="sm" variant="outline" disabled={busy!==null} onClick={()=>void applyCoupon(p)}>Simular cupom</Button>}
           {canCheckout(p)&&<Button size="sm" disabled={busy!==null||!!coupon.trim()&&!selectedQuote(p)} onClick={()=>void checkout(p)}>{busy===p.key?'Preparando…':payment.mode==='test'?'Testar Mercado Pago':'Pagar com Mercado Pago'}</Button>}

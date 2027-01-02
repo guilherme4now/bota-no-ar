@@ -6,10 +6,11 @@ import ModuleGrowthCard from '@/legacy/ModuleGrowthCard';
 import { PlansModal } from '@/legacy/SubscriptionModule';
 
 const mocks=vi.hoisted(()=>({
-  public:vi.fn(),quote:vi.fn(),checkout:vi.fn(),payment:{ready:false,loading:false,mode:null as 'live'|'test'|null},
+  public:vi.fn(),quote:vi.fn(),checkout:vi.fn(),upgrade:vi.fn(),payment:{ready:false,loading:false,mode:null as 'live'|'test'|null},
 }));
 vi.mock('@tanstack/react-start',()=>({useServerFn:(fn:unknown)=>fn}));
 vi.mock('@/lib/billing/commercial-catalog.functions',()=>({getPublicCommercialCatalog:mocks.public,previewCommercialQuote:mocks.quote}));
+vi.mock('@/lib/billing/subscription-upgrade.functions',()=>({previewBusinessUpgrade:mocks.upgrade}));
 vi.mock('@/lib/billing/mercadopago.functions',()=>({createMercadoPagoCheckout:mocks.checkout}));
 vi.mock('@/lib/billing/stripe-checkout.functions',()=>({createAtentaiBillingPortal:vi.fn()}));
 vi.mock('@/legacy/MercadoPagoOrders',()=>({default:()=>null,useMercadoPagoAvailability:()=>mocks.payment,useMpRequestId:()=>()=> 'request-id'}));
@@ -157,6 +158,25 @@ describe('Ofertas da assinatura com foco comercial',()=>{
    await screen.findByText('Teste sem cobrança');
    expect(mocks.checkout).toHaveBeenCalledOnce();
    expect(mocks.checkout).toHaveBeenCalledWith({data:{kind:'subscription',planId:'facil',interval:'month',revision:5,expectedCents:2000,couponCode:undefined,companyId:'company-a',requestId:'request-id'}});
+ });
+ it('simula a mudança empresarial dentro do combo sem criar checkout ou alterar preço',async()=>{
+   mocks.upgrade.mockResolvedValue({ok:true,preview:{currentPaidCents:5900,targetPeriodCents:6900,estimatedCents:500,periodEnd:'2027-02-01T00:00:00Z',remainingPercent:50,quotedAt:'2027-01-16T00:00:00Z',chargeable:false}});
+   renderModal('facil',['scale']);
+   const button=await screen.findByRole('button',{name:'Simular upgrade proporcional'});
+   expect(mocks.upgrade).not.toHaveBeenCalled();
+   fireEvent.click(button);
+   const result=await screen.findByText('Diferença proporcional estimada');
+   expect(result.parentElement).toHaveTextContent(/5,00/);
+   expect(mocks.upgrade).toHaveBeenCalledWith({data:{companyId:org.company_id,planId:'combo_business',interval:'month',revision:4,expectedCents:6900}});
+   expect(mocks.checkout).not.toHaveBeenCalled();
+ });
+ it('mostra indisponibilidade da vigência sem inventar preço proporcional',async()=>{
+   mocks.upgrade.mockResolvedValue({ok:false,message:'Vigência não confirmada'});
+   renderModal('facil',['scale']);
+   fireEvent.click(await screen.findByRole('button',{name:'Simular upgrade proporcional'}));
+   expect(await screen.findByText('Vigência não confirmada')).toBeVisible();
+   expect(screen.queryByText('Diferença proporcional estimada')).toBeNull();
+   expect(mocks.checkout).not.toHaveBeenCalled();
  });
  it('bloqueia a oferta focada de pagamento para usuário sem poder comercial',async()=>{
    mocks.payment.ready=true;mocks.payment.mode='live';
