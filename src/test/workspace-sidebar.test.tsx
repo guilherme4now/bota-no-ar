@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import AppSidebar from "@/legacy/AppSidebar";
 import { searchWorkspace } from "@/lib/workspace-search";
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const items = ([
   ["home", "Início", "home"], ["bolso", "Atentai no Bolso", "wallet"],
   ["scale", "Escala 5x2", "calendar"], ["protege", "Atentai Protege", "shield"],
@@ -20,6 +23,17 @@ const props = () => ({
 const button = (name: string) => screen.getByRole("button", { name });
 
 describe("Grouped workspace sidebar", () => {
+  it("offers meaningful guidance when focusing an authorized navigation item", async () => {
+    const p = props();
+    render(<AppSidebar {...p} />);
+    const target = button("Escala 5x2");
+    expect(target).not.toHaveAttribute("title");
+    fireEvent.focus(target);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Planeje turnos, folgas e cobertura da equipe.");
+    fireEvent.click(target);
+    expect(p.onNavigate).toHaveBeenCalledWith("scale");
+  });
+
   it("prioritizes personal and company products and hides secondary options initially", () => {
     render(<AppSidebar {...props()} />);
     const labels = (group: string) => within(screen.getByRole("region", { name: group }))

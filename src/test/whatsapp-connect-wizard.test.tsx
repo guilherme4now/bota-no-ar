@@ -15,6 +15,17 @@ const calls = () => api.mock.calls.map(([path, options]) => [path, options?.meth
 afterEach(() => { cleanup(); vi.useRealTimers(); api.mockReset(); });
 
 describe('WhatsApp responsive connection panel', () => {
+  it('opens troubleshooting on demand without calling the WhatsApp provider', async () => {
+    api.mockResolvedValueOnce(initial());
+    render(<WhatsAppConnectWizard activeOrg={org} />);
+    await screen.findByRole('button', { name: 'Gerar QR Code' });
+    click('QR Code não funcionou?');
+    expect(screen.getByRole('region', { name: 'Ajuda para conectar' })).toHaveTextContent('Não compartilhe seu QR Code.');
+    click('QR Code não funcionou?');
+    expect(screen.queryByRole('region', { name: 'Ajuda para conectar' })).toBeNull();
+    expect(api).toHaveBeenCalledOnce();
+  });
+
   it('shows personal instructions and no QR or provider mutation before explicit action', async () => {
     api.mockResolvedValueOnce(initial());
     render(<WhatsAppConnectWizard activeOrg={org} />);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, CircleAlert, Clock3, Loader2, MessageCircle, QrCode, RefreshCw, ScanLine, Smartphone } from 'lucide-react';
 import { evolutionApiFetch } from './lib/api';
 import { Button } from '@/components/ui/button';
+import { ContextHelp } from '@/components/ui/context-tooltip';
 import './whatsapp-connect.css';
 
 const POLL_MS = 5000;
@@ -228,6 +229,13 @@ function ConnectionPanel({ companyId, moduleKey, onConnected }) {
             {busy === 'qr' ? 'Gerando…' : error ? 'Tentar novamente' : qr || awaitingQr ? 'Gerar novo QR Code' : 'Gerar QR Code'}
           </Button>
           {instanceId && <Button type="button" variant="ghost" className="wa-connect-action" disabled={Boolean(busy)} onClick={checkConnection}><RefreshCw />{busy === 'status' ? 'Conferindo…' : 'Já escaneei, verificar conexão'}</Button>}
+          <ContextHelp label="QR Code não funcionou?" title="Ajuda para conectar" description="Veja como resolver problemas de leitura e conexão.">
+            <ul className="list-disc space-y-2 pl-4">
+              <li>Se o código expirar, gere um novo.</li>
+              <li>Confira se está usando o número correto em Aparelhos conectados.</li>
+              <li>Escaneie apenas o código desta tela. Não compartilhe seu QR Code.</li>
+            </ul>
+          </ContextHelp>
         </div>
       </div>}
     </section>

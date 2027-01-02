@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { ContextTooltip } from '@/components/ui/context-tooltip';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { PanelLeftClose, PanelLeftOpen, Search, ChevronsUpDown, X } from 'lucide-react';
 import { readSidebarPreferences, sidebarPreferenceKey, writeSidebarPreferences } from '@/lib/sidebar-preferences';
@@ -8,6 +10,23 @@ import { searchWorkspace } from '@/lib/workspace-search';
 import Icon from './Icon';
 import logoLight from '@/assets/atentai-logo-light.webp.asset.json';
 import './app-sidebar.css';
+
+const navDescriptions = {
+  home: 'Veja os atalhos e novidades da sua conta.',
+  bolso: 'Registre gastos, receitas e acompanhe seu orçamento.',
+  protege: 'Organize seus bens, seguros e contatos de emergência.',
+  scale: 'Planeje turnos, folgas e cobertura da equipe.',
+  fiscal: 'Consulte orientações e fontes sobre a reforma tributária.',
+  nfse: 'Prepare e acompanhe suas notas de serviço.',
+  agents: 'Converse com os assistentes disponíveis.',
+  'whatsapp-inbox': 'Acompanhe as conversas dos canais autorizados.',
+  support: 'Encontre ajuda para usar o Atentaí.',
+  profile: 'Atualize seus dados pessoais.',
+  subscription: 'Confira seu plano e os recursos disponíveis.',
+  tokens: 'Acompanhe seu saldo e as opções de recarga.',
+  'company-admin': 'Gerencie usuários e configurações da organização.',
+  'platform-admin': 'Acesse a administração global do Atentaí.',
+};
 
 export default function AppSidebar({ userId, organizationId, ...props }) {
   const preferenceKey = sidebarPreferenceKey(userId, organizationId);
@@ -103,10 +122,10 @@ function SidebarContent({ navItems, view, section, canAccessTax = false, isOpen,
     (item.view !== 'scale' || (canAccessTax && section === 'fiscal' ? item.section === 'fiscal' : !item.section));
 
   const renderItem = (item) => (
+    <ContextTooltip key={item.section ? `${item.view}/${item.section}` : item.view}
+      title={item.label} description={navDescriptions[item.section || item.view] || 'Abra esta área do Atentaí.'} enabled={!mobile} side="right">
     <Button
-      key={item.section ? `${item.view}/${item.section}` : item.view}
       variant="ghost"
-      title={item.label}
       aria-label={item.label}
       aria-current={isCurrent(item) ? 'page' : undefined}
       className={cn('nav-item', item.section && 'nav-subitem', isCurrent(item) && 'active')}
@@ -115,6 +134,7 @@ function SidebarContent({ navItems, view, section, canAccessTax = false, isOpen,
       <Icon name={item.icon} size={18} />
       <span className="nav-label">{item.label}</span>
     </Button>
+    </ContextTooltip>
   );
 
   const renderSection = (title, items) => items.length > 0 && (
@@ -129,8 +149,9 @@ function SidebarContent({ navItems, view, section, canAccessTax = false, isOpen,
     const open = !collapsed && (preferences.groups[group.id] === true || (activeGroup === group.id && dismissedActiveRoute !== view));
     return (
       <div className={cn('nav-disclosure', account && 'sidebar-account')} key={group.id}>
+        <ContextTooltip title={group.title} description={account ? 'Perfil, assinatura, saldo e saída da conta.' : 'Acesse as áreas de gestão autorizadas.'} enabled={!mobile} side="right">
         <Button variant="ghost" className={cn('nav-item nav-group-toggle', account && 'sidebar-account-trigger', activeGroup === group.id && 'group-active')}
-          title={group.title} aria-label={group.title} aria-expanded={open}
+          aria-label={group.title} aria-expanded={open}
           aria-controls={`${groupId}-${group.id}`} data-tour={account ? 'sidebar-profile' : undefined}
           onClick={() => {
             const nextOpen = collapsed || !open;
@@ -141,6 +162,7 @@ function SidebarContent({ navItems, view, section, canAccessTax = false, isOpen,
           {account ? <span className="nav-label sidebar-account-copy"><strong>{displayAccount}</strong>{accountRole && <small>{accountRole}</small>}</span> : <span className="nav-label">{group.title}</span>}
           <span className={cn('nav-chevron', open && 'is-expanded')}><Icon name="arrow" size={15} /></span>
         </Button>
+        </ContextTooltip>
         <div id={`${groupId}-${group.id}`} className="nav-group-items" hidden={!open}>
           {open && group.items.map(renderItem)}
           {open && account && <Button variant="ghost" className="nav-item sidebar-signout" aria-label="Sair" onClick={onSignOut}><Icon name="logout" size={18} /><span className="nav-label">Sair</span></Button>}
@@ -150,7 +172,7 @@ function SidebarContent({ navItems, view, section, canAccessTax = false, isOpen,
   };
 
   return (
-    <>
+    <TooltipProvider delayDuration={350} skipDelayDuration={120}>
     {drawerOpen && <button type="button" className="sidebar-backdrop" aria-label="Fechar navegação" tabIndex={-1} onClick={onClose} />}
     <aside id="workspace-sidebar" ref={sidebarRef}
       role={drawerOpen ? 'dialog' : undefined}
@@ -164,6 +186,7 @@ function SidebarContent({ navItems, view, section, canAccessTax = false, isOpen,
           <img src={logoLight.url} alt="Atentai" className="sidebar-logo-full" />
           <img src="/favicon.png" alt="" aria-hidden="true" className="sidebar-logo-icon" />
         </div>
+        <ContextTooltip title={collapsed ? 'Expandir menu' : 'Recolher menu'} description={collapsed ? 'Mostre os nomes e grupos do menu.' : 'Libere espaço mantendo os atalhos disponíveis.'} enabled={!mobile} side="right">
         <Button
           variant="ghost"
           className="sidebar-toggle"
@@ -171,16 +194,16 @@ function SidebarContent({ navItems, view, section, canAccessTax = false, isOpen,
           tabIndex={mobile ? -1 : undefined}
           onClick={() => updatePreferences({ ...preferences, collapsed: !collapsed })}
           aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
-          title={collapsed ? 'Expandir menu' : 'Recolher menu'}
           aria-expanded={!collapsed}
         >
           {collapsed ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
         </Button>
+        </ContextTooltip>
         <Button ref={closeRef} variant="ghost" className="sidebar-close" hidden={!mobile} tabIndex={!mobile ? -1 : undefined} onClick={onClose} aria-label="Fechar menu"><Icon name="x" size={22} /></Button>
       </div>
 
       <div className="sidebar-context">
-        {collapsed ? <Button variant="ghost" className="nav-item" title="Expandir organização" aria-label="Expandir organização" onClick={() => updatePreferences({ ...preferences, collapsed: false })}><Icon name="building" size={18} /></Button> :
+        {collapsed ? <ContextTooltip title="Organização ativa" description="Expanda para conferir ou trocar a organização." side="right"><Button variant="ghost" className="nav-item" aria-label="Expandir organização" onClick={() => updatePreferences({ ...preferences, collapsed: false })}><Icon name="building" size={18} /></Button></ContextTooltip> :
           <div className="sidebar-org-card">
             <span className="sidebar-org-icon"><Icon name="building" size={19} /></span>
             <span className="sidebar-org-copy"><small>{organizationName ? 'Organização ativa' : 'Seu espaço'}</small><strong title={organizationName || 'Atentaí'}>{organizationName || 'Atentaí'}</strong></span>
@@ -189,7 +212,7 @@ function SidebarContent({ navItems, view, section, canAccessTax = false, isOpen,
               {organizations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select></>}
           </div>}
-        {collapsed ? <Button variant="ghost" className="nav-item" data-tour="sidebar-search" title="Buscar no Atentaí" aria-label="Buscar no Atentaí" onClick={() => { updatePreferences({ ...preferences, collapsed: false }); requestAnimationFrame(() => searchRef.current?.focus()); }}><Search size={18} /></Button> :
+        {collapsed ? <ContextTooltip title="Buscar no Atentaí" description="Encontre rapidamente as áreas disponíveis na sua conta." side="right"><Button variant="ghost" className="nav-item" data-tour="sidebar-search" aria-label="Buscar no Atentaí" onClick={() => { updatePreferences({ ...preferences, collapsed: false }); requestAnimationFrame(() => searchRef.current?.focus()); }}><Search size={18} /></Button></ContextTooltip> :
           <div className="sidebar-search" data-tour="sidebar-search">
             <Search size={17} aria-hidden="true" />
             <input ref={searchRef} aria-label="Buscar áreas do Atentai" placeholder="Buscar no Atentaí" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && results.length) { event.preventDefault(); selectResult(results[0]); } if (event.key === 'Escape' && query) { event.stopPropagation(); setQuery(''); } }} />
@@ -213,6 +236,6 @@ function SidebarContent({ navItems, view, section, canAccessTax = false, isOpen,
         {renderGroup(groups[0])}
       </nav>
     </aside>
-    </>
+    </TooltipProvider>
   );
 }
