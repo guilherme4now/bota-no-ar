@@ -350,15 +350,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
       {showAddEntry && <BolsoEntryDialog categories={categories || []} accounts={accounts} initialDescription={entryDescription} onClose={() => setShowAddEntry(false)} onRefresh={loadData} onSaved={() => { setShowAddEntry(false); setFilterKind(''); setFilterStart(''); setFilterEnd(''); setEntrySaved(true); setTab('transactions'); loadData(); }} />}
       {tab === 'whatsapp' && (
         <div className="module-content">
-          <div className="bolso-section" style={{ marginBottom: 16 }}>
-            <h3 className="section-h3">Conectar WhatsApp</h3>
-            <p className="text-sm text-muted-foreground" style={{ marginBottom: 16 }}>Conecte seu WhatsApp para receber alertas de gastos e conversar com o agente financeiro pelo celular.</p>
-          </div>
-          {activeOrg ? (
-            <WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="wallet" />
-          ) : (
-            <div className="bolso-pending-banner"><span className="bolso-pending-icon">!</span><div><strong>Organização necessária</strong><span>Você precisa pertencer a uma organização para conectar o WhatsApp. Crie ou entre em uma organização primeiro.</span></div></div>
-          )}
+          <WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="wallet" />
         </div>
       )}
       {tab === 'preferences' && (

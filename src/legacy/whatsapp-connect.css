@@ -1,0 +1,101 @@
+/* Connection setup, shared by Bolso, Escala and the guided introduction. */
+.wa-connect {
+  width: 100%;
+  max-width: 1100px;
+  min-width: 0;
+  display: grid;
+  gap: 20px;
+  color: var(--foreground);
+  text-align: left;
+  container-type: inline-size;
+}
+.wa-connect :is(h3,h4,p,ol) { margin: 0; }
+.wa-connect-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.wa-connect-heading { display: flex; align-items: center; gap: 13px; min-width: 0; flex: 1 1 270px; }
+.wa-connect-brand-icon, .wa-connect-success-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 48px;
+  height: 48px;
+  color: var(--primary);
+  background: var(--accent);
+  border-radius: 15px;
+}
+.wa-connect-heading h3 { font-size: 22px; font-weight: 700; letter-spacing: -.025em; line-height: 1.25; }
+.wa-connect-heading p, .wa-connect-secondary, .wa-connect-steps p, .wa-connect-qr-copy p,
+.wa-connect-connected-copy p, .wa-connect-notice p, .wa-connect-state p {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.wa-connect-heading p { margin-top: 4px; }
+.wa-connect-status {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.wa-connect-status.is-connected { color: var(--primary); background: var(--accent); }
+.wa-connect-status.is-pending { color: var(--foreground); background: var(--muted); }
+.wa-connect-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.wa-connect-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+@container (min-width: 690px) {
+  .wa-connect-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); }
+}
+.wa-connect-instructions, .wa-connect-qr-panel, .wa-connect-connected, .wa-connect-state, .wa-connect-notice {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--card);
+  padding: clamp(16px, 2.4vw, 26px);
+}
+.wa-connect-instructions { display: flex; flex-direction: column; gap: 6px; }
+.wa-connect h4, .wa-connect-notice strong { font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+.wa-connect-steps { list-style: none; padding: 0; margin-block: 12px 10px !important; display: grid; }
+.wa-connect-steps li { display: flex; gap: 12px; align-items: flex-start; padding: 15px 0; min-width: 0; border-bottom: 1px solid var(--border); }
+.wa-connect-steps li:last-child { border-bottom: 0; }
+.wa-connect-step-number { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%; background: var(--accent); color: var(--primary); font-size: 13px; font-weight: 700; }
+.wa-connect-steps li > div { flex: 1; min-width: 0; }
+.wa-connect-steps strong { font-size: 14px; font-weight: 650; }
+.wa-connect-steps p { margin-top: 4px; }
+.wa-connect-step-icon { flex-shrink: 0; color: var(--muted-foreground); margin-top: 5px; }
+.wa-connect-tip { display: flex; align-items: flex-start; gap: 8px; color: var(--muted-foreground); background: var(--muted); border-radius: 10px; font-size: 12px; line-height: 1.55; padding: 12px; margin-top: auto !important; }
+.wa-connect-tip svg, .wa-connect-error svg { flex-shrink: 0; margin-top: 1px; }
+.wa-connect-qr-panel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 13px; text-align: center; }
+.wa-connect-qr-frame { display: grid; place-items: center; width: min(100%, 244px); aspect-ratio: 1; min-width: 0; border: 1px dashed var(--border); border-radius: 16px; color: var(--muted-foreground); background: var(--muted); padding: 12px; }
+.wa-connect-qr-frame[data-state="ready"] { border-style: solid; background: #fff; padding: 8px; }
+.wa-connect-qr-frame img { display: block; width: 100%; height: auto; max-width: 224px; object-fit: contain; }
+.wa-connect-qr-copy { display: grid; gap: 5px; max-width: 320px; }
+.wa-connect-action { min-height: 44px; height: auto; white-space: normal; text-align: center; width: 100%; border-radius: 10px; line-height: 1.35; }
+.wa-connect-primary { max-width: 320px; }
+.wa-connect-error { display: flex; gap: 8px; align-items: flex-start; color: var(--destructive); font-size: 13px; text-align: left; overflow-wrap: anywhere; border: 1px solid var(--destructive); border-radius: 10px; padding: 10px; width: 100%; }
+.wa-connect-connected, .wa-connect-notice { display: flex; gap: 14px; align-items: flex-start; }
+.wa-connect-connected-copy { flex: 1; min-width: 0; display: grid; gap: 8px; }
+.wa-connect-connected-copy .wa-connect-number { color: var(--foreground); font-weight: 650; overflow-wrap: anywhere; font-size: 15px; }
+.wa-connect-connected-copy .wa-connect-action { width: fit-content; max-width: 100%; }
+.wa-connect-welcome { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 4px; }
+.wa-connect-welcome strong { font-size: 13px; }
+.wa-connect-state { display: grid; gap: 10px; place-items: center; text-align: center; min-height: 180px; }
+.wa-connect-state button { min-height: 44px; }
+.wa-connect-notice svg { color: var(--muted-foreground); flex-shrink: 0; }
+.wa-connect-spin { animation: wa-connect-spin 1s linear infinite; }
+@keyframes wa-connect-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .wa-connect-spin { animation: none; } }
+@container (max-width: 400px) {
+  .wa-connect-heading h3 { font-size: 19px; }
+  .wa-connect-step-icon { display: none; }
+  .wa-connect-connected { flex-wrap: wrap; }
+}
