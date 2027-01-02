@@ -1,7 +1,14 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ balance: 0, calls: 0, usage: 0, claims: new Set<string>() }));
+const state = vi.hoisted(() => ({ balance: 0, calls: 0, usage: 0, claims: new Set<string>(), fiscalLoads: 0 }));
+vi.mock("../server/edge/shared/fiscal-reform-context", async (original) => {
+  const actual = await original<typeof import("../server/edge/shared/fiscal-reform-context")>();
+  return { ...actual, loadFiscalReformSnapshot: async () => {
+    state.fiscalLoads++;
+    return { sources: [], checkedAt: "2027-01-01T12:00:00Z" };
+  } };
+});
 vi.mock("../server/edge/_shim", () => ({
   Deno: { env: { get: () => "test-only" } },
   createClient: () => ({
@@ -65,7 +72,7 @@ vi.mock("@lovable.dev/ai-gateway", async (original) => {
 });
 import { handler } from "../server/edge/run-agent/index";
 
-function request(id: string) {
+function request(id: string, message = "Me ajude com meus gastos.", history: unknown[] = []) {
   return new Request("http://localhost/api/public/fn/run-agent", {
     method: "POST",
     headers: { Authorization: "Bearer test-only", "Content-Type": "application/json" },
@@ -73,8 +80,8 @@ function request(id: string) {
       request_id: id,
       agent_slug: "finance",
       module_context: "bolso",
-      message: "Me ajude com meus gastos.",
-      history: [],
+      message,
+      history,
     }),
   });
 }
@@ -83,6 +90,7 @@ describe("panel prepaid agent transport", () => {
     state.balance = 0;
     state.calls = 0;
     state.usage = 0;
+    state.fiscalLoads = 0;
     state.claims.clear();
     vi.stubEnv("LOVABLE_API_KEY", "test-only");
   });
@@ -103,6 +111,15 @@ describe("panel prepaid agent transport", () => {
     expect(state.balance).toBe(48500);
     expect(state.calls).toBe(1);
     expect(state.usage).toBe(1);
+  });
+  it("keeps fiscal follow-ups in verified, read-only mode on the web", async () => {
+    state.balance = 50000;
+    const result = await handler(request("fiscal-follow-up", "E o MEI?", [
+      { role: "assistant", content: "Consulta às páginas oficiais: 01/01/2027" },
+    ]));
+    expect(result.status).toBe(200);
+    expect(state.fiscalLoads).toBe(1);
+    expect((await result.json()).reply).toContain("Não consegui consultar as fontes oficiais");
   });
   it("does not generate twice for the same request identifier", async () => {
     state.balance = 50000;

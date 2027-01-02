@@ -291,7 +291,10 @@ export const handler = (async (req: Request) => {
       ? body.unit_id.trim()
       : null;
     const message = typeof body.message === "string" ? body.message.trim() : "";
-    const conversationHistory = Array.isArray(body.history) ? body.history : [];
+    const conversationHistory: Array<{ role: "user" | "assistant"; content: string }> = Array.isArray(body.history)
+      ? body.history.slice(-10).filter((h: any) => h && (h.role === "user" || h.role === "assistant") && typeof h.content === "string")
+        .map((h: any) => ({ role: h.role, content: h.content.slice(0, 4000) }))
+      : [];
     const requestId = typeof body.request_id === "string" ? body.request_id.trim() : "";
     if (requestId.length > 200) return json({ error: "Invalid request id" }, 400);
 
@@ -359,7 +362,7 @@ export const handler = (async (req: Request) => {
     const moduleInstructions = rawModuleInstructions
       .replace(/\{DATA_DE_REFERENCIA\}/g, nowBr.slice(0, 10))
       .replace(/\{DATA_DA_BASE_LEGAL\}/g, LEGAL_BASE_UPDATED_AT);
-    const fiscalSnapshot = isFiscalReformQuestion(message) ? await loadFiscalReformSnapshot() : null;
+    const fiscalSnapshot = isFiscalReformQuestion(message, conversationHistory) ? await loadFiscalReformSnapshot() : null;
     const financeContext = !fiscalSnapshot && moduleContext === "bolso" ? await buildMonthlyFinanceContext(client) : "";
     const scaleInfo = !fiscalSnapshot && moduleContext === "escala" ? await buildScaleContext(client, userId, requestedUnitId) : { text: "", companyId: null, unitId: null, isManager: false };
     const swapAdvice =

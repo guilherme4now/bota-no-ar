@@ -32,3 +32,9 @@ it('follows a fiscal question without confusing an operational request', () => {
   expect(isFiscalReformQuestion('Preciso trocar turno do MEI', history)).toBe(false);
   expect(isFiscalReformQuestion('E o MEI?')).toBe(false);
 });
+
+it('keeps a fiscal follow-up safe even when the previous official consultation was unavailable', () => {
+  const previous = fiscalReformReply('', { sources: [], checkedAt: '2027-01-01T12:00:00Z' });
+  expect(isFiscalReformQuestion('E o MEI?', [{ role: 'assistant', content: previous }])).toBe(true);
+  expect(isFiscalReformQuestion('Preciso trocar turno do MEI', [{ role: 'assistant', content: previous }])).toBe(false);
+});

@@ -246,6 +246,7 @@
 .legacy-app .sidebar .sidebar-empty { color: var(--muted-foreground); font-size: 13px; padding: 8px 10px; }
 .legacy-app .app-shell .sidebar .nav-item.active { color: var(--primary-foreground); background: var(--primary); }
 .legacy-app .sidebar .nav-item.active::before { display: none; }
+.legacy-app .app-shell .sidebar .nav-item.active svg { color: var(--primary-foreground); }
 .legacy-app .app-shell .sidebar .nav-subitem { padding-left: 10px; }
 .legacy-app .app-shell .sidebar .nav-subitem .nav-label { font-size: 13px; }
 .legacy-app .sidebar .sidebar-account-avatar { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 50%; background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 650; }
@@ -274,4 +275,14 @@
   .legacy-app .sidebar .sidebar-org-card { min-height: 40px; padding: 4px 8px; }
   .legacy-app .sidebar .sidebar-org-copy small { display: none; }
   .legacy-app .sidebar .sidebar-account .nav-group-items { max-height: 20dvh; }
+}
+
+/* Keep the footer reachable and free more navigation space on short desktops. */
+@media (min-width: 801px) and (max-height: 760px) {
+  .legacy-app .app-shell .sidebar { padding-top: 12px; padding-bottom: 12px; }
+  .legacy-app .app-shell .sidebar .sidebar-brand { margin-bottom: 8px; }
+  .legacy-app .sidebar .sidebar-context { gap: 6px; margin-bottom: 8px; }
+  .legacy-app .sidebar .nav-section { margin-top: 6px; }
+  .legacy-app .sidebar .nav-section-title { margin-bottom: 1px; }
+  .legacy-app .app-shell .sidebar .main-nav .nav-item { min-height: 36px; padding-block: 6px; }
 }

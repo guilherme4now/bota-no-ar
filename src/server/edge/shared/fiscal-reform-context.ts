@@ -11,7 +11,7 @@ export function isFiscalReformQuestion(message: string, history: Array<{ role: s
   const direct = /\b(ibs|cbs|cgibs|reforma tributaria|reforma fiscal|mudanca dos impostos|imposto seletivo|transicao tributaria|lei complementar (214|227))\b/.test(plain) || (/\b(simples nacional|mei)\b/.test(plain) && /\b(imposto|tributo|tributacao|aliquota|nota fiscal|nfse|reforma)\b/.test(plain));
   if (direct) return true;
   const previous = history.at(-1);
-  return previous?.role === 'assistant' && /Consulta às páginas oficiais:/.test(previous.content) && /^\s*(?:e\s+(?:o|a|os|as|no|na|para)?\s*)?(?:mei|simples nacional|lucro real|lucro presumido|em\s+20\d{2}|qual (?:a )?aliquota|quando entra em vigor)\b/.test(plain) && !/\b(escala|turno|folga|emitir|cancelar|agendar)\b/.test(plain);
+  return previous?.role === 'assistant' && /Consulta às páginas oficiais:|Não consegui consultar as fontes oficiais agora/.test(previous.content) && /^\s*(?:e\s+(?:o|a|os|as|no|na|para)?\s*)?(?:mei|simples nacional|lucro real|lucro presumido|em\s+20\d{2}|qual (?:a )?aliquota|quando entra em vigor)\b/.test(plain) && !/\b(escala|turno|folga|emitir|cancelar|agendar)\b/.test(plain);
 }
 type Source = { name: string; url: string; text: string };
 type FiscalSnapshot = { sources: Source[]; checkedAt: string };

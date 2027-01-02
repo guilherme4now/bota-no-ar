@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ScaleModule from '../legacy/ScaleModule';
+import { isFiscalReformQuestion } from '../server/edge/shared/fiscal-reform-context';
 
 const mockApiFetch = vi.fn();
 vi.mock('../legacy/lib/api', () => ({
@@ -13,6 +14,11 @@ vi.mock('../legacy/ScaleSetupEntry', () => ({
 
 vi.mock('@/components/WhatsAppPhoneSimulator', () => ({
   WhatsAppPhoneSimulator: () => null,
+}));
+
+vi.mock('../legacy/AgentModule', () => ({
+  default: ({ initialInput, initialContext, unitId }: { initialInput: string; initialContext: string; unitId: string }) =>
+    <div data-testid="assistant-draft" data-context={initialContext} data-unit={unitId}>{initialInput}</div>,
 }));
 
 const companyId = '11111111-1111-4111-8111-111111111111';
@@ -39,6 +45,23 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
     render(<ScaleModule activeOrg={{ company_id: companyId, role: 'owner' }} initialSection='fiscal' />);
     expect(await screen.findByRole('region', { name: 'Reforma tributária' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Consultar reforma tributária' })).toBeTruthy();
+    expect(mockApiFetch.mock.calls.some(([path]) => String(path).includes('run-agent'))).toBe(false);
+  });
+
+  it.each([
+    'Diagnóstico da minha empresa', 'Prazos e mudanças', 'Notas e cadastros',
+    'Simular cenários', 'Consultar reforma tributária',
+  ])('opens %s with a fiscal read-only draft, without invoking AI', async (label) => {
+    mockApiFetch.mockImplementation((path: string) => jsonRes({ data: path.startsWith('/org/units') ? [unitA] : [] }));
+    render(<ScaleModule activeOrg={{ company_id: companyId, role: 'owner' }} initialSection="fiscal" />);
+    const section = await screen.findByRole('region', { name: 'Reforma tributária' });
+    const card = Array.from(section.querySelectorAll('button')).find(el => el.textContent?.startsWith(label));
+    expect(card).toBeDefined();
+    fireEvent.click(card!);
+    const draft = await screen.findByTestId('assistant-draft');
+    expect(draft).toHaveAttribute('data-context', 'escala');
+    expect(draft).toHaveAttribute('data-unit', unitA.id);
+    expect(isFiscalReformQuestion(draft.textContent || '')).toBe(true);
     expect(mockApiFetch.mock.calls.some(([path]) => String(path).includes('run-agent'))).toBe(false);
   });
 
