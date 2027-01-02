@@ -75,6 +75,8 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
   const [personality, setPersonality] = useState(null);
   const [notifs, setNotifs] = useState(null);
   const [consents, setConsents] = useState(null);
+  const [settingsState, setSettingsState] = useState({ tab: null, phase: 'loading' });
+  const [settingsRetry, setSettingsRetry] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [filterKind, setFilterKind] = useState('');
@@ -90,18 +92,19 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
   const loadData = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [profRes, sumRes, entRes, catRes] = await Promise.all([
+      const [profRes, sumRes, entRes, catRes, accRes] = await Promise.all([
         apiFetch('/bolso/profile'),
         apiFetch('/bolso/summary'),
         apiFetch('/wallet/entries'),
         apiFetch('/wallet/categories'),
+        apiFetch('/wallet/accounts'),
       ]);
-      if (![profRes, sumRes, entRes, catRes].every(res => res.ok)) throw new Error('incomplete response');
-      const [prof, sum, ent, cat] = await Promise.all([profRes.json(), sumRes.json(), entRes.json(), catRes.json()]);
-      if (!sum || !Array.isArray(ent?.data) || !Array.isArray(cat?.data)) throw new Error('incomplete data');
-      setProfile(prof); setSummary(sum); setEntries(ent.data); setCategories(cat.data);
+      if (![profRes, sumRes, entRes, catRes, accRes].every(res => res.ok)) throw new Error('incomplete response');
+      const [prof, sum, ent, cat, acc] = await Promise.all([profRes.json(), sumRes.json(), entRes.json(), catRes.json(), accRes.json()]);
+      if (!sum || !Array.isArray(ent?.data) || !Array.isArray(cat?.data) || !Array.isArray(acc?.data)) throw new Error('incomplete data');
+      setProfile(prof); setSummary(sum); setEntries(ent.data); setCategories(cat.data); setAccounts(acc.data);
     } catch {
-      setSummary(null); setEntries(null); setCategories(null);
+      setSummary(null); setEntries(null); setCategories(null); setAccounts([]);
       setError('Não foi possível carregar seus dados financeiros. Tente novamente.');
     }
     finally { setLoading(false); }
@@ -109,29 +112,47 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  // Lazy-load secondary endpoints only when the user actually visits those tabs
+  // Fetch settings on each visit. Never present defaults as confirmed preferences
+  // or consent status while the request is pending or failed.
   useEffect(() => {
+    if (!['preferences', 'privacy', 'dashboard'].includes(tab)) return;
     let active = true;
+    setSettingsState({ tab, phase: 'loading' });
+    const read = async (path) => {
+      const res = await apiFetch(path);
+      if (!res.ok) throw new Error('settings read failed');
+      const json = await res.json();
+      if (!json || !Object.hasOwn(json, 'data')) throw new Error('incomplete settings');
+      return json.data;
+    };
     (async () => {
-      if (tab === 'dashboard' && accounts.length === 0) {
-        const res = await apiFetch('/wallet/accounts').catch(() => null);
-        if (active && res?.ok) setAccounts((await res.json()).data || []);
-      }
-      if ((tab === 'preferences' || tab === 'dashboard' || tab === 'privacy') && !notifs) {
-        const res = await apiFetch('/bolso/notifications').catch(() => null);
-        if (active && res?.ok) setNotifs((await res.json()).data);
-      }
-      if (tab === 'preferences' && !personality) {
-        const res = await apiFetch('/bolso/personality').catch(() => null);
-        if (active && res?.ok) setPersonality((await res.json()).data);
-      }
-      if (tab === 'privacy' && !consents) {
-        const res = await apiFetch('/bolso/consents').catch(() => null);
-        if (active && res?.ok) setConsents((await res.json()).data);
+      try {
+        const [notifications, secondary] = await Promise.all([
+          read('/bolso/notifications'),
+          tab === 'dashboard' ? Promise.resolve(null) : read(tab === 'preferences' ? '/bolso/personality' : '/bolso/consents'),
+        ]);
+        if (!active) return;
+        if (tab === 'privacy' && !Array.isArray(secondary)) throw new Error('invalid consents');
+        setNotifs(notifications);
+        if (tab === 'preferences') setPersonality(secondary);
+        else if (tab === 'privacy') setConsents(secondary);
+        setSettingsState({ tab, phase: 'ready' });
+      } catch {
+        if (active) setSettingsState({ tab, phase: 'error' });
       }
     })();
     return () => { active = false; };
-  }, [tab, accounts.length, notifs, personality, consents]);
+  }, [tab, settingsRetry]);
+
+  function updateConsent(saved) {
+    setConsents(previous => [...(previous || []).filter(item => item.consent_type !== saved.consent_type), saved]);
+  }
+  const settingsReady = settingsState.tab === tab && settingsState.phase === 'ready';
+  const settingsFailed = settingsState.tab === tab && settingsState.phase === 'error';
+  function retrySettings() {
+    setSettingsState({ tab, phase: 'loading' });
+    setSettingsRetry(value => value + 1);
+  }
 
   function startEditName() {
     setNameDraft(profile?.data?.display_name || '');
@@ -160,8 +181,6 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
     return true;
   });
 
-  const whatsappConsent = consents?.find((c) => c.consent_type === 'whatsapp');
-  const dataConsent = consents?.find((c) => c.consent_type === 'data_processing');
   const income = Number(summary?.income_cents || 0);
   const expense = Number(summary?.expense_cents || 0);
   const healthScore = income > 0 ? Math.max(0, Math.min(100, Math.round(((income - expense) / income) * 100))) : 0;
@@ -194,7 +213,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
           <Button type="button" variant="outline" size="sm" className="flex-1 sm:flex-initial" disabled={entries === null || loading} onClick={() => setShowSmartImport(true)}>
             Importar / CSV
           </Button>
-          <Button type="button" size="sm" className="flex-1 sm:flex-initial" onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
+          <Button type="button" size="sm" className="flex-1 sm:flex-initial" disabled={entries === null || loading} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
             + Novo lançamento
           </Button>
         </div>
@@ -308,7 +327,7 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
         <div className="module-content space-y-4">
           {entrySaved && <div role="status" className="rounded-xl border border-primary/30 bg-card p-4 flex flex-wrap items-center justify-between gap-3"><div><strong className="text-sm">Lançamento salvo</strong><p className="text-sm text-muted-foreground">Veja seus lançamentos abaixo ou consulte o resumo.</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => { setEntrySaved(false); setTab('dashboard'); }}>Ver resumo</Button><Button variant="ghost" size="sm" onClick={() => setEntrySaved(false)}>Fechar</Button></div></div>}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button type="button" size="sm" className="w-full sm:w-auto" onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
+            <Button type="button" size="sm" className="w-full sm:w-auto" disabled={entries === null || loading} onClick={() => { setEntryDescription(''); setShowAddEntry(true); }}>
               + Novo lançamento
             </Button>
             {(filterKind || filterStart || filterEnd) && (
@@ -353,22 +372,23 @@ export default function BolsoModule({ activeOrg, userId, initialSection }) {
           <WhatsAppConnectWizard activeOrg={activeOrg} moduleKey="wallet" />
         </div>
       )}
-      {tab === 'preferences' && (
+      {['preferences', 'privacy'].includes(tab) && (
         <div className="module-content">
-          <PreferencesForm notifs={notifs} personality={personality} onSaved={loadData} />
-        </div>
-      )}
-
-      {tab === 'privacy' && (
-        <div className="module-content">
-          <PrivacyTab consents={consents} notifs={notifs} onSaved={loadData} />
+          {!settingsReady ? (
+            settingsFailed ? <div role="alert" className="auth-error">Não foi possível consultar suas configurações. <Button type="button" variant="outline" size="sm" onClick={retrySettings}>Tentar novamente</Button></div>
+              : <p role="status" className="empty-state">Carregando configurações…</p>
+          ) : tab === 'preferences' ? (
+            <PreferencesForm notifs={notifs} personality={personality} onNotificationsSaved={setNotifs} onPersonalitySaved={setPersonality} />
+          ) : (
+            <PrivacyTab consents={consents} notifs={notifs} onConsentSaved={updateConsent} onNotificationsSaved={setNotifs} />
+          )}
         </div>
       )}
     </div>
   );
 }
 
-function PreferencesForm({ notifs, personality, onSaved }) {
+function PreferencesForm({ notifs, personality, onNotificationsSaved, onPersonalitySaved }) {
   const n = notifs?.data ?? notifs ?? {};
   const p = personality?.data ?? personality ?? {};
   const [frequency, setFrequency] = useState(n.frequency || 'daily');
@@ -406,10 +426,16 @@ function PreferencesForm({ notifs, personality, onSaved }) {
     setLoading(true); setMsg('');
     try {
       const r1 = await apiFetch('/bolso/notifications', { method: 'POST', body: JSON.stringify({ frequency, alert_time: alertTime, quiet_start: quietStart || null, quiet_end: quietEnd || null, max_messages_per_day: maxMessages, paused }) });
+      if (!r1.ok) throw new Error();
+      const notification = (await r1.json()).data;
+      if (!notification) throw new Error();
+      onNotificationsSaved(notification);
       const r2 = await apiFetch('/bolso/personality', { method: 'POST', body: JSON.stringify({ tone, address_form: addressForm, use_slang: useSlang }) });
-      if (!r1.ok || !r2.ok) throw new Error();
+      if (!r2.ok) throw new Error();
+      const savedPersonality = (await r2.json()).data;
+      if (!savedPersonality) throw new Error();
+      onPersonalitySaved(savedPersonality);
       setMsg('Preferências salvas.');
-      onSaved();
     } catch { setMsg('Erro ao salvar preferências.'); }
     finally { setLoading(false); }
   }
@@ -435,7 +461,7 @@ function PreferencesForm({ notifs, personality, onSaved }) {
   );
 }
 
-function PrivacyTab({ consents, notifs, onSaved }) {
+function PrivacyTab({ consents, notifs, onConsentSaved, onNotificationsSaved }) {
   const whatsappConsent = consents?.find((c) => c.consent_type === 'whatsapp');
   const dataConsent = consents?.find((c) => c.consent_type === 'data_processing');
   const isPaused = Boolean(notifs?.paused ?? notifs?.data?.paused);
@@ -447,8 +473,10 @@ function PrivacyTab({ consents, notifs, onSaved }) {
     try {
       const res = await apiFetch('/bolso/consents', { method: 'POST', body: JSON.stringify({ consent_type: type, granted }) });
       if (!res.ok) throw new Error();
+      const saved = (await res.json()).data;
+      if (saved?.consent_type !== type || saved.granted !== granted) throw new Error();
+      onConsentSaved(saved);
       setMsg(granted ? 'Consentimento concedido.' : 'Consentimento revogado.');
-      onSaved();
     } catch { setMsg('Erro ao atualizar consentimento.'); }
     finally { setLoading(false); }
   }
@@ -459,24 +487,24 @@ function PrivacyTab({ consents, notifs, onSaved }) {
       <div className="bolso-consent-card" style={{ marginBottom: 12 }}>
         <div><strong>Mensagens via WhatsApp</strong><p>{whatsappConsent?.granted ? 'Concedido em ' + (whatsappConsent.granted_at ? formatDate(whatsappConsent.granted_at) : '-') : 'Não concedido ou revogado.'}</p></div>
         {whatsappConsent?.granted ? (
-          <Button variant="outline" className="toggle-btn" disabled={loading} onClick={() => toggleConsent('whatsapp', false)}>Revogar</Button>
+          <Button variant="outline" className="toggle-btn" aria-label="Revogar consentimento de WhatsApp" disabled={loading} onClick={() => toggleConsent('whatsapp', false)}>Revogar</Button>
         ) : (
-          <Button variant="outline" className="toggle-btn on" disabled={loading} onClick={() => toggleConsent('whatsapp', true)}>Conceder</Button>
+          <Button variant="outline" className="toggle-btn on" aria-label="Conceder consentimento de WhatsApp" disabled={loading} onClick={() => toggleConsent('whatsapp', true)}>Conceder</Button>
         )}
       </div>
       <div className="bolso-consent-card" style={{ marginBottom: 12 }}>
         <div><strong>Tratamento de dados</strong><p>{dataConsent?.granted ? 'Concedido em ' + (dataConsent.granted_at ? formatDate(dataConsent.granted_at) : '-') : 'Não concedido ou revogado.'}</p></div>
         {dataConsent?.granted ? (
-          <Button variant="outline" className="toggle-btn" disabled={loading} onClick={() => toggleConsent('data_processing', false)}>Revogar</Button>
+          <Button variant="outline" className="toggle-btn" aria-label="Revogar consentimento de tratamento de dados" disabled={loading} onClick={() => toggleConsent('data_processing', false)}>Revogar</Button>
         ) : (
-          <Button variant="outline" className="toggle-btn on" disabled={loading} onClick={() => toggleConsent('data_processing', true)}>Conceder</Button>
+          <Button variant="outline" className="toggle-btn on" aria-label="Conceder consentimento de tratamento de dados" disabled={loading} onClick={() => toggleConsent('data_processing', true)}>Conceder</Button>
         )}
       </div>
       {msg && <div className="auth-message" style={{ marginBottom: 12 }}>{msg}</div>}
 
       <h3 className="section-h3" style={{ marginTop: 24 }}>Pausar alertas</h3>
       <p className="text-sm text-muted-foreground" style={{ marginBottom: 12 }}>Para parar de receber mensagens, você pode pausar os alertas aqui ou enviar "PARAR" pelo WhatsApp.</p>
-      <Button variant="outline" className={`toggle-btn ${isPaused ? '' : 'on'}`} disabled={loading} onClick={async () => { setLoading(true); setMsg(''); try { const res = await apiFetch('/bolso/notifications', { method: 'POST', body: JSON.stringify({ paused: !isPaused }) }); if (!res.ok) throw new Error(); setMsg(isPaused ? 'Alertas reativados.' : 'Alertas pausados.'); } catch { setMsg('Erro ao alterar alertas.'); } finally { setLoading(false); } onSaved(); }}>{isPaused ? 'Alertas pausados — Reativar' : 'Pausar alertas'}</Button>
+      <Button variant="outline" className={`toggle-btn ${isPaused ? '' : 'on'}`} disabled={loading} onClick={async () => { setLoading(true); setMsg(''); try { const res = await apiFetch('/bolso/notifications', { method: 'POST', body: JSON.stringify({ paused: !isPaused }) }); if (!res.ok) throw new Error(); const saved = (await res.json()).data; if (saved?.paused !== !isPaused) throw new Error(); onNotificationsSaved(saved); setMsg(isPaused ? 'Alertas reativados.' : 'Alertas pausados.'); } catch { setMsg('Erro ao alterar alertas.'); } finally { setLoading(false); } }}>{isPaused ? 'Alertas pausados — Reativar' : 'Pausar alertas'}</Button>
 
       <h3 className="section-h3" style={{ marginTop: 24 }}>Dados</h3>
       <p className="text-sm text-muted-foreground">Seus dados financeiros são armazenados em centavos inteiros e protegidos por RLS. Apenas você tem acesso. Para solicitar exclusão dos seus dados, entre em contato pelo suporte.</p>

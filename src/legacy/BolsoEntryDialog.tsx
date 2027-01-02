@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,27 +40,30 @@ export function BolsoEntryDialog({
   const [amount, setAmount] = useState("");
   const [categoryId, setCategoryId] = useState(
     categories.find(
-      (c) => c.name.toLocaleLowerCase("pt-BR") === initialDescription.toLocaleLowerCase("pt-BR"),
+      (c) => (c.kind === "expense" || c.kind === "both") && c.name.toLocaleLowerCase("pt-BR") === initialDescription.toLocaleLowerCase("pt-BR"),
     )?.id || "",
   );
   const [accountId, setAccountId] = useState(accounts[0]?.id || "");
   const [date, setDate] = useState(new Date().toLocaleDateString("en-CA"));
   const [description, setDescription] = useState(initialDescription);
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
   const [error, setError] = useState("");
   const [creating, setCreating] = useState<"category" | "account" | null>(null);
   const [newName, setNewName] = useState("");
   async function create() {
-    if (!creating || !newName.trim()) return;
+    if (pending.current || !creating || !newName.trim()) return;
+    pending.current = true;
     setBusy(true);
     setError("");
     try {
       const res = await apiFetch(`/wallet/${creating === "category" ? "categories" : "accounts"}`, {
         method: "POST",
-        body: JSON.stringify({ name: newName.trim() }),
+        body: JSON.stringify({ name: newName.trim(), ...(creating === "category" ? { kind } : {}) }),
       });
       if (!res.ok) throw new Error("Não foi possível criar. Tente novamente.");
       const body = await res.json();
+      if (!body?.data?.id) throw new Error("Não foi possível confirmar o cadastro.");
       await onRefresh();
       if (creating === "category") setCategoryId(body.data.id);
       else setAccountId(body.data.id);
@@ -69,14 +72,17 @@ export function BolsoEntryDialog({
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não foi possível criar.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
   async function save() {
+    if (pending.current) return;
+    pending.current = true;
     setError("");
     try {
       const cents = expenseCents(amount);
-      if (!categoryId || !accountId)
+      if (!categories.some(c => c.id === categoryId && (c.kind === kind || c.kind === "both")) || !accounts.some(a => a.id === accountId))
         throw new Error("Escolha uma categoria e uma conta antes de salvar.");
       setBusy(true);
       const res = await apiFetch("/wallet/entries", {
@@ -98,6 +104,7 @@ export function BolsoEntryDialog({
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não foi possível salvar.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -127,7 +134,8 @@ export function BolsoEntryDialog({
             <select
               className="admin-select"
               value={kind}
-              onChange={(event) => setKind(event.target.value)}
+              disabled={busy}
+              onChange={(event) => { setKind(event.target.value); setCategoryId(""); }}
             >
               <option value="expense">Despesa</option>
               <option value="income">Entrada</option>
@@ -164,6 +172,7 @@ export function BolsoEntryDialog({
             type="button"
             variant="link"
             size="sm"
+            disabled={busy}
             onClick={() => {
               setCreating("account");
               setNewName("");
@@ -194,6 +203,7 @@ export function BolsoEntryDialog({
             type="button"
             variant="link"
             size="sm"
+            disabled={busy}
             onClick={() => {
               setCreating("category");
               setNewName(initialDescription);
