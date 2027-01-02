@@ -7,6 +7,10 @@ export interface AppSidebarProps {
   canAccessTax?: boolean;
   userId?: string | undefined;
   organizationId?: string | null | undefined;
+  organizations?: readonly { id: string; name: string }[];
+  onSwitchOrganization?: (id: string) => void;
+  displayName?: string | undefined;
+  accountRole?: string | undefined;
   isOpen: boolean;
   onClose: () => void;
   onNavigate: (view: string, section?: string) => void;

@@ -228,3 +228,50 @@
   .legacy-app .sidebar *,
   .legacy-app .app-shell .sidebar .nav-item { transition: none; }
 }
+
+/* Workspace context and account are anchored; only destinations scroll. */
+.legacy-app .sidebar .sidebar-context { display: grid; gap: 9px; flex: 0 0 auto; margin: 0 2px 14px; }
+.legacy-app .sidebar .sidebar-org-card { position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 54px; padding: 8px; border: 1px solid var(--sidebar-border); border-radius: 11px; background: var(--background); color: var(--foreground); }
+.legacy-app .sidebar .sidebar-org-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; border-radius: 8px; background: var(--sidebar-accent); color: var(--primary); }
+.legacy-app .sidebar .sidebar-org-copy, .legacy-app .sidebar .sidebar-account-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.legacy-app .sidebar .sidebar-org-copy strong, .legacy-app .sidebar .sidebar-account-copy strong { font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legacy-app .sidebar .sidebar-org-copy small, .legacy-app .sidebar .sidebar-account-copy small { color: var(--muted-foreground); font-size: 11px; line-height: 1.35; }
+.legacy-app .sidebar .sidebar-org-card > svg { flex: 0 0 16px; color: var(--muted-foreground); }
+.legacy-app .sidebar .sidebar-org-card select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.legacy-app .sidebar .sidebar-org-card:focus-within, .legacy-app .sidebar .sidebar-search:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.legacy-app .sidebar .sidebar-search { display: flex; align-items: center; gap: 8px; min-height: 42px; min-width: 0; padding: 0 10px; border-radius: 8px; border: 1px solid var(--sidebar-border); color: var(--muted-foreground); background: var(--background); }
+.legacy-app .sidebar .sidebar-search > svg { flex: 0 0 17px; }
+.legacy-app .sidebar .sidebar-search input { min-width: 0; width: 100%; border: 0; background: transparent; color: var(--foreground); font-size: 13px; outline: none; padding: 8px 0; }
+.legacy-app .sidebar .sidebar-search button { border: 0; background: transparent; color: var(--muted-foreground); padding: 5px; cursor: pointer; }
+.legacy-app .sidebar .sidebar-empty { color: var(--muted-foreground); font-size: 13px; padding: 8px 10px; }
+.legacy-app .app-shell .sidebar .nav-item.active { color: var(--primary-foreground); background: var(--primary); }
+.legacy-app .sidebar .nav-item.active::before { display: none; }
+.legacy-app .app-shell .sidebar .nav-subitem { padding-left: 10px; }
+.legacy-app .app-shell .sidebar .nav-subitem .nav-label { font-size: 13px; }
+.legacy-app .sidebar .sidebar-account-avatar { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 50%; background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 650; }
+.legacy-app .app-shell .sidebar .sidebar-account-trigger { min-height: 48px; padding: 6px 8px; }
+.legacy-app .sidebar .sidebar-account .nav-group-items { max-height: 28dvh; overflow-y: auto; overscroll-behavior: contain; }
+.legacy-app .sidebar .sidebar-account .sidebar-signout:hover { color: var(--destructive); }
+.legacy-app .workspace-heading { font-size: 16px; font-weight: 650; color: var(--foreground); }
+@media (min-width: 801px) {
+  .legacy-app .app-shell .sidebar:not(.is-collapsed) { width: 252px; flex-basis: 252px; }
+  .legacy-app .app-shell .topbar > [data-tour="topbar-search"],
+  .legacy-app .app-shell .topbar > [data-tour="topbar-profile"] { display: none; }
+  .legacy-app .sidebar.is-collapsed .sidebar-context { gap: 3px; }
+  .legacy-app .sidebar.is-collapsed .sidebar-account-copy { display: none; }
+}
+@media (min-width: 801px) and (max-width: 1100px) {
+  .legacy-app .app-shell .sidebar:not(.is-collapsed) { width: 228px; flex-basis: 228px; }
+}
+@media (max-width: 800px) {
+  .legacy-app .workspace-heading { display: none; }
+  .legacy-app .sidebar .sidebar-search { min-height: 44px; }
+  .legacy-app .sidebar .sidebar-search input { font-size: 16px; }
+}
+@media (max-height: 500px) {
+  .legacy-app .app-shell .sidebar { padding-top: 8px; padding-bottom: 8px; }
+  .legacy-app .sidebar .sidebar-context { gap: 4px; margin-bottom: 5px; }
+  .legacy-app .sidebar .sidebar-org-card { min-height: 40px; padding: 4px 8px; }
+  .legacy-app .sidebar .sidebar-org-copy small { display: none; }
+  .legacy-app .sidebar .sidebar-account .nav-group-items { max-height: 20dvh; }
+}

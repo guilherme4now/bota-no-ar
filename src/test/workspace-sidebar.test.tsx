@@ -25,19 +25,19 @@ describe("Grouped workspace sidebar", () => {
     const labels = (group: string) => within(screen.getByRole("region", { name: group }))
       .getAllByRole("button").map((item) => item.textContent);
     expect(labels("Pessoal")).toEqual(["Atentai no Bolso", "Atentai Protege"]);
-    expect(labels("Empresa")).toEqual(["Escala 5x2", "Reforma tributária", "Atentaí Fiscal"]);
-    for (const group of ["Ferramentas", "Minha conta", "Administração"]) {
+    expect(labels("Empresa")).toEqual(["Escala 5x2", "Atentaí Fiscal", "Reforma tributária"]);
+    for (const group of ["Minha conta", "Administração"]) {
       expect(button(group)).toHaveAttribute("aria-expanded", "false");
     }
-    expect(screen.queryByRole("button", { name: "Agentes IA" })).toBeNull();
+    expect(button("Agentes IA")).toBeVisible();
     expect(button("Suporte")).toBeVisible();
-    expect(button("Sair")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Sair" })).toBeNull();
   });
 
   it("keeps every existing visible destination reachable and sign-out functional", () => {
     const p = props();
     render(<AppSidebar {...p} />);
-    for (const group of ["Ferramentas", "Minha conta", "Administração"]) fireEvent.click(button(group));
+    for (const group of ["Minha conta", "Administração"]) fireEvent.click(button(group));
     for (const item of items.filter((item) => item.view !== "whatsapp-test")) {
       fireEvent.click(button(item.label));
       expect(p.onNavigate).toHaveBeenLastCalledWith(item.view);
@@ -91,9 +91,32 @@ describe("Grouped workspace sidebar", () => {
     expect(button("Expandir menu")).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(button("Atentaí Fiscal"));
     expect(p.onNavigate).toHaveBeenLastCalledWith("nfse");
-    fireEvent.click(button("Ferramentas"));
     fireEvent.click(button("Chat WhatsApp"));
     expect(p.onNavigate).toHaveBeenLastCalledWith("whatsapp-inbox");
+  });
+
+  it("searches authorized destinations and opens the matching deep link", () => {
+    const p = props();
+    render(<AppSidebar {...p} navItems={items.filter(item => item.view !== "platform-admin")} />);
+    const search = screen.getByRole("textbox", { name: "Buscar áreas do Atentai" });
+    fireEvent.change(search, { target: { value: "reforma tributária" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(p.onNavigate).toHaveBeenLastCalledWith("scale", "fiscal");
+    fireEvent.change(search, { target: { value: "Plataforma" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Nenhuma área encontrada");
+  });
+
+  it("shows the selected organization and account and delegates an authorized change", () => {
+    const switchOrg = vi.fn();
+    render(<AppSidebar {...props()} organizationId="a" organizations={[{ id: "a", name: "CRAI" }, { id: "b", name: "Padaria" }]} onSwitchOrganization={switchOrg} displayName="Guilherme" accountRole="Admin global" />);
+    const select = screen.getByRole("combobox", { name: "Selecionar organização" });
+    expect(select).toHaveValue("a");
+    expect(button("Minha conta")).toHaveTextContent("Guilherme");
+    fireEvent.change(select, { target: { value: "b" } });
+    expect(switchOrg).toHaveBeenCalledWith("b");
+    expect(screen.queryByRole("button", { name: "Sair" })).toBeNull();
+    fireEvent.click(button("Minha conta"));
+    expect(button("Sair")).toBeVisible();
   });
 
   it("finds the new fiscal name and the previous Fácil name in search", () => {
@@ -125,10 +148,10 @@ describe("Personalized responsive sidebar", () => {
   it("opens the full menu for a compact group and keeps its actions available", () => {
     render(<AppSidebar {...props()} {...scoped} />);
     fireEvent.click(button("Recolher menu"));
-    fireEvent.click(button("Ferramentas"));
+    fireEvent.click(button("Minha conta"));
     expect(button("Recolher menu")).toBeVisible();
-    expect(button("Ferramentas")).toHaveAttribute("aria-expanded", "true");
-    expect(button("Chat WhatsApp")).toBeVisible();
+    expect(button("Minha conta")).toHaveAttribute("aria-expanded", "true");
+    expect(button("Minha assinatura")).toBeVisible();
   });
 
   it("separates preferences across organizations and accounts even on mounted scope changes", () => {
@@ -222,7 +245,7 @@ describe("Personalized responsive sidebar", () => {
     });
     render(<AppSidebar {...props()} {...scoped} isOpen />);
     const close = button("Fechar menu");
-    const last = button("Sair");
+    const last = button("Minha conta");
     expect(close).toHaveFocus();
     fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
     expect(last).toHaveFocus();

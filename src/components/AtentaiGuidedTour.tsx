@@ -107,7 +107,11 @@ export function AtentaiGuidedTour({
 
   const measureTarget = useCallback(() => {
     if (!open || !activeStep) return;
-    const selector = activeStep.id === 'sidebar' && window.matchMedia('(max-width: 800px)').matches ? '.mobile-menu' : activeStep.selector;
+    const mobile = window.matchMedia('(max-width: 800px)').matches;
+    const selector = mobile && activeStep.id === 'sidebar' ? '.mobile-menu'
+      : !mobile && activeStep.id === 'search' ? '[data-tour="sidebar-search"]'
+      : !mobile && activeStep.id === 'profile' ? '[data-tour="sidebar-profile"]'
+      : activeStep.selector;
     const el = document.querySelector(selector) as HTMLElement | null;
     if (!el || getComputedStyle(el).visibility === 'hidden' || getComputedStyle(el).display === 'none') {
       setRect(null);
