@@ -46,14 +46,13 @@ const TABS_MANAGER = [
   { key: 'planning', label: 'Planejar escala' },
   { key: 'crm', label: 'Equipe & Férias' },
   { key: 'chat', label: 'Assistente & WhatsApp' },
-  { key: 'fiscal', label: 'Reforma tributária' },
 ];
 
 const ALL_MANAGER_SECTIONS = [
   { key: 'overview' }, { key: 'planning' }, { key: 'results' }, { key: 'agenda' }, { key: 'shifts' },
   { key: 'conflicts' }, { key: 'rules' }, { key: 'versions' },
   { key: 'crm' }, { key: 'employees' }, { key: 'vacations' }, { key: 'requests' },
-  { key: 'chat' }, { key: 'whatsapp' }, { key: 'fiscal' },
+  { key: 'chat' }, { key: 'whatsapp' },
 ];
 
 const PLANNING_PRIMARY_SUBTABS = [
@@ -81,7 +80,6 @@ const ASSISTANT_SUBTABS = [
 ];
 
 function groupForTab(tab) {
-  if (tab === 'fiscal') return 'fiscal';
   if (['planning', 'results', 'agenda', 'shifts', 'conflicts', 'rules', 'versions'].includes(tab)) return 'planning';
   if (['crm', 'employees', 'vacations', 'requests'].includes(tab)) return 'crm';
   if (['chat', 'whatsapp'].includes(tab)) return 'chat';
@@ -94,7 +92,7 @@ const TABS_EMPLOYEE = [
   { key: 'my-requests', label: 'Minhas solicitações' },
 ];
 
-export default function ScaleModule({ activeOrg, initialSection, userId, navigationRequest, onSectionChange }) {
+export default function ScaleModule({ activeOrg, initialSection, userId, navigationRequest, onSectionChange, onOpenFiscal }) {
   const [tab, setTab] = useState(() => validSection(ALL_MANAGER_SECTIONS, initialSection, 'overview'));
   const [units, setUnits] = useState(null);
   const [unitLoadError, setUnitLoadError] = useState('');
@@ -401,25 +399,10 @@ export default function ScaleModule({ activeOrg, initialSection, userId, navigat
             </form>
             <section className="rounded-2xl border border-border bg-card p-4 flex flex-wrap items-center gap-3">
               <div className="flex-1 min-w-0"><h3 className="text-base font-semibold">Reforma tributária</h3><p className="text-sm text-muted-foreground">Orientação inclusa no plano Escala, com uso de IA conforme saldo.</p></div>
-              <Button variant="outline" className="min-h-11" onClick={() => setTab('fiscal')}>Abrir orientação tributária</Button>
+              <Button variant="outline" className="min-h-11" onClick={onOpenFiscal}>Abrir orientação tributária</Button>
             </section>
             <details className="rounded-xl border border-border bg-card px-4 py-2"><summary className="cursor-pointer py-3 text-sm font-medium"><ShieldCheck className="inline size-4 mr-2 text-primary" aria-hidden="true" /> Legislação, sindicato e atualizações</summary><ScaleLegalUpdatePanel /></details>
           </div>
-        )}
-        {tab === 'fiscal' && (
-            <section aria-label="Reforma tributária" className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4">
-              <div className="space-y-1"><p className="text-xs font-medium text-primary">Incluso no plano Escala</p><h3 className="text-lg font-semibold">Reforma tributária, sem complicação</h3><p className="text-sm text-muted-foreground">Organize as dúvidas e os próximos passos da sua empresa. As respostas devem indicar fontes oficiais e data de consulta. Confirme as orientações com sua contabilidade antes de decidir.</p></div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  ['Diagnóstico da minha empresa','Entenda o que precisa ser revisado','Pergunte meu regime tributário e atividade. Faça um checklist de adaptação à reforma tributária com fontes oficiais e data de consulta; não invente exigências.'],
-                  ['Prazos e mudanças','Acompanhe as próximas etapas','Quais prazos e mudanças da reforma tributária afetam meu regime? Pergunte o regime primeiro, consulte fontes oficiais e informe a data.'],
-                  ['Notas e cadastros','Revise preparativos para documentos fiscais','Ajude a revisar os preparativos para notas e cadastro fiscal na reforma tributária. Pergunte meu regime e operação; cite fontes e não emita documentos.'],
-                  ['Simular cenários','Compare premissas com a contabilidade','Quero comparar cenários da reforma tributária de forma educativa. Pergunte regime, atividade e valores; explicite premissas e limites e cite fontes oficiais. Não afirme alíquotas sem verificação.'],
-                ].map(([label,description,prompt])=><button key={label} type="button" className="text-left rounded-xl border border-border p-4 hover:border-primary focus-visible:outline-primary" onClick={()=>askAssistant(prompt)}><strong className="block text-sm text-foreground">{label}</strong><span className="block text-xs text-muted-foreground mt-1">{description}</span></button>)}
-              </div>
-              <div className="flex flex-wrap gap-2"><Button variant="outline" className="min-h-10 h-auto whitespace-normal" onClick={()=>askAssistant('Reforma tributária: quais mudanças preciso acompanhar na minha empresa? Consulte fontes oficiais, indique a data da informação e pergunte meu regime tributário se necessário.')}>Consultar reforma tributária</Button><Button variant="outline" asChild><a href="https://www.cgibs.gov.br/noticias" target="_blank" rel="noopener noreferrer">Notícias oficiais do IBS</a></Button></div>
-              <p className="text-xs text-muted-foreground">Uso de IA conforme saldo. Pelo WhatsApp conectado da Escala: envie “Reforma tributária”.</p>
-            </section>
         )}
         {tab === 'agenda' && <AgendaTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={unitTimezone} companyId={companyId} setShowAddShift={setShowAddShift} onPlan={() => setTab('planning')} />}
         {tab === 'shifts' && <ShiftsTab key={`${selectedUnit}:${dataVersion}`} selectedUnit={selectedUnit} timezone={selectedUnitObj?.timezone} companyId={companyId} setShowAddShift={setShowAddShift} />}

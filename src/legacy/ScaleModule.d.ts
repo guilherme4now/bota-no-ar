@@ -5,11 +5,12 @@ export interface ScaleModuleProps {
     company_id: string;
     role: string;
     companies?: { id?: string; name?: string } | null;
-  } | null;
-  initialSection?: string;
-  userId?: string;
-  navigationRequest?: number;
-  onSectionChange?: (section: string) => void;
+  } | null | undefined;
+  initialSection?: string | undefined;
+  userId?: string | undefined;
+  navigationRequest?: number | undefined;
+  onSectionChange?: ((section: string) => void) | undefined;
+  onOpenFiscal?: (() => void) | undefined;
 }
 
 declare const ScaleModule: ComponentType<ScaleModuleProps>;

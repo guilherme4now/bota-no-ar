@@ -21,7 +21,7 @@ function formatBRL(cents) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-export default function AgentModule({ activeOrg, unitId = '', walletOnly = false, scaleOnly = false, initialInput = '', compact = false, initialContext = 'bolso', onNavigate, onReply }) {
+export default function AgentModule({ activeOrg, unitId = '', walletOnly = false, scaleOnly = false, fiscalOnly = false, initialInput = '', compact = false, initialContext = 'bolso', onNavigate, onReply }) {
   const [status, setStatus] = useState('loading');
   const [agents, setAgents] = useState(null);
   const [selectedAgent, setSelectedAgent] = useState(null);
@@ -45,6 +45,16 @@ export default function AgentModule({ activeOrg, unitId = '', walletOnly = false
       if (!token) throw new Error('Unauthorized');
       const headers = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
       const url = `/api/public/fn/atentai-api`;
+      if (fiscalOnly) {
+        const res = await fetch(`${url}/agents`, { headers });
+        if (!res.ok) throw new Error('load');
+        const data = await res.json();
+        if (!Array.isArray(data.data)) throw new Error('invalid agents');
+        setAgents(data.data);
+        setSelectedAgent(data.data.find(agent => MODULE_CONTEXTS.escala.categories.includes(agent.category)) || null);
+        setStatus('ready');
+        return;
+      }
       const [agentsRes, plansRes, subRes, usageRes] = await Promise.all([
         fetch(`${url}/agents`, { headers }),
         fetch(`${url}/plans`, { headers }),
@@ -66,7 +76,7 @@ export default function AgentModule({ activeOrg, unitId = '', walletOnly = false
     } catch {
       setStatus('error');
     }
-  }, [walletOnly, scaleOnly, compact, initialContext]);
+  }, [walletOnly, scaleOnly, compact, initialContext, fiscalOnly]);
 
   useEffect(() => {
     loadInitial();
@@ -95,7 +105,7 @@ export default function AgentModule({ activeOrg, unitId = '', walletOnly = false
       const res = await fetch(`/api/public/fn/run-agent`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ request_id: crypto.randomUUID(), agent_slug: selectedAgent.slug, module_context: moduleContext, unit_id: unitId || undefined, message: userMsg.content, history: messages }),
+        body: JSON.stringify({ request_id: crypto.randomUUID(), agent_slug: selectedAgent.slug, module_context: moduleContext, unit_id: fiscalOnly ? undefined : unitId || undefined, message: fiscalOnly ? `Reforma tributária: ${userMsg.content}` : userMsg.content, history: messages }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Erro ao processar');
@@ -127,7 +137,7 @@ export default function AgentModule({ activeOrg, unitId = '', walletOnly = false
     const presentation = moduleContext === 'escala' ? SCALE_AGENT_PRESENTATION[agent.slug] : null;
     return presentation ? { ...agent, display_name: presentation.name, description: presentation.description } : agent;
   });
-  const activeContext = MODULE_CONTEXTS[moduleContext];
+  const activeContext = fiscalOnly ? { ...MODULE_CONTEXTS.escala, label: 'Reforma tributária' } : MODULE_CONTEXTS[moduleContext];
 
   if (compact && !selectedAgent) return <div className="workspace-agent-empty" role="status">{status === 'loading' ? 'Preparando seu assistente…' : status === 'error' ? <><p>Não conseguimos abrir a conversa agora.</p><Button variant="outline" onClick={loadInitial}>Tentar novamente</Button></> : 'Nenhum assistente disponível para este módulo.'}</div>;
 
@@ -181,7 +191,7 @@ export default function AgentModule({ activeOrg, unitId = '', walletOnly = false
     );
   }
 
-  return <AgentConversation compact={compact} activeContext={activeContext} selectedAgent={selectedAgent} messages={messages} input={input} loading={loading} error={error} tokenExhausted={tokenExhausted} balanceLoading={balanceLoading} balanceTokens={balanceTokens} suspended={balance?.is_suspended} chatRef={chatRef} moduleContext={moduleContext} setInput={setInput} handleKeyDown={handleKeyDown} handleSend={handleSend} resetChat={resetChat} onChangeAgent={() => setSelectedAgent(null)} onNavigate={onNavigate}/>;
+  return <AgentConversation fiscalOnly={fiscalOnly} compact={compact} activeContext={activeContext} selectedAgent={selectedAgent} messages={messages} input={input} loading={loading} error={error} tokenExhausted={tokenExhausted} balanceLoading={balanceLoading} balanceTokens={balanceTokens} suspended={balance?.is_suspended} chatRef={chatRef} moduleContext={moduleContext} setInput={setInput} handleKeyDown={handleKeyDown} handleSend={handleSend} resetChat={resetChat} onChangeAgent={() => setSelectedAgent(null)} onNavigate={onNavigate}/>;
 }
 
 function PlansModal({ plans, subscription, onClose, onSubscribed }) {
