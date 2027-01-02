@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ScaleModule from '../legacy/ScaleModule';
+import ScaleWorkspaceRoute from '../legacy/ScaleWorkspaceRoute';
 import { isFiscalReformQuestion } from '../server/edge/shared/fiscal-reform-context';
 
 const mockApiFetch = vi.fn();
@@ -17,8 +18,8 @@ vi.mock('@/components/WhatsAppPhoneSimulator', () => ({
 }));
 
 vi.mock('../legacy/AgentModule', () => ({
-  default: ({ initialInput, initialContext, unitId }: { initialInput: string; initialContext: string; unitId: string }) =>
-    <div data-testid="assistant-draft" data-context={initialContext} data-unit={unitId}>{initialInput}</div>,
+  default: ({ initialInput, initialContext, unitId, fiscalOnly }: { initialInput: string; initialContext: string; unitId?: string; fiscalOnly?: boolean }) =>
+    <div data-testid="assistant-draft" data-context={initialContext} data-unit={unitId} data-fiscal-only={fiscalOnly}>{initialInput}</div>,
 }));
 
 const companyId = '11111111-1111-4111-8111-111111111111';
@@ -42,10 +43,10 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
 
   it('opens the tax reform bonus directly without invoking AI', async () => {
     mockApiFetch.mockImplementation((path: string) => jsonRes({ data: path.startsWith('/org/units') ? [unitA] : [] }));
-    render(<ScaleModule activeOrg={{ company_id: companyId, role: 'owner' }} initialSection='fiscal' />);
-    expect(await screen.findByRole('region', { name: 'Reforma tributária' })).toBeTruthy();
+    render(<ScaleWorkspaceRoute canAccessTax activeOrg={{ company_id: companyId, role: 'owner' }} initialSection='fiscal' />);
+    expect(await screen.findByRole('region', { name: 'Orientação tributária' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Consultar reforma tributária' })).toBeTruthy();
-    expect(mockApiFetch.mock.calls.some(([path]) => String(path).includes('run-agent'))).toBe(false);
+    expect(mockApiFetch).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -53,30 +54,36 @@ describe('ScaleModule — unit deletion & Próximas decisões overview', () => {
     'Simular cenários', 'Consultar reforma tributária',
   ])('opens %s with a fiscal read-only draft, without invoking AI', async (label) => {
     mockApiFetch.mockImplementation((path: string) => jsonRes({ data: path.startsWith('/org/units') ? [unitA] : [] }));
-    render(<ScaleModule activeOrg={{ company_id: companyId, role: 'owner' }} initialSection="fiscal" />);
-    const section = await screen.findByRole('region', { name: 'Reforma tributária' });
+    render(<ScaleWorkspaceRoute canAccessTax activeOrg={{ company_id: companyId, role: 'owner' }} initialSection="fiscal" />);
+    const section = await screen.findByRole('region', { name: 'Orientação tributária' });
     const card = Array.from(section.querySelectorAll('button')).find(el => el.textContent?.startsWith(label));
     expect(card).toBeDefined();
     fireEvent.click(card!);
     const draft = await screen.findByTestId('assistant-draft');
     expect(draft).toHaveAttribute('data-context', 'escala');
-    expect(draft).toHaveAttribute('data-unit', unitA.id);
+    expect(draft).not.toHaveAttribute('data-unit');
+    expect(draft).toHaveAttribute('data-fiscal-only', 'true');
     expect(isFiscalReformQuestion(draft.textContent || '')).toBe(true);
-    expect(mockApiFetch.mock.calls.some(([path]) => String(path).includes('run-agent'))).toBe(false);
+    expect(mockApiFetch).not.toHaveBeenCalled();
   });
 
   it('reports the active tab and honors repeated sidebar navigation', async () => {
     mockApiFetch.mockImplementation((path: string) => jsonRes({ data: path.startsWith('/org/units') ? [unitA] : [] }));
     const org = { company_id: companyId, role: 'owner' };
     const onSectionChange = vi.fn();
-    const { rerender } = render(<ScaleModule activeOrg={org} initialSection="fiscal" navigationRequest={1} onSectionChange={onSectionChange} />);
-    await screen.findByRole('region', { name: 'Reforma tributária' });
+    const onOpenFiscal = vi.fn();
+    const { rerender } = render(<ScaleWorkspaceRoute canAccessTax activeOrg={org} initialSection="fiscal" navigationRequest={1} onSectionChange={onSectionChange} onOpenFiscal={onOpenFiscal} />);
+    await screen.findByRole('region', { name: 'Orientação tributária' });
     expect(onSectionChange).toHaveBeenLastCalledWith('fiscal');
-    fireEvent.click(screen.getByRole('button', { name: 'Início' }));
+    expect(screen.queryByLabelText('Selecionar empresa ou unidade')).toBeNull();
+    rerender(<ScaleWorkspaceRoute canAccessTax activeOrg={org} initialSection="overview" navigationRequest={2} onSectionChange={onSectionChange} onOpenFiscal={onOpenFiscal} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Abrir orientação tributária' }));
+    expect(onOpenFiscal).toHaveBeenCalledOnce();
     await waitFor(() => expect(onSectionChange).toHaveBeenLastCalledWith('overview'));
-    rerender(<ScaleModule activeOrg={org} initialSection="fiscal" navigationRequest={2} onSectionChange={onSectionChange} />);
-    await screen.findByRole('region', { name: 'Reforma tributária' });
+    rerender(<ScaleWorkspaceRoute canAccessTax activeOrg={org} initialSection="fiscal" navigationRequest={3} onSectionChange={onSectionChange} onOpenFiscal={onOpenFiscal} />);
+    await screen.findByRole('region', { name: 'Orientação tributária' });
     expect(onSectionChange).toHaveBeenLastCalledWith('fiscal');
+    expect(screen.queryByLabelText('Selecionar empresa ou unidade')).toBeNull();
   });
 
   it('deletes the selected unit after confirmation and switches to the remaining unit', async () => {
